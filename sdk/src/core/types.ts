@@ -1,0 +1,106 @@
+export type PresetId =
+  | "oneHand"
+  | "lowVision"
+  | "photosensitivity"
+  | "noAudio";
+
+export type MenuPosition =
+  | "top-left"
+  | "top-right"
+  | "bottom-left"
+  | "bottom-right";
+
+export type ColorblindMode =
+  | "none"
+  | "protanopia"
+  | "deuteranopia"
+  | "tritanopia";
+
+export interface A11yPresetsConfig {
+  oneHand: boolean;
+  lowVision: boolean;
+  photosensitivity: boolean;
+  noAudio: boolean;
+}
+
+export interface A11yUiConfig {
+  /** Scale multiplier for SDK UI elements (1.0 to 2.0). */
+  uiScale: number;
+  /** Switch SDK UI typography to a high-legibility font stack with extra spacing. */
+  readableFont: boolean;
+  /** Corner anchor for the floating accessibility trigger button. */
+  menuPosition: MenuPosition;
+}
+
+export interface A11yPaceAudioConfig {
+  /** Simulation time scale (0.25 to 1.0). */
+  gameSpeed: number;
+  /** Global pause state. */
+  paused: boolean;
+  /** Master gain multiplier (0.0 to 1.0). */
+  masterVolume: number;
+  /** Sound effects gain multiplier (0.0 to 1.0). */
+  sfxVolume: number;
+  /** Background music gain multiplier (0.0 to 1.0). */
+  musicVolume: number;
+  /** Enable directional visual indicators for off-screen audio cues. */
+  soundRadarEnabled: boolean;
+  /** Enable on-screen closed captions for emitted audio cues. */
+  captionsEnabled: boolean;
+}
+
+export interface A11yInputConfig {
+  /** Action name -> list of KeyboardEvent.code or Gamepad binding identifiers. */
+  keyBindings: Record<string, string[]>;
+  /** Actions converted from hold-to-activate into press-to-toggle. */
+  holdToToggle: Record<string, boolean>;
+  /** Actions where rapid mashing is converted into a single press or sustained hold. */
+  antiMashing: Record<string, boolean>;
+  /** Analog stick radial deadzone (0.0 to 0.6) to filter tremor/drift. */
+  deadzone: number;
+  /** Pointer / analog sensitivity multiplier (0.2 to 2.5). */
+  sensitivity: number;
+  /** Enable One-Switch automatic action scanning bar. */
+  oneSwitchEnabled: boolean;
+  /** Scanning highlight interval in milliseconds (500 to 3000). */
+  oneSwitchIntervalMs: number;
+  /** Enable Eye-Gaze / No-Pointer-Lock mode with edge look and dwell clicking. */
+  eyeGazeMode: boolean;
+  /** Dwell-to-click confirmation duration in milliseconds (300 to 800). */
+  dwellTimeMs: number;
+  /** Enable lazy-loaded webcam head-tracking via @mediapipe/tasks-vision (default: false). */
+  webcamHeadTrackingEnabled: boolean;
+}
+
+export interface A11yVisualConfig {
+  /** Post-processing color vision deficiency filter. */
+  colorblindMode: ColorblindMode;
+  /** Brightness adjustment multiplier (0.5 to 1.5, default 1.0). */
+  brightness: number;
+  /** Contrast adjustment multiplier (0.5 to 1.5, default 1.0). */
+  contrast: number;
+  /** Render high-contrast outlines around tagged scene objects. */
+  highContrastOutline: boolean;
+  /** Clamp rapid full-screen luminance spikes (<3Hz photosensitivity safety). */
+  antiFlashEnabled: boolean;
+  /** Reduce or disable camera shake and high-motion visual effects. */
+  reduceMotion: boolean;
+}
+
+export interface A11yConfig {
+  presets: A11yPresetsConfig;
+  ui: A11yUiConfig;
+  paceAudio: A11yPaceAudioConfig;
+  input: A11yInputConfig;
+  visual: A11yVisualConfig;
+}
+
+export type DeepPartial<T> = {
+  [K in keyof T]?: T[K] extends object
+    ? T[K] extends unknown[]
+      ? T[K]
+      : DeepPartial<T[K]>
+    : T[K];
+};
+
+export type ConfigListener = (config: Readonly<A11yConfig>) => void;

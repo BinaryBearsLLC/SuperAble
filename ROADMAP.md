@@ -1,0 +1,79 @@
+# SuperAble Roadmap
+
+Progress tracker for **SuperAble v0.1** — executed strictly one milestone at a time.
+
+---
+
+## Milestone 0 — Monorepo Skeleton & Hostile Test Demo
+- [x] npm workspaces monorepo (`sdk/` built with `tsup` ESM + `.d.ts`, `demo/` with Vite + Three.js), MIT license, `three` as `peerDependency`.
+- [x] Permanent project brain created (`AGENTS.md`, `docs/SPEC.md`, `ROADMAP.md`, `README.md`).
+- [x] `sdk/` exports skeleton `SuperAble` class accepting `{ renderer, scene, camera, container? }`, exposing `version = "0.1.0-alpha"`, and logging `[SuperAble] SDK initialized`.
+- [x] `demo/` hostile 3D test scene (basic Three.js primitives only, no external assets): WASD movement, Hold-Shift sprint, Space jump, Pointer Lock on click, red enemy cube moving on green floor, white screen flash + camera shake every 5s, Web Audio beep panning left/right every 4s.
+- [x] Typecheck and build pass cleanly for both `sdk/` and `demo/`.
+
+---
+
+## Milestone 1 — Core Store, Accessible Menu & Presets (`sdk/src/core`, `sdk/src/ui`)
+- [x] Reactive `A11yConfig` store persisted automatically to `localStorage` (`superable_config_v1`).
+- [x] Isolated Shadow DOM floating trigger button + settings panel navigable 100% by keyboard (`Tab`, `Enter`, `Esc`) and pointer/gaze.
+- [x] UI scaling (`100%`–`200%`), readable font option, configurable menu corner position.
+- [x] 4 quick presets: *One-Hand*, *Low Vision*, *Photosensitivity*, *No Audio*.
+- *Targets:* dyslexia, low vision, ADHD/cognitive load, screen-reader/keyboard-only users.
+
+---
+
+## Milestone 2 — Pace & Audio Module (`sdk/src/pace-audio`)
+- [ ] `a11y.pace.getDelta(rawDelta)` slow-motion (`0.25x`–`1.0x`) and global pause (`isPaused()`, `togglePause()`).
+- [ ] 3 separate Web Audio volume controls (`master`, `sfx`, `music`) exposed via `getGain(channel)`.
+- [ ] HTML Overlay **Visual Sound Radar** (directional arrows/indicators for off-screen cues) + closed captions via `a11y.audio.emitCue()`.
+- *Targets:* deaf & hard-of-hearing players, auditory processing overload, slower motor/cognitive processing, fatigue.
+
+---
+
+## Milestone 3A — InputAdapter: Remapping, Hold-to-Toggle & Anti-Mashing (`sdk/src/input`)
+- [ ] Action-based input abstraction (`defineActions`, `isActive`, `isTriggered`, `getAxis`).
+- [ ] Full key remapping UI inside the Shadow DOM settings panel.
+- [ ] Hold-to-Toggle conversion (e.g., hold Shift -> toggle sprint).
+- [ ] Single-press Anti-Mashing support.
+- *Targets:* hemiparesis, one-handed play, arthritis, muscular dystrophy, SMA, chronic fatigue.
+
+---
+
+## Milestone 3B — InputAdapter: Assistive Hardware, One-Switch & Eye-Gaze Mode (`sdk/src/input`)
+- [ ] Standard `Web Gamepad API` polling with configurable Deadzone & Sensitivity curves (filters tremors; supports Xbox Adaptive Controller + Logitech Adaptive Gaming Kit, QuadStick, 8BitDo Lite SE, PlayStation Access Controller).
+- [ ] **One-Switch Scanning** (auto-cycling action bar triggered by a single key/button/switch with configurable `oneSwitchIntervalMs`).
+- [ ] **Eye-Gaze / No-Pointer-Lock Mode** (`isPointerLockAllowed()`, large clickable targets, edge-of-screen camera rotation, configurable Dwell-to-Click `300–800ms` for Tobii Dynavox PCEye/TD Control & GlassOuse head-mouse).
+- *Targets:* quadriplegia (C4–C6), ALS/MND, cerebral palsy, Parkinson's, essential tremor, ataxia.
+
+---
+
+## Milestone 3C — InputAdapter: Optional Webcam Head-Tracking (`sdk/src/input/webcam`)
+- [ ] Strictly lazy-loaded (`import()`) `@mediapipe/tasks-vision` Face Landmarker (0 bytes downloaded when toggled OFF).
+- [ ] Maps head tilt/yaw to movement or look axes with one-click neutral pose calibration.
+- *Targets:* motor-impaired players without dedicated adaptive hardware.
+
+---
+
+## Milestone 4 — VisualPass for Three.js (`sdk/src/visual`)
+- [ ] Works both standalone via `a11y.render()` and modularly via `a11y.visual.getPasses()` for existing `EffectComposer` pipelines.
+- [ ] Colorblind post-processing shaders (`protanopia`, `deuteranopia`, `tritanopia`).
+- [ ] Brightness & contrast sliders.
+- [ ] Anti-Flash luminance clamp (`<3Hz` photosensitivity safety).
+- [ ] `reduceMotion` (honors OS `prefers-reduced-motion`, exposes `shouldReduceMotion()`, disables camera shake).
+- [ ] High-Contrast Outlines on meshes tagged via `a11y.visual.tag(object3D, 'enemy' | 'interactive' | 'goal')`.
+- *Targets:* colorblindness, low vision, photosensitive epilepsy, vestibular migraine / motion sickness.
+
+---
+
+## Milestone 5 — AI-Agent Integration (`SKILL.md`, `llms.txt`), Retrofit Playbook & v0.1.0 Release
+- [ ] Generate `SKILL.md` and `llms.txt` strictly from compiled `.d.ts` and real code (zero hallucinated methods).
+- [ ] Write retrofit playbook for complex existing Three.js games (read-only `AUDIT_A11Y.md` + `a11yBridge.ts` + 3-tier rollout).
+- [ ] Verify `npm pack --dry-run` for `sdk/`.
+- [ ] Prepare static deployment of `demo/` for GitHub Pages / Cloudflare Pages.
+
+---
+
+## Out of Scope for v0.1 (v0.2+ Backlog)
+- Full blind 3D audio pathfinding / navigation beacons.
+- Complex Web Speech voice command grammars.
+- Cloud AI scene description / vision narration.

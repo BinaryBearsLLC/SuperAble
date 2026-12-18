@@ -1,0 +1,269 @@
+# SuperAble Technical Specification (`v0.1`)
+
+This document defines the reactive configuration schema and public TypeScript API of the `superable` SDK. Every module in `sdk/` implements a slice of this specification.
+
+---
+
+## 1. Configuration Schema (`A11yConfig`)
+
+All user preferences live in a single reactive `A11yConfig` store and are automatically persisted to `localStorage` under the key:
+
+```text
+superable_config_v1
+```
+
+### TypeScript Definition
+
+```ts
+export type PresetId =
+  | "oneHand"
+  | "lowVision"
+  | "photosensitivity"
+  | "noAudio";
+
+export type MenuPosition =
+  | "top-left"
+  | "top-right"
+  | "bottom-left"
+  | "bottom-right";
+
+export type ColorblindMode =
+  | "none"
+  | "protanopia"
+  | "deuteranopia"
+  | "tritanopia";
+
+export interface A11yConfig {
+  /** Active quick-access presets (applying a preset updates the underlying settings below). */
+  presets: {
+    oneHand: boolean;
+    lowVision: boolean;
+    photosensitivity: boolean;
+    noAudio: boolean;
+  };
+
+  /** Overlay UI appearance and layout. */
+  ui: {
+    /** Scale multiplier for SDK UI elements (1.0 to 2.0). */
+    uiScale: number;
+    /** Switch SDK UI typography to a high-legibility font stack with extra spacing. */
+    readableFont: boolean;
+    /** Corner anchor for the floating accessibility trigger button. */
+    menuPosition: MenuPosition;
+  };
+
+  /** Game speed, global pause, audio channels, visual radar, and captions. */
+  paceAudio: {
+    /** Simulation time scale (0.25 to 1.0). */
+    gameSpeed: number;
+    /** Global pause state. */
+    paused: boolean;
+    /** Master gain multiplier (0.0 to 1.0). */
+    masterVolume: number;
+    /** Sound effects gain multiplier (0.0 to 1.0). */
+    sfxVolume: number;
+    /** Background music gain multiplier (0.0 to 1.0). */
+    musicVolume: number;
+    /** Enable directional visual indicators for off-screen audio cues. */
+    soundRadarEnabled: boolean;
+    /** Enable on-screen closed captions for emitted audio cues. */
+    captionsEnabled: boolean;
+  };
+
+  /** Remapping, motor assists, gamepad filtering, one-switch, eye-gaze, and optional webcam tracking. */
+  input: {
+    /** Action name -> list of KeyboardEvent.code or Gamepad binding identifiers. */
+    keyBindings: Record<string, string[]>;
+    /** Actions converted from hold-to-activate into press-to-toggle. */
+    holdToToggle: Record<string, boolean>;
+    /** Actions where rapid mashing is converted into a single press or sustained hold. */
+    antiMashing: Record<string, boolean>;
+    /** Analog stick radial deadzone (0.0 to 0.6) to filter tremor/drift. */
+    deadzone: number;
+    /** Pointer / analog sensitivity multiplier (0.2 to 2.5). */
+    sensitivity: number;
+    /** Enable One-Switch automatic action scanning bar. */
+    oneSwitchEnabled: boolean;
+    /** Scanning highlight interval in milliseconds (e.g., 500 to 3000). */
+    oneSwitchIntervalMs: number;
+    /** Enable Eye-Gaze / No-Pointer-Lock mode with edge look and dwell clicking. */
+    eyeGazeMode: boolean;
+    /** Dwell-to-click confirmation duration in milliseconds (300 to 800). */
+    dwellTimeMs: number;
+    /** Enable lazy-loaded webcam head-tracking via @mediapipe/tasks-vision (default: false). */
+    webcamHeadTrackingEnabled: boolean;
+  };
+
+  /** Colorblind shaders, luminance/flash protection, motion reduction, and outlines. */
+  visual: {
+    /** Post-processing color vision deficiency filter. */
+    colorblindMode: ColorblindMode;
+    /** Brightness adjustment multiplier (0.5 to 1.5, default 1.0). */
+    brightness: number;
+    /** Contrast adjustment multiplier (0.5 to 1.5, default 1.0). */
+    contrast: number;
+    /** Render high-contrast outlines around tagged scene objects. */
+    highContrastOutline: boolean;
+    /** Clamp rapid full-screen luminance spikes (<3Hz photosensitivity safety). */
+    antiFlashEnabled: boolean;
+    /** Reduce or disable camera shake and high-motion visual effects (honors OS prefers-reduced-motion). */
+    reduceMotion: boolean;
+  };
+}
+```
+
+### Default Presets Mapping
+
+| Preset | Key Settings Applied |
+| --- | --- |
+| `oneHand` | Enables `holdToToggle` for sprint/crouch-style actions, enables `antiMashing`, offers one-handed key binding defaults |
+| `lowVision` | Sets `uiScale: 1.5`, `readableFont: true`, `highContrastOutline: true`, increases `contrast` |
+| `photosensitivity` | Enables `antiFlashEnabled: true`, `reduceMotion: true`, moderates `brightness` |
+| `noAudio` | Enables `soundRadarEnabled: true`, `captionsEnabled: true` |
+
+---
+
+## 2. Public SDK API (`SuperAble`)
+
+### Entry Point & Lifecycle
+
+```ts
+import type { Camera, Object3D, Scene, WebGLRenderer } from "three";
+
+export interface SuperAbleOptions {
+  renderer: WebGLRenderer;
+  scene: Scene;
+  camera: Camera;
+  /** Optional DOM container for mounting the Shadow DOM overlay (defaults to document.body). */
+  container?: HTMLElement;
+}
+
+export class SuperAble {
+  readonly version: string;
+  readonly renderer: WebGLRenderer;
+  readonly scene: Scene;
+  readonly camera: Camera;
+
+  // Sub-modules (added progressively across Milestones 1–4):
+  // readonly input: InputModule;
+  // readonly visual: VisualModule;
+  // readonly pace: PaceModule;
+  // readonly audio: AudioModule;
+
+  constructor(options: SuperAbleOptions);
+
+  /** Renders the scene through SuperAble's visual accessibility pipeline (standalone mode). */
+  render(): void;
+
+  /** Removes DOM overlays, detaches listeners, and releases GPU/Web Audio resources. */
+  dispose(): void;
+}
+```
+
+---
+
+### Module APIs (Target Surface for Milestones 1–4)
+
+#### Input Module (`a11y.input`)
+
+```ts
+export interface ActionDefinition {
+  /** Human-readable label shown in the remapping UI and One-Switch bar. */
+  label: string;
+  /** Default keyboard/gamepad codes (e.g., ["KeyW", "ArrowUp"]). */
+  defaultKeys: string[];
+  /** Whether this action supports hold-to-toggle conversion. */
+  supportsToggle?: boolean;
+  /** Whether this action supports anti-mashing conversion. */
+  supportsAntiMash?: boolean;
+  /** Optional axis group metadata for movement/look actions. */
+  axis?: { name: string; value: -1 | 1 };
+}
+
+export interface InputModule {
+  /** Register the game's logical actions so SuperAble can remap, toggle, scan, or drive them. */
+  defineActions(actions: Record<string, ActionDefinition>): void;
+
+  /** Returns true while the logical action is active (handles remapping, toggle, gamepad, one-switch, webcam). */
+  isActive(action: string): boolean;
+
+  /** Returns true on the single frame an action triggers (edge-triggered, supports anti-mashing). */
+  isTriggered(action: string): boolean;
+
+  /** Returns a filtered analog value in [-1, 1] with deadzone and sensitivity applied. */
+  getAxis(action: string): number;
+
+  /** Returns false when Eye-Gaze / No-Pointer-Lock mode or the accessibility menu is active. */
+  isPointerLockAllowed(): boolean;
+}
+```
+
+#### Visual Module (`a11y.visual`)
+
+```ts
+export type VisualTagRole = "enemy" | "interactive" | "goal";
+
+export interface VisualModule {
+  /** Tag a Three.js Object3D so High-Contrast Outlines can highlight it by semantic role. */
+  tag(object3D: Object3D, role: VisualTagRole): void;
+
+  /** Remove an accessibility tag from an Object3D. */
+  untag(object3D: Object3D): void;
+
+  /**
+   * Returns modular post-processing passes for host games that manage their own EffectComposer.
+   * Allows zero-conflict integration without replacing the host rendering pipeline.
+   */
+  getPasses(): unknown[];
+
+  /** Returns true when reduceMotion is active (via user config or OS prefers-reduced-motion). */
+  shouldReduceMotion(): boolean;
+}
+```
+
+#### Pace Module (`a11y.pace`)
+
+```ts
+export interface PaceModule {
+  /** Scales raw frame delta by gameSpeed (0.25–1.0), returning 0 when paused. */
+  getDelta(rawDelta: number): number;
+
+  /** Returns true when global pause is active. */
+  isPaused(): boolean;
+
+  /** Toggles global pause state. */
+  togglePause(): boolean;
+}
+```
+
+#### Audio Module (`a11y.audio`)
+
+```ts
+export type AudioChannel = "master" | "sfx" | "music";
+export type AudioCueCategory = "danger" | "interaction" | "environment" | "dialogue";
+
+export interface AudioCueOptions {
+  /** Short caption text describing the sound (e.g., "Alarm beep"). */
+  label: string;
+  /** World-space position of the sound source for directional radar calculation. */
+  position: { x: number; y: number; z: number };
+  /** Semantic category used for radar styling and filtering. */
+  category: AudioCueCategory;
+}
+
+export interface AudioModule {
+  /** Emit a spatial audio cue to drive the Visual Sound Radar and closed captions overlay. */
+  emitCue(cue: AudioCueOptions): void;
+
+  /** Returns the effective gain (0.0–1.0) for a given channel (combining master * channel). */
+  getGain(channel: AudioChannel): number;
+}
+```
+
+---
+
+## 3. Architectural Constraints
+
+- **Shadow DOM Isolation:** All SDK UI overlays mount inside an open Shadow Root attached to `options.container ?? document.body`.
+- **Zero-Byte Lazy Loading:** `@mediapipe/tasks-vision` is imported exclusively inside an async loader triggered only when `config.input.webcamHeadTrackingEnabled` becomes `true`.
+- **No Demo Leakage:** None of the APIs above may be implemented or polyfilled inside `demo/`. The demo consumes `superable` purely as an external library.

@@ -1,0 +1,21 @@
+{
+  "name": "superable-monorepo",
+  "private": true,
+  "license": "MIT",
+  "workspaces": [
+    "sdk",
+    "demo"
+  ],
+  "scripts": {
+    "build": "npm run build --workspace=sdk && npm run build --workspace=demo",
+    "build:sdk": "npm run build --workspace=sdk",
+    "build:demo": "npm run build --workspace=demo",
+    "typecheck": "npm run typecheck --workspace=sdk && npm run typecheck --workspace=demo",
+    "typecheck:sdk": "npm run typecheck --workspace=sdk",
+    "typecheck:demo": "npm run typecheck --workspace=demo",
+    "dev": "npm run dev --workspace=demo"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.3"
+  }
+}

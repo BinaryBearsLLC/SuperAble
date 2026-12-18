@@ -1,0 +1,33 @@
+{
+  "name": "superable",
+  "version": "0.1.0-alpha",
+  "description": "Open-source, framework-agnostic accessibility SDK for Three.js games.",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsup",
+    "dev": "tsup --watch",
+    "typecheck": "tsc --noEmit"
+  },
+  "peerDependencies": {
+    "three": ">=0.150.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.174.0",
+    "three": "^0.174.0",
+    "tsup": "^8.4.0",
+    "typescript": "^5.7.3"
+  }
+}
