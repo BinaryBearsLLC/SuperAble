@@ -34,18 +34,15 @@ test("Alt+A opens the accessibility menu over the game", async ({ page }) => {
 test("settings chosen in the menu survive a reload", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("button", { name: /accessibility settings/i }).click();
-  const lowVision = page.getByRole("button", { name: /low vision/i });
+  const lowVision = page.getByRole("switch", { name: "Low vision" });
 
   await lowVision.click();
-  await expect(lowVision).toHaveAttribute("aria-pressed", "true");
+  await expect(lowVision).toBeChecked();
   await page.reload();
   await page.getByRole("button", { name: /accessibility settings/i }).click();
 
-  await expect(page.getByRole("button", { name: /low vision/i })).toHaveAttribute(
-    "aria-pressed",
-    "true"
-  );
-  await expect(page.getByRole("slider", { name: "Menu size" })).toHaveValue("1.5");
+  await expect(page.getByRole("switch", { name: "Low vision" })).toBeChecked();
+  await expect(page.getByRole("radio", { name: "150%" })).toBeChecked();
 });
 
 test.describe("test bench on the pause screen", () => {
@@ -78,7 +75,7 @@ test.describe("test bench on the pause screen", () => {
     await expect(row.locator("dd")).toHaveText("Off");
 
     await page.keyboard.press("Alt+KeyA");
-    await page.getByRole("button", { name: /photosensitivity/i }).click();
+    await page.getByRole("switch", { name: "Photosensitivity" }).click();
 
     await expect(row.locator("dd")).toHaveText("On");
     await expect(page.locator("#raw-config")).toContainText('"photosensitivity": true');

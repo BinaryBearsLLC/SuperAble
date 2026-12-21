@@ -132,26 +132,33 @@ test("shortcut is ignored while the player types in a page text field", async ({
 
 test("menu controls change settings and big targets stay usable", async ({ page }) => {
   await trigger(page).click();
-  const size = page.getByRole("slider", { name: "Menu size" });
 
-  await page.getByRole("button", { name: "Bigger menu" }).click();
-  await expect(size).toHaveValue("1.1");
-  await expect(size).toHaveAttribute("aria-valuetext", "110%");
-  await page.getByRole("button", { name: "Smaller menu" }).click();
-  await expect(size).toHaveValue("1");
+  const preset = page.getByRole("switch", { name: "One hand" });
+  await preset.click();
+  await expect(preset).toBeChecked();
+
+  // Menu size is a native radio group: arrow keys move the choice.
+  await page.getByRole("radio", { name: "100%" }).focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(page.getByRole("radio", { name: "125%" })).toBeChecked();
 
   const font = page.getByRole("switch", { name: "Readable font" });
   await font.click();
   await expect(font).toBeChecked();
 
-  await page.getByRole("button", { name: "Top left" }).click();
-  await expect(page.getByRole("button", { name: "Top left" })).toHaveAttribute(
-    "aria-pressed",
-    "true"
-  );
-  await expect(page.getByRole("status")).toHaveText("Button moved to top left");
+  // Players click the corner drawing (the label); the native radio itself is invisible.
+  const topLeft = page.getByRole("radio", { name: "Top left" });
+  await topLeft.locator("..").click();
+  await expect(topLeft).toBeChecked();
+  await page.getByRole("button", { name: "Reset all settings" }).click();
+  await expect(page.getByRole("radio", { name: "Bottom right" })).toBeChecked();
+  await expect(page.getByRole("status")).toHaveText("All settings reset");
 
-  for (const control of await page.getByRole("dialog").getByRole("button").all()) {
+  const dialog = page.getByRole("dialog");
+  for (const control of [
+    ...(await dialog.getByRole("button").all()),
+    ...(await dialog.getByRole("switch").all()),
+  ]) {
     const box = await control.boundingBox();
     expect(box!.height).toBeGreaterThanOrEqual(44);
   }

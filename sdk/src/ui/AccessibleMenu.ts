@@ -42,11 +42,6 @@ const ICON_CLOSE = `
   <path d="M6 6l12 12M18 6L6 18" />
 </svg>`;
 
-const ICON_CHECK = `
-<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-  <path d="M5 12.5l4.5 4.5L19 7.5" />
-</svg>`;
-
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
   className: string,
@@ -66,6 +61,24 @@ function button(className: string, text?: string): HTMLButtonElement {
   return node;
 }
 
+/** Native radio inside its label: arrow keys, focus and checked state come from the browser. */
+function radio(
+  name: string,
+  value: string,
+  className: string
+): { option: HTMLLabelElement; input: HTMLInputElement } {
+  const option = el("label", className);
+  const input = el("input", "sa-native");
+  input.type = "radio";
+  input.name = name;
+  input.value = value;
+  option.appendChild(input);
+  return { option, input };
+}
+
+/** Menu size choices, as `uiScale` values. */
+const MENU_SIZES = [1, 1.25, 1.5, 1.75, 2] as const;
+
 export class AccessibleMenu {
   private readonly store: ConfigStore;
   private readonly hostEl: HTMLDivElement;
@@ -75,15 +88,11 @@ export class AccessibleMenu {
   private readonly backdropEl: HTMLDivElement;
   private readonly panelEl: HTMLElement;
   private readonly closeBtn: HTMLButtonElement;
-  private readonly scaleSlider: HTMLInputElement;
-  private readonly scaleValueEl: HTMLOutputElement;
   private readonly readableSwitch: HTMLButtonElement;
   private readonly statusEl: HTMLParagraphElement;
-  private readonly presetButtons = new Map<
-    PresetId,
-    { button: HTMLButtonElement; state: HTMLSpanElement }
-  >();
-  private readonly positionButtons = new Map<MenuPosition, HTMLButtonElement>();
+  private readonly presetSwitches = new Map<PresetId, HTMLButtonElement>();
+  private readonly sizeInputs = new Map<number, HTMLInputElement>();
+  private readonly positionInputs = new Map<MenuPosition, HTMLInputElement>();
   private readonly unsubscribe: () => void;
   private readonly shortcut: KeyShortcut | null;
 
@@ -175,7 +184,7 @@ export class AccessibleMenu {
     this.triggerBtn.setAttribute("aria-haspopup", "dialog");
     this.triggerBtn.setAttribute("aria-expanded", "false");
     this.triggerBtn.setAttribute("aria-controls", "sa-panel");
-    this.triggerBtn.innerHTML = `${ICON_ACCESSIBILITY}<span>Accessibility</span>`;
+    this.triggerBtn.innerHTML = `<span class="sa-trigger-icon">${ICON_ACCESSIBILITY}</span><span>Accessibility</span>`;
     if (this.shortcut) {
       this.triggerBtn.setAttribute("aria-keyshortcuts", this.shortcut.label);
       this.triggerBtn.title = `Accessibility settings (${this.shortcut.label})`;
@@ -192,7 +201,7 @@ export class AccessibleMenu {
     });
     this.rootEl.appendChild(this.triggerBtn);
 
-    // Backdrop + side sheet (docked to the trigger's side of the screen)
+    // Backdrop + panel (opens in the trigger's corner)
     this.backdropEl = el("div", "sa-backdrop");
     this.backdropEl.hidden = true;
     this.backdropEl.addEventListener("pointerdown", (event) => {
@@ -227,7 +236,7 @@ export class AccessibleMenu {
     heading.appendChild(title);
     if (this.shortcut) {
       const reopen = el("p", "sa-subtitle");
-      reopen.append("Open or close anytime with ", el("kbd", "", this.shortcut.label));
+      reopen.append(el("kbd", "", this.shortcut.label), " opens and closes this menu");
       heading.appendChild(reopen);
     }
     this.closeBtn = button("sa-icon-btn");
@@ -240,131 +249,88 @@ export class AccessibleMenu {
 
     const body = el("div", "sa-body");
 
-    // Presets: the primary choice, shown as large toggle tiles
-    const presets = this.section(
-      "sa-presets-title",
-      "Presets",
-      "Each preset turns on a group of settings. Combine as many as you need."
-    );
-    const presetGrid = el("div", "sa-presets");
+    // Presets: one switch each, the main thing players come here for
+    const presets = this.section("sa-presets-title", "Presets", "Combine as many as you need.");
+    const presetGroup = el("div", "sa-group");
     for (const preset of PRESET_DEFINITIONS) {
-      const tile = button("sa-preset");
-      tile.setAttribute("aria-pressed", "false");
-      const name = el("span", "sa-preset-name", preset.label);
-      name.id = `sa-preset-${preset.id}`;
-      const description = el("span", "sa-preset-desc", preset.description);
-      description.id = `sa-preset-${preset.id}-desc`;
-      tile.setAttribute("aria-labelledby", name.id);
-      tile.setAttribute("aria-describedby", description.id);
-      const stateRow = el("span", "sa-preset-state");
-      stateRow.setAttribute("aria-hidden", "true");
-      const check = el("span", "sa-check");
-      check.innerHTML = ICON_CHECK;
-      const state = el("span", "", "Off");
-      stateRow.append(check, state);
-      tile.append(name, description, stateRow);
-      tile.addEventListener("click", () => {
-        const enabled = !this.store.get().presets[preset.id];
-        this.store.togglePreset(preset.id, enabled);
-        this.announce(`${preset.label} ${enabled ? "on" : "off"}`);
+      const toggle = this.switchRow(`sa-preset-${preset.id}`, preset.label, preset.description);
+      toggle.addEventListener("click", () => {
+        this.store.togglePreset(preset.id, !this.store.get().presets[preset.id]);
       });
-      this.presetButtons.set(preset.id, { button: tile, state });
-      presetGrid.appendChild(tile);
+      this.presetSwitches.set(preset.id, toggle);
+      presetGroup.appendChild(toggle);
     }
-    presets.appendChild(presetGrid);
+    presets.appendChild(presetGroup);
 
-    // Display: secondary settings, shown as a plain list
+    // Display: how the menu itself looks
     const display = this.section("sa-display-title", "Display");
-    const rows = el("div", "sa-rows");
+    const displayGroup = el("div", "sa-group");
 
-    const sizeRow = el("div", "sa-row");
-    const sizeHead = el("div", "sa-row-head");
-    const sizeLabel = el("label", "sa-row-label", "Menu size");
-    sizeLabel.htmlFor = "sa-menu-size";
-    this.scaleValueEl = el("output", "sa-row-value", "100%");
-    this.scaleValueEl.setAttribute("for", "sa-menu-size");
-    // Visual only: the slider's aria-valuetext and the status line already speak the value.
-    this.scaleValueEl.setAttribute("aria-hidden", "true");
-    sizeHead.append(sizeLabel, this.scaleValueEl);
-    const stepper = el("div", "sa-stepper");
-    const smaller = button("sa-step", "−");
-    smaller.setAttribute("aria-label", "Smaller menu");
-    smaller.addEventListener("click", () => {
-      this.setScale(this.store.get().ui.uiScale - 0.1);
-    });
-    this.scaleSlider = el("input", "sa-range");
-    this.scaleSlider.id = "sa-menu-size";
-    this.scaleSlider.type = "range";
-    this.scaleSlider.min = "1";
-    this.scaleSlider.max = "2";
-    this.scaleSlider.step = "0.1";
-    this.scaleSlider.addEventListener("input", () => {
-      this.setScale(Number.parseFloat(this.scaleSlider.value));
-    });
-    const bigger = button("sa-step", "+");
-    bigger.setAttribute("aria-label", "Bigger menu");
-    bigger.addEventListener("click", () => {
-      this.setScale(this.store.get().ui.uiScale + 0.1);
-    });
-    stepper.append(smaller, this.scaleSlider, bigger);
-    sizeRow.append(sizeHead, stepper);
+    const sizeField = el("div", "sa-field");
+    const sizeLabel = el("div", "sa-field-name", "Menu size");
+    sizeLabel.id = "sa-size-label";
+    const sizes = el("div", "sa-segments");
+    sizes.setAttribute("role", "radiogroup");
+    sizes.setAttribute("aria-labelledby", sizeLabel.id);
+    for (const size of MENU_SIZES) {
+      const { option, input } = radio("sa-size", String(size), "sa-segment");
+      option.appendChild(el("span", "sa-segment-face", `${Math.round(size * 100)}%`));
+      input.addEventListener("change", () => {
+        this.store.update({ ui: { uiScale: size } });
+      });
+      this.sizeInputs.set(size, input);
+      sizes.appendChild(option);
+    }
+    sizeField.append(sizeLabel, sizes);
 
-    const fontRow = el("div", "sa-row sa-row-inline");
-    const fontText = this.rowText(
-      "sa-font-label",
+    this.readableSwitch = this.switchRow(
+      "sa-font",
       "Readable font",
       "Wider spacing and letters that are easier to tell apart."
     );
-    this.readableSwitch = button("sa-switch");
-    this.readableSwitch.setAttribute("role", "switch");
-    this.readableSwitch.setAttribute("aria-checked", "false");
-    this.readableSwitch.setAttribute("aria-labelledby", "sa-font-label");
-    this.readableSwitch.setAttribute("aria-describedby", "sa-font-label-hint");
-    this.readableSwitch.appendChild(el("span", "sa-switch-thumb"));
     this.readableSwitch.addEventListener("click", () => {
-      const next = !this.store.get().ui.readableFont;
-      this.store.update({ ui: { readableFont: next } });
-      this.announce(`Readable font ${next ? "on" : "off"}`);
+      this.store.update({ ui: { readableFont: !this.store.get().ui.readableFont } });
     });
-    fontRow.append(fontText, this.readableSwitch);
 
-    const positionRow = el("div", "sa-row sa-row-inline");
-    const positionText = this.rowText(
-      "sa-position-label",
-      "Button position",
-      "Corner of the screen for the Accessibility button."
+    const positionField = el("div", "sa-field sa-field-inline");
+    const positionText = el("div", "sa-field-text");
+    const positionLabel = el("div", "sa-field-name", "Button position");
+    positionLabel.id = "sa-position-label";
+    positionText.append(
+      positionLabel,
+      el("div", "sa-field-hint", "Corner of the screen for the Accessibility button.")
     );
     const corners = el("div", "sa-corners");
-    corners.setAttribute("role", "group");
-    corners.setAttribute("aria-labelledby", "sa-position-label");
+    corners.setAttribute("role", "radiogroup");
+    corners.setAttribute("aria-labelledby", positionLabel.id);
     for (const pos of MENU_POSITIONS) {
-      const corner = button(`sa-corner sa-corner-${pos.value}`);
-      corner.setAttribute("aria-label", pos.label);
-      corner.setAttribute("aria-pressed", "false");
-      corner.addEventListener("click", () => {
+      const { option, input } = radio("sa-position", pos.value, `sa-corner sa-corner-${pos.value}`);
+      const mark = el("span", "sa-corner-mark");
+      mark.setAttribute("aria-hidden", "true");
+      option.append(mark, el("span", "sa-sr-only", pos.label));
+      input.addEventListener("change", () => {
         this.store.update({ ui: { menuPosition: pos.value } });
-        this.announce(`Button moved to ${pos.label.toLowerCase()}`);
       });
-      this.positionButtons.set(pos.value, corner);
-      corners.appendChild(corner);
+      this.positionInputs.set(pos.value, input);
+      corners.appendChild(option);
     }
-    positionRow.append(positionText, corners);
+    positionField.append(positionText, corners);
 
-    rows.append(sizeRow, fontRow, positionRow);
-    display.appendChild(rows);
+    displayGroup.append(sizeField, this.readableSwitch, positionField);
+    display.appendChild(displayGroup);
 
-    body.append(presets, display, el("p", "sa-meta", `SuperAble ${version}`));
+    body.append(presets, display);
 
-    // Footer: reset + live status
+    // Footer: reset, version, and a screen-reader-only status line
     const footer = el("footer", "sa-footer");
-    const resetBtn = button("sa-reset", "Reset all settings");
+    const resetBtn = button("sa-text-btn", "Reset all settings");
     resetBtn.addEventListener("click", () => {
       this.store.reset();
       this.announce("All settings reset");
     });
-    this.statusEl = el("p", "sa-status", "Changes save automatically");
+    this.statusEl = el("p", "sa-sr-only");
     this.statusEl.setAttribute("role", "status");
-    footer.append(resetBtn, this.statusEl);
+    footer.append(resetBtn, el("span", "sa-meta", `SuperAble ${version}`), this.statusEl);
 
     this.panelEl.append(header, body, footer);
 
@@ -454,52 +420,52 @@ export class AccessibleMenu {
 
     for (const pos of MENU_POSITIONS) {
       this.rootEl.classList.toggle(`pos-${pos.value}`, config.ui.menuPosition === pos.value);
-      const posBtn = this.positionButtons.get(pos.value);
-      if (posBtn) {
-        posBtn.setAttribute("aria-pressed", String(config.ui.menuPosition === pos.value));
-      }
+    }
+    for (const [value, input] of this.positionInputs) {
+      input.checked = config.ui.menuPosition === value;
+    }
+    // A size set through the API between two choices leaves none selected.
+    for (const [size, input] of this.sizeInputs) {
+      input.checked = Math.abs(config.ui.uiScale - size) < 0.001;
     }
 
-    this.scaleSlider.value = String(config.ui.uiScale);
-    const scaleText = `${Math.round(config.ui.uiScale * 100)}%`;
-    this.scaleValueEl.textContent = scaleText;
-    this.scaleSlider.setAttribute("aria-valuetext", scaleText);
-
     this.readableSwitch.setAttribute("aria-checked", String(config.ui.readableFont));
-
-    for (const [id, refs] of this.presetButtons) {
-      const active = config.presets[id];
-      refs.button.setAttribute("aria-pressed", String(active));
-      refs.state.textContent = active ? "On" : "Off";
+    for (const [id, toggle] of this.presetSwitches) {
+      toggle.setAttribute("aria-checked", String(config.presets[id]));
     }
   }
 
   private section(id: string, title: string, hint?: string): HTMLElement {
     const section = el("section", "sa-section");
     section.setAttribute("aria-labelledby", id);
+    const head = el("div", "sa-section-head");
     const heading = el("h3", "sa-section-title", title);
     heading.id = id;
-    section.appendChild(heading);
+    head.appendChild(heading);
     if (hint) {
-      section.appendChild(el("p", "sa-section-hint", hint));
+      head.appendChild(el("p", "sa-section-hint", hint));
     }
+    section.appendChild(head);
     return section;
   }
 
-  private rowText(id: string, label: string, hint: string): HTMLDivElement {
-    const wrap = el("div", "sa-row-text");
-    const labelEl = el("div", "sa-row-label", label);
-    labelEl.id = id;
-    const hintEl = el("div", "sa-row-hint", hint);
-    hintEl.id = `${id}-hint`;
-    wrap.append(labelEl, hintEl);
-    return wrap;
-  }
-
-  private setScale(value: number): void {
-    const next = Math.min(2, Math.max(1, Math.round(value * 10) / 10));
-    this.store.update({ ui: { uiScale: next } });
-    this.announce(`Menu size ${Math.round(next * 100)}%`);
+  /** A whole row that is one big on/off switch: name, one-line explanation, switch. */
+  private switchRow(id: string, label: string, hint: string): HTMLButtonElement {
+    const row = button("sa-switch-row");
+    row.setAttribute("role", "switch");
+    row.setAttribute("aria-checked", "false");
+    row.setAttribute("aria-labelledby", id);
+    row.setAttribute("aria-describedby", `${id}-hint`);
+    const text = el("span", "sa-field-text");
+    const name = el("span", "sa-field-name", label);
+    name.id = id;
+    const description = el("span", "sa-field-hint", hint);
+    description.id = `${id}-hint`;
+    text.append(name, description);
+    const track = el("span", "sa-switch");
+    track.setAttribute("aria-hidden", "true");
+    row.append(text, track);
+    return row;
   }
 
   private isFromMenu(event: Event): boolean {
