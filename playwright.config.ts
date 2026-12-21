@@ -21,8 +21,16 @@ export default defineConfig({
       testDir: "demo/e2e",
       use: {
         baseURL: DEMO_URL,
-        // Software WebGL so the Three.js demo renders on machines without a GPU (CI).
-        launchOptions: { args: ["--use-gl=swiftshader", "--enable-unsafe-swiftshader"] },
+        // Software WebGL so the Three.js demo renders on machines without a GPU (CI), and a
+        // fake camera that needs no permission prompt for the head-tracking tests.
+        launchOptions: {
+          args: [
+            "--use-gl=swiftshader",
+            "--enable-unsafe-swiftshader",
+            "--use-fake-device-for-media-stream",
+            "--use-fake-ui-for-media-stream",
+          ],
+        },
       },
     },
   ],

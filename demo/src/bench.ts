@@ -55,6 +55,12 @@ if (a11y.input.isPointerLockAllowed()) {
 }
 const look = a11y.input.getEdgeLook();
 
+// Webcam head-tracking: "HeadYaw+" and
+// the like are inputs, next to keys.
+// Show its state on your settings screen.
+const head = a11y.input.getHeadTracking();
+preview.srcObject = head.stream;
+
 // When a sound plays: report it, and
 // play it at the player's volume.
 const position =

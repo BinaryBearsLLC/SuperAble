@@ -21,6 +21,9 @@ import type {
   ActionDefinition,
   ActionInfo,
   DwellState,
+  HeadTrackingOptions,
+  HeadTrackingState,
+  HeadTrackingStatus,
   InputModule,
   OnScreenActions,
 } from "./input/types.js";
@@ -43,6 +46,8 @@ export interface SuperAbleOptions {
   camera: Camera;
   /** Log SDK lifecycle messages to the console (default: `false`). */
   debug?: boolean | undefined;
+  /** Webcam head-tracking: where to load its files from, if the game hosts them itself. */
+  headTracking?: HeadTrackingOptions | undefined;
 }
 
 /** Only one SuperAble instance may own the page (one settings store, one set of cues). */
@@ -73,8 +78,8 @@ export class SuperAble {
   /** Volume channels, captions and sound radar: report sounds with `audio.emitCue()`. */
   public readonly audio: AudioModule;
   /**
-   * Game actions on keyboard and gamepad, with remapping, hold-to-toggle, anti-mashing,
-   * one-switch scanning and eye-gaze mode: `input.defineActions()`.
+   * Game actions on keyboard, gamepad and head movements (webcam), with remapping,
+   * hold-to-toggle, anti-mashing, one-switch scanning and eye-gaze mode: `input.defineActions()`.
    */
   public readonly input: InputModule;
 
@@ -84,7 +89,7 @@ export class SuperAble {
   private readonly debug: boolean;
   private disposed = false;
 
-  constructor({ renderer, scene, camera, debug = false }: SuperAbleOptions) {
+  constructor({ renderer, scene, camera, debug = false, headTracking }: SuperAbleOptions) {
     this.renderer = renderer;
     this.scene = scene;
     this.camera = camera;
@@ -106,10 +111,14 @@ export class SuperAble {
     this.cues = new AudioCues(this.store, camera);
     this.audio = this.cues;
     // Eye-gaze mode measures the pointer against the game canvas.
-    this.inputAdapter = new InputAdapter(this.store, () => {
-      const canvas: unknown = (renderer as { domElement?: unknown } | null)?.domElement;
-      return typeof Element !== "undefined" && canvas instanceof Element ? canvas : null;
-    });
+    this.inputAdapter = new InputAdapter(
+      this.store,
+      () => {
+        const canvas: unknown = (renderer as { domElement?: unknown } | null)?.domElement;
+        return typeof Element !== "undefined" && canvas instanceof Element ? canvas : null;
+      },
+      headTracking ?? {}
+    );
     this.input = this.inputAdapter;
 
     this.log("SDK initialized");
@@ -181,6 +190,9 @@ export type {
   AudioModule,
   CueDirectionWord,
   DwellState,
+  HeadTrackingOptions,
+  HeadTrackingState,
+  HeadTrackingStatus,
   InputModule,
   OnScreenActions,
   PaceModule,

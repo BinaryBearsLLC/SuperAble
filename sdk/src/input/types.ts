@@ -6,7 +6,9 @@ export interface ActionDefinition {
    * Default keys, as `KeyboardEvent.code` values (e.g. `["KeyW", "ArrowUp"]`): they name a
    * position on the keyboard, so WASD stays in the same place on every layout. Gamepad inputs
    * go in the same list: `"GamepadButton0"` (a button, by its Gamepad API index) and
-   * `"GamepadAxis0+"` / `"GamepadAxis0-"` (one direction of a stick axis).
+   * `"GamepadAxis0+"` / `"GamepadAxis0-"` (one direction of a stick axis). So do head movements
+   * for webcam head-tracking: `"HeadYaw+"` / `"HeadYaw-"` (turn right / left), `"HeadPitch+"` /
+   * `"HeadPitch-"` (up / down), `"HeadRoll+"` / `"HeadRoll-"` (tilt right / left).
    */
   defaultKeys: ReadonlyArray<string>;
   /** The game wants this key held (sprint, crouch, aim): the player may make it a toggle. */
@@ -66,6 +68,37 @@ export interface DwellState {
   readonly target: Element;
   /** From 0 to 1: at 1 the control is clicked. */
   readonly progress: number;
+}
+
+/**
+ * Where webcam head-tracking stands: `off` (the player has not turned it on), `starting`
+ * (asking for the camera, downloading the face tracker), `on`, `denied` (the player or the
+ * browser refused the camera), `no-camera` (none found, or the page may not use one), `error`
+ * (the face tracker could not be loaded or started).
+ */
+export type HeadTrackingStatus = "off" | "starting" | "on" | "denied" | "no-camera" | "error";
+
+/** Webcam head-tracking as the game should show it (see `InputModule.getHeadTracking`). */
+export interface HeadTrackingState {
+  readonly status: HeadTrackingStatus;
+  /** A face is in view right now. When false, the head counts as in its neutral pose. */
+  readonly faceVisible: boolean;
+  /** Turned right (positive) or left, from -1 to 1 of the full range, from the neutral pose. */
+  readonly yaw: number;
+  /** Up (positive) or down, from -1 to 1. */
+  readonly pitch: number;
+  /** Tilted towards the right shoulder (positive) or the left, from -1 to 1. */
+  readonly roll: number;
+  /** The camera picture, to show the player a preview (mirror it); null unless the camera is open. */
+  readonly stream: MediaStream | null;
+}
+
+/** Where webcam head-tracking loads its files from (see `SuperAbleOptions.headTracking`). */
+export interface HeadTrackingOptions {
+  /** Folder serving the `wasm` files of `@mediapipe/tasks-vision`. Default: the jsDelivr CDN. */
+  wasmUrl?: string | undefined;
+  /** URL of MediaPipe's `face_landmarker.task` model. Default: Google's public model storage. */
+  modelUrl?: string | undefined;
 }
 
 export interface InputModule {
@@ -138,4 +171,12 @@ export interface InputModule {
    * (SuperAble clicks it at 1), for the game to draw. `null` when there is none.
    */
   getDwell(): DwellState | null;
+  /**
+   * Webcam head-tracking (the player turns it on with `input.webcamHeadTrackingEnabled`): its
+   * status, whether a face is in view, the head's position and the camera stream for a preview.
+   * The same object comes back until something changes.
+   */
+  getHeadTracking(): HeadTrackingState;
+  /** Makes the pose the player holds now the neutral one ("looking straight ahead"). */
+  calibrateHead(): void;
 }

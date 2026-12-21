@@ -21,6 +21,9 @@ import type {
   CueDirectionWord,
   DeepPartial,
   DeepReadonly,
+  HeadTrackingOptions,
+  HeadTrackingState,
+  HeadTrackingStatus,
   InputModule,
   OnScreenActions,
   PaceModule,
@@ -41,7 +44,7 @@ describe("public API", () => {
 
   it("exports the documented types", () => {
     expectTypeOf<keyof SuperAbleOptions>().toEqualTypeOf<
-      "renderer" | "scene" | "camera" | "debug"
+      "renderer" | "scene" | "camera" | "debug" | "headTracking"
     >();
     expectTypeOf<A11yConfig["presets"]>().toEqualTypeOf<A11yPresetsConfig>();
     expectTypeOf<A11yConfig["ui"]>().toEqualTypeOf<A11yUiConfig>();
@@ -77,6 +80,17 @@ describe("public API", () => {
     expectTypeOf<InputModule["getDwell"]>().returns.toEqualTypeOf<DwellState | null>();
     expectTypeOf<InputModule["isPointerLockAllowed"]>().returns.toEqualTypeOf<boolean>();
     expectTypeOf<PresetInfo["id"]>().toEqualTypeOf<PresetId>();
+    expectTypeOf<SuperAbleOptions["headTracking"]>().toEqualTypeOf<
+      HeadTrackingOptions | undefined
+    >();
+    expectTypeOf<keyof HeadTrackingOptions>().toEqualTypeOf<"wasmUrl" | "modelUrl">();
+    expectTypeOf<InputModule["getHeadTracking"]>().returns.toEqualTypeOf<HeadTrackingState>();
+    expectTypeOf<HeadTrackingState["status"]>().toEqualTypeOf<HeadTrackingStatus>();
+    expectTypeOf<HeadTrackingStatus>().toEqualTypeOf<
+      "off" | "starting" | "on" | "denied" | "no-camera" | "error"
+    >();
+    expectTypeOf<HeadTrackingState["stream"]>().toEqualTypeOf<MediaStream | null>();
+    expectTypeOf<InputModule["calibrateHead"]>().returns.toEqualTypeOf<void>();
   });
 
   it("has no menu methods: the game builds its own UI", () => {

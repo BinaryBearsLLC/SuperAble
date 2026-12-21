@@ -1,4 +1,5 @@
 import { describeGamepadCode } from "./gamepad.js";
+import { describeHeadCode } from "./webcam/head-tracker.js";
 
 /** What each physical key types on the player's layout (Keyboard Map API: Chrome and Edge). */
 export interface KeyboardLayout {
@@ -45,13 +46,13 @@ const NAMES: Readonly<Record<string, string>> = {
 };
 
 /**
- * A name to show for a key or gamepad input; letters follow the keyboard layout when it is
- * known.
+ * A name to show for a key, gamepad input or head movement; letters follow the keyboard
+ * layout when it is known.
  */
 export function describeKey(code: string, layout: KeyboardLayout | null): string {
-  const gamepad = describeGamepadCode(code);
-  if (gamepad !== null) {
-    return gamepad;
+  const device = describeGamepadCode(code) ?? describeHeadCode(code);
+  if (device !== null) {
+    return device;
   }
   const typed = layout?.get(code);
   if (typed && typed.trim() !== "") {

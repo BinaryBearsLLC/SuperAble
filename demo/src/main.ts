@@ -70,31 +70,31 @@ a11y.input.defineActions({
     supportsAntiMash: true,
     ...game,
   },
-  // Looking around without a mouse: arrow keys or the right stick.
+  // Looking around without a mouse: arrow keys, the right stick, or the head (webcam).
   lookLeft: {
     label: "Look left",
-    defaultKeys: ["ArrowLeft", "GamepadAxis2-"],
+    defaultKeys: ["ArrowLeft", "GamepadAxis2-", "HeadYaw-"],
     axis: { name: "lookX", value: -1 },
     onScreen: false,
     ...game,
   },
   lookRight: {
     label: "Look right",
-    defaultKeys: ["ArrowRight", "GamepadAxis2+"],
+    defaultKeys: ["ArrowRight", "GamepadAxis2+", "HeadYaw+"],
     axis: { name: "lookX", value: 1 },
     onScreen: false,
     ...game,
   },
   lookUp: {
     label: "Look up",
-    defaultKeys: ["ArrowUp", "GamepadAxis3-"],
+    defaultKeys: ["ArrowUp", "GamepadAxis3-", "HeadPitch+"],
     axis: { name: "lookY", value: 1 },
     onScreen: false,
     ...game,
   },
   lookDown: {
     label: "Look down",
-    defaultKeys: ["ArrowDown", "GamepadAxis3+"],
+    defaultKeys: ["ArrowDown", "GamepadAxis3+", "HeadPitch-"],
     axis: { name: "lookY", value: -1 },
     onScreen: false,
     ...game,

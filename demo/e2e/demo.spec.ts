@@ -636,3 +636,86 @@ test.describe("eye-gaze mode", () => {
     await expect(problem.locator(".state")).toHaveText("On");
   });
 });
+
+test.describe("webcam head-tracking", () => {
+  /** Everything head-tracking downloads: the library (its own file), its wasm, the face model. */
+  const HEAD_FILES = /vision_bundle|tasks-vision|face_landmarker/;
+  const status = (page: Page) => page.locator(".head-status");
+
+  /** Records head-tracking downloads, and keeps the test off the internet. */
+  async function watchDownloads(page: Page): Promise<string[]> {
+    const urls: string[] = [];
+    page.on("request", (request) => {
+      if (HEAD_FILES.test(request.url())) {
+        urls.push(request.url());
+      }
+    });
+    await page.route(/cdn\.jsdelivr\.net|storage\.googleapis\.com/, (route) => route.abort());
+    return urls;
+  }
+
+  test("nothing is downloaded while it is off", async ({ page }) => {
+    const urls = await watchDownloads(page);
+    await page.goto("/");
+    await openSettings(page);
+    await expect(page.getByRole("switch", { name: "Webcam head-tracking" })).not.toBeChecked();
+    await expect(status(page)).toBeHidden();
+    await expect(page.locator(".head-preview")).toBeHidden();
+
+    await page.locator("#play").click();
+    await page.waitForTimeout(500);
+
+    expect(urls).toEqual([]);
+  });
+
+  test("a refused camera downloads nothing, and the game says what to do", async ({ page }) => {
+    const urls = await watchDownloads(page);
+    // The player answers "Block" to the browser's camera question.
+    await page.addInitScript(() => {
+      navigator.mediaDevices.getUserMedia = () =>
+        Promise.reject(new DOMException("Permission denied", "NotAllowedError"));
+    });
+    await page.goto("/");
+    await openSettings(page);
+
+    await page.getByRole("switch", { name: "Webcam head-tracking" }).check();
+
+    await expect(status(page)).toContainText("The camera is blocked");
+    await expect(page.locator(".head-preview")).toBeHidden();
+    expect(urls).toEqual([]);
+
+    // Off again: the message goes away.
+    await page.getByRole("switch", { name: "Webcam head-tracking" }).uncheck();
+    await expect(status(page)).toBeHidden();
+  });
+
+  // The test browser has a fake camera that is always allowed (see playwright.config.ts).
+  test("the face tracker is downloaded once the player turns it on", async ({ page }) => {
+    const urls = await watchDownloads(page);
+    await page.goto("/");
+    await openSettings(page);
+    expect(urls).toEqual([]);
+
+    await page.getByRole("switch", { name: "Webcam head-tracking" }).check();
+
+    // The library comes as its own file, then asks for the wasm of the same version. The
+    // test blocks the internet, so the game ends up saying it could not load.
+    await expect(status(page)).toContainText("could not load");
+    expect(urls.some((url) => /\/assets\/vision_bundle[^/]*\.js$/.test(url))).toBe(true);
+    expect(urls.some((url) => url.includes("/npm/@mediapipe/tasks-vision@1.5.0/wasm/"))).toBe(true);
+    // The camera is let go.
+    await expect(page.locator(".head-preview")).toBeHidden();
+  });
+
+  test("head movements are listed with the keys of the look actions", async ({ page }) => {
+    await page.goto("/");
+    await openSettings(page);
+
+    const row = page.locator(".key-field", { hasText: "Look left" });
+    await expect(row.locator("kbd")).toHaveText([
+      "Left arrow",
+      "Right stick left",
+      "Turn head left",
+    ]);
+  });
+});

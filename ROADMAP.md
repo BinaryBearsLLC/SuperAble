@@ -73,8 +73,11 @@ No new accessibility features: make what exists reliable and easy to integrate.
 
 ## Milestone 3C — InputAdapter: Optional Webcam Head-Tracking (`sdk/src/input/webcam`)
 
-- [ ] Strictly lazy-loaded (`import()`) `@mediapipe/tasks-vision` Face Landmarker (0 bytes downloaded when toggled OFF).
-- [ ] Maps head tilt/yaw to movement or look axes with one-click neutral pose calibration.
+- [x] Strictly lazy-loaded (`import()`) `@mediapipe/tasks-vision` Face Landmarker (0 bytes downloaded when toggled OFF): the camera is asked for first, and the library, its WebAssembly files and the face model are downloaded only once it is granted. The dependency is pinned (1.5.0); `headTracking: { wasmUrl, modelUrl }` lets a game serve the files itself.
+- [x] Maps head tilt/yaw to movement or look axes with one-click neutral pose calibration: head movements are binding codes (`HeadYaw±`, `HeadPitch±`, `HeadRoll±`) next to keys and gamepad inputs, with the player's dead zone and sensitivity, remappable; `calibrateHead()` sets the neutral pose.
+- [x] `getHeadTracking()` for the game's settings screen: status (`off`, `starting`, `on`, `denied`, `no-camera`, `error`), face in view, head angles and the camera picture for a preview. The video never leaves the player's device.
+- [x] Demo: switch, status messages, mirrored camera preview, "Set this as looking straight ahead", head movements on the look actions.
+- _Tested:_ unit tests with a simulated camera and tracker; the whole chain with the real MediaPipe library and face model on a recorded face in Chromium. Not yet tested by players on physical webcams, or in Firefox.
 - _Targets:_ motor-impaired players without dedicated adaptive hardware.
 
 ---

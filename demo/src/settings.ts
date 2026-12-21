@@ -1,4 +1,11 @@
-import type { A11yConfig, ActionInfo, DeepPartial, DeepReadonly, SuperAble } from "superable";
+import type {
+  A11yConfig,
+  ActionInfo,
+  DeepPartial,
+  DeepReadonly,
+  HeadTrackingState,
+  SuperAble,
+} from "superable";
 
 /**
  * This game's own accessibility options screen. It is drawn in the game's style and only
@@ -16,6 +23,26 @@ const DEAD_ZONES = [0, 0.15, 0.3, 0.45, 0.6];
 const SENSITIVITIES = [0.5, 0.75, 1, 1.5, 2];
 const SCAN_TIMES_MS = [3000, 2000, 1200, 800, 500];
 const DWELL_TIMES_MS = [800, 500, 300];
+
+/** What this game tells the player about the webcam, for each state SuperAble reports. */
+function headMessage({ status, faceVisible }: HeadTrackingState): string {
+  switch (status) {
+    case "off":
+      return "";
+    case "starting":
+      return "Starting the camera…";
+    case "on":
+      return faceVisible
+        ? "Following your head. Turn it to look around."
+        : "No face in view. Sit in front of the camera.";
+    case "denied":
+      return "The camera is blocked. Allow the camera for this page in your browser, then turn this on again.";
+    case "no-camera":
+      return "No camera found. Plug one in, then turn this on again.";
+    case "error":
+      return "Head-tracking could not load. Check your internet connection, then turn this on again.";
+  }
+}
 
 const percent = (value: number): string => `${Math.round(value * 100)}%`;
 const seconds = (ms: number): string => `${ms / 1000} s`;
@@ -147,6 +174,7 @@ export class SettingsScreen {
           seconds
         ),
       ]),
+      this.headTracking(),
       this.group("Text", [
         this.choices(
           "Text size",
@@ -325,6 +353,74 @@ export class SettingsScreen {
       value.textContent = percent(current);
     });
     return field;
+  }
+
+  /**
+   * Webcam head-tracking: the switch, what the camera is doing, a mirrored preview and a
+   * button to set the neutral position. SuperAble opens the camera, follows the head and
+   * reports how it is going (`input.getHeadTracking()`); this game only shows it.
+   */
+  private headTracking(): HTMLElement {
+    const panel = make("div", "head-panel");
+    const status = make("p", "head-status");
+    status.setAttribute("role", "status");
+    const preview = make("div", "head-preview");
+    const video = make("video");
+    video.muted = true;
+    video.playsInline = true;
+    video.setAttribute("aria-label", "Camera preview");
+    // Shows how far the head is turned, so the player sees what the game sees.
+    const dot = make("span", "head-dot");
+    preview.append(video, dot);
+    const center = make("button", "btn-secondary", "Set this as looking straight ahead");
+    center.type = "button";
+    center.addEventListener("click", () => {
+      this.a11y.input.calibrateHead();
+      this.status.textContent = "Neutral head position set";
+    });
+    panel.append(status, preview, center);
+
+    let frame: number | null = null;
+    const follow = (): void => {
+      const { yaw, pitch } = this.a11y.input.getHeadTracking();
+      dot.style.setProperty("--yaw", yaw.toFixed(3));
+      dot.style.setProperty("--pitch", pitch.toFixed(3));
+      frame = requestAnimationFrame(follow);
+    };
+    this.syncs.push(() => {
+      const tracking = this.a11y.input.getHeadTracking();
+      const message = headMessage(tracking);
+      if (status.textContent !== message) {
+        status.textContent = message;
+      }
+      status.hidden = message === "";
+      if (video.srcObject !== tracking.stream) {
+        video.srcObject = tracking.stream;
+        if (tracking.stream) {
+          void video.play().catch(() => undefined);
+        }
+      }
+      preview.hidden = tracking.stream === null;
+      dot.hidden = !tracking.faceVisible;
+      center.hidden = tracking.status !== "on";
+      // The dot is only followed while there is a head to follow.
+      if (tracking.status === "on" && frame === null) {
+        follow();
+      } else if (tracking.status !== "on" && frame !== null) {
+        cancelAnimationFrame(frame);
+        frame = null;
+      }
+    });
+
+    return this.group("Head movements", [
+      this.switchField(
+        "Webcam head-tracking",
+        "Turn and nod your head to look around. The video stays on your device: nothing is recorded or sent.",
+        (config) => config.input.webcamHeadTrackingEnabled,
+        (webcamHeadTrackingEnabled) => ({ input: { webcamHeadTrackingEnabled } })
+      ),
+      panel,
+    ]);
   }
 
   /**

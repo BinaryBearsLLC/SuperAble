@@ -1,6 +1,13 @@
 import type { ConfigStore } from "../core/store.js";
 import type { A11yConfig, DeepReadonly } from "../core/types.js";
-import { getGamepads, isGamepadCode, readGamepadValue, readPressed } from "./gamepad.js";
+import {
+  getGamepads,
+  isGamepadCode,
+  PRESS_AT,
+  readGamepadValue,
+  readPressed,
+  RELEASE_AT,
+} from "./gamepad.js";
 import { GazePointer } from "./gaze.js";
 import { describeKey } from "./keys.js";
 import type { KeyboardLayout } from "./keys.js";
@@ -8,9 +15,12 @@ import type {
   ActionDefinition,
   ActionInfo,
   DwellState,
+  HeadTrackingOptions,
+  HeadTrackingState,
   InputModule,
   OnScreenActions,
 } from "./types.js";
+import { HeadTracker, isHeadCode } from "./webcam/head-tracker.js";
 
 /** A press nobody read within this time is dropped, so it never fires late (ms). */
 const PRESS_TTL_MS = 500;
@@ -64,9 +74,9 @@ function unique(keys: ReadonlyArray<string>): string[] {
   return [...new Set(keys.filter((key) => key !== ""))];
 }
 
-/** Keys are rebound device by device: the keyboard key and the gamepad button of an action. */
-function deviceOf(code: string): "gamepad" | "keyboard" {
-  return isGamepadCode(code) ? "gamepad" : "keyboard";
+/** Keys are rebound device by device: an action's keyboard key, gamepad button, head movement. */
+function deviceOf(code: string): "gamepad" | "head" | "keyboard" {
+  return isGamepadCode(code) ? "gamepad" : isHeadCode(code) ? "head" : "keyboard";
 }
 
 const FIELDS = 'input, textarea, select, [contenteditable=""], [contenteditable="true"]';
@@ -104,9 +114,9 @@ export class InputAdapter implements InputModule {
   private enabled = true;
   private context: string | null = null;
   private listening = false;
-  /** Gamepad inputs that are pressed, as of the last reading. */
+  /** Gamepad inputs and head movements that are pressed, as of the last reading. */
   private padPressed = new Set<string>();
-  /** How far each bound gamepad input is pressed (0 to 1), as of the last reading. */
+  /** How far each bound gamepad input or head movement is pushed (0 to 1), as of the last reading. */
   private readonly padValues = new Map<string, number>();
   private polledAt = Number.NEGATIVE_INFINITY;
   private captureTimer: ReturnType<typeof setInterval> | null = null;
@@ -114,6 +124,7 @@ export class InputAdapter implements InputModule {
   /** One-switch scanning: when the first action was (or would have been) lit. */
   private scanStartedAt = 0;
   private readonly gaze: GazePointer;
+  private readonly head: HeadTracker;
   private layout: KeyboardLayout | null = null;
   private layoutRequested = false;
   private capture: ((code: string | null) => void) | null = null;
@@ -125,9 +136,14 @@ export class InputAdapter implements InputModule {
 
   constructor(
     private readonly store: ConfigStore,
-    private readonly getArea: () => Element | null = () => null
+    private readonly getArea: () => Element | null = () => null,
+    headTracking: HeadTrackingOptions = {}
   ) {
     this.config = store.get();
+    // The game's screens follow the tracking status the way they follow the settings.
+    this.head = new HeadTracker(headTracking, () => {
+      store.notify();
+    });
     this.gaze = new GazePointer(getArea, () => this.config.input.dwellTimeMs);
     this.unsubscribe = store.subscribe((config) => {
       const scanning = this.config.input.oneSwitchEnabled;
@@ -262,7 +278,11 @@ export class InputAdapter implements InputModule {
       wanted.length === 0 ? [] : this.keysOf(state).filter((key) => !devices.has(deviceOf(key)));
     const all = unique([...kept, ...wanted]);
     const patch: Record<string, string[]> = {
-      [state.id]: [...all.filter((key) => !isGamepadCode(key)), ...all.filter(isGamepadCode)],
+      // Keyboard keys first, then gamepad inputs and head movements.
+      [state.id]: [
+        ...all.filter((key) => deviceOf(key) === "keyboard"),
+        ...all.filter((key) => deviceOf(key) !== "keyboard"),
+      ],
     };
     const losers: string[] = [];
     for (const other of this.actions.values()) {
@@ -370,10 +390,19 @@ export class InputAdapter implements InputModule {
     return this.gaze.getDwell();
   }
 
+  public getHeadTracking(): HeadTrackingState {
+    return this.head.getState();
+  }
+
+  public calibrateHead(): void {
+    this.head.calibrate();
+  }
+
   public dispose(): void {
     this.unsubscribe();
     this.capture?.(null);
     this.gaze.stop();
+    this.head.dispose();
     this.listenForSwitchClicks(false);
     if (this.listening) {
       window.removeEventListener("keydown", this.onKeyDown, true);
@@ -586,9 +615,9 @@ export class InputAdapter implements InputModule {
   }
 
   /**
-   * Reads the gamepads (the Gamepad API has no events for buttons and sticks). Called when
-   * the game asks for input, so nothing runs while nobody asks. `quiet` only takes note of
-   * what is pressed, without pressing anything.
+   * Reads the gamepads (the Gamepad API has no events for buttons and sticks) and the head
+   * tracker. Called when the game asks for input, so nothing runs while nobody asks. `quiet`
+   * only takes note of what is pressed, without pressing anything.
    */
   private poll(force = false, quiet = false): void {
     const time = now();
@@ -596,20 +625,30 @@ export class InputAdapter implements InputModule {
       return;
     }
     this.polledAt = time;
-    if (!this.needsGamepads()) {
+    const tracking = this.head.getState().status === "on";
+    const pads = this.needsGamepads() ? getGamepads() : [];
+    if (!tracking && pads.length === 0 && this.padPressed.size === 0) {
+      this.padValues.clear();
       return;
     }
-    const pads = getGamepads();
     const { deadzone, sensitivity } = this.config.input;
-    const pressed = readPressed(pads, deadzone, this.padPressed);
     const before = this.padPressed;
+    const pressed = readPressed(pads, deadzone, before);
+    const head = tracking ? this.head.read(deadzone) : null;
+    for (const [code, pushed] of head ?? []) {
+      if (pushed >= (before.has(code) ? RELEASE_AT : PRESS_AT)) {
+        pressed.add(code);
+      }
+    }
     this.padPressed = pressed;
 
     this.padValues.clear();
     for (const code of this.keyMap.keys()) {
-      if (isGamepadCode(code)) {
+      // Sensitivity is for sticks and the head: above 1, a small move is enough for full speed.
+      if (isHeadCode(code)) {
+        this.padValues.set(code, Math.min(1, (head?.get(code) ?? 0) * sensitivity));
+      } else if (isGamepadCode(code)) {
         const value = readGamepadValue(code, pads, deadzone);
-        // Sensitivity is for sticks: above 1, a small push is enough for full speed.
         const isStick = code.startsWith("GamepadAxis");
         this.padValues.set(code, isStick ? Math.min(1, value * sensitivity) : value);
       }
@@ -642,6 +681,11 @@ export class InputAdapter implements InputModule {
       this.gaze.stop();
     }
     this.listenForSwitchClicks(this.config.input.oneSwitchEnabled);
+    if (this.config.input.webcamHeadTrackingEnabled) {
+      this.head.start();
+    } else if (this.head.getState().status !== "off") {
+      this.head.stop();
+    }
     this.keyMap = new Map();
     for (const state of this.actions.values()) {
       const keys = this.keysOf(state);

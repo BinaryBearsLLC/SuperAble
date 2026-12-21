@@ -8,5 +8,6 @@ export default defineConfig((options) => ({
   // In watch mode, keep the previous files until the new ones are written so the
   // demo dev server never sees a missing package.
   clean: !options.watch,
-  external: ["three"],
+  // three is the game's; MediaPipe stays a separate package, loaded on demand (head-tracking).
+  external: ["three", "@mediapipe/tasks-vision"],
 }));

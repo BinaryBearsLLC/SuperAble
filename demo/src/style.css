@@ -900,6 +900,45 @@ body.gaze-mode .reset-buttons {
   cursor: pointer;
 }
 
+/* Webcam head-tracking: status, mirrored preview, neutral position. */
+.head-panel {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+  padding: 4px 0 12px;
+}
+.head-status {
+  font-size: 1.25rem;
+}
+.head-preview {
+  position: relative;
+  width: min(100%, 320px);
+  aspect-ratio: 4 / 3;
+  overflow: hidden;
+  border: 1.5px solid var(--ink);
+  border-radius: 6px;
+  background: var(--code-bg);
+}
+.head-preview video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  /* Like a mirror: moving right moves the picture right. */
+  transform: scaleX(-1);
+}
+.head-dot {
+  position: absolute;
+  left: calc(50% + var(--yaw, 0) * 45%);
+  top: calc(50% - var(--pitch, 0) * 45%);
+  width: 18px;
+  height: 18px;
+  margin: -9px 0 0 -9px;
+  border: 3px solid #ffffff;
+  border-radius: 50%;
+  background: var(--focus);
+  box-shadow: 0 0 0 2px var(--ink);
+}
+
 .reset-area {
   margin-top: 24px;
 }

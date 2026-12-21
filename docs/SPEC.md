@@ -132,7 +132,7 @@ import { SuperAble } from "superable"; // ESM only; `three` (>=0.150) is a peer 
 
 The package exposes exactly one runtime export, `SuperAble`, plus these types:
 
-`SuperAbleOptions`, `A11yConfig`, `A11yPresetsConfig`, `A11yUiConfig`, `A11yPaceAudioConfig`, `A11yInputConfig`, `A11yVisualConfig`, `PresetId`, `PresetInfo`, `ColorblindMode`, `ConfigListener`, `DeepPartial`, `DeepReadonly`, `PaceModule`, `AudioModule`, `AudioChannel`, `AudioCueCategory`, `AudioCueOptions`, `ActiveCue`, `CueDirectionWord`, `InputModule`, `ActionDefinition`, `ActionInfo`, `OnScreenActions`, `DwellState`.
+`SuperAbleOptions`, `A11yConfig`, `A11yPresetsConfig`, `A11yUiConfig`, `A11yPaceAudioConfig`, `A11yInputConfig`, `A11yVisualConfig`, `PresetId`, `PresetInfo`, `ColorblindMode`, `ConfigListener`, `DeepPartial`, `DeepReadonly`, `PaceModule`, `AudioModule`, `AudioChannel`, `AudioCueCategory`, `AudioCueOptions`, `ActiveCue`, `CueDirectionWord`, `InputModule`, `ActionDefinition`, `ActionInfo`, `OnScreenActions`, `DwellState`, `HeadTrackingState`, `HeadTrackingStatus`, `HeadTrackingOptions`.
 
 Everything else in the package is internal and may change without notice. Adding or removing an export is an API change: update this section and the guard test `sdk/test/unit/public-api.test.ts` together.
 
@@ -173,6 +173,8 @@ export interface SuperAbleOptions {
   camera: Camera;
   /** Log SDK lifecycle messages to the console (default false: the SDK is silent). */
   debug?: boolean | undefined;
+  /** Where webcam head-tracking downloads its files from (default: public CDNs, see Input Module). */
+  headTracking?: HeadTrackingOptions | undefined;
 }
 
 /** A preset as a game's settings screen should offer it. */
@@ -196,7 +198,7 @@ export class SuperAble {
   readonly pace: PaceModule;
   /** Volume channels and sound cues for captions and radar (Milestone 2). */
   readonly audio: AudioModule;
-  /** Game actions on keyboard and gamepad: remapping, hold-to-toggle, anti-mashing, one-switch, eye gaze (Milestones 3A–3B). */
+  /** Game actions on keyboard and gamepad: remapping, hold-to-toggle, anti-mashing, one-switch, eye gaze, webcam head-tracking (Milestones 3A–3C). */
   readonly input: InputModule;
 
   constructor(options: SuperAbleOptions);
@@ -322,7 +324,7 @@ export interface AudioModule {
 
 ---
 
-### Input Module (Milestones 3A–3B)
+### Input Module (Milestones 3A–3C)
 
 #### Input Module (`a11y.input`)
 
@@ -417,11 +419,69 @@ yaw -= look.x * TURN_SPEED * dt;
 pitch += look.y * TURN_SPEED * dt;
 ```
 
+**Webcam head-tracking (Milestone 3C).** For players without adaptive hardware: an ordinary webcam follows the player's head, and head movements become inputs that actions are bound to, next to keys and gamepad inputs.
+
+| Code                        | Head movement                              |
+| --------------------------- | ------------------------------------------ |
+| `HeadYaw+` / `HeadYaw-`     | Turning right / left (as when saying "no") |
+| `HeadPitch+` / `HeadPitch-` | Up / down (as when saying "yes")           |
+| `HeadRoll+` / `HeadRoll-`   | Tilting towards the right / left shoulder  |
+
+```ts
+a11y.input.defineActions({
+  lookRight: {
+    label: "Look right",
+    defaultKeys: ["ArrowRight", "GamepadAxis2+", "HeadYaw+"],
+    axis: { name: "lookX", value: 1 },
+  },
+  // ...
+});
+
+// The player turns it on in the game's settings screen:
+a11y.updateConfig({ input: { webcamHeadTrackingEnabled: true } });
+
+// The settings screen shows how it is going, and offers one-click calibration:
+const head = a11y.input.getHeadTracking();
+statusText.textContent = MESSAGES[head.status];
+preview.srcObject = head.stream; // a <video>; mirror it with CSS
+centerButton.onclick = () => a11y.input.calibrateHead();
+```
+
+- **Like a stick:** `getAxis()` grows with how far the head has moved from its neutral pose (full at about 25° of turning, 18° up or down, 22° of tilt), with the player's `deadzone` and `sensitivity`; `isActive()` and `isTriggered()` count a movement as pressed past half-way. Head movements are remapped like any input: `captureKey()` resolves with one, `rebind()` replaces the action's head movements and leaves its keys and gamepad inputs alone, `getKeyLabel("HeadYaw+")` is "Turn head right".
+- **Neutral pose:** the pose the player settles in when their face comes into view (a face that just appeared steers nothing for 0.4 s). `calibrateHead()` makes the current pose the neutral one: offer it as a button. While no face is in view the head counts as neutral, so nothing stays stuck.
+- **Nothing is loaded until the player turns it on.** With `webcamHeadTrackingEnabled` off, no camera is asked for and not one byte of MediaPipe is downloaded. When the player turns it on, the browser asks for the camera first; only once it is granted are `@mediapipe/tasks-vision` (a dynamic `import()`, which bundlers put in a file of its own), its WebAssembly files and the face model downloaded. Turning it off stops the camera and frees the tracker. A player who leaves it on gets it started again on the next visit.
+- **Privacy:** the video is processed in the browser, on the player's device. SuperAble never records it and never sends it anywhere. Say so next to the switch.
+- **`getHeadTracking()`** is what the settings screen shows: `status`, `faceVisible`, `yaw` / `pitch` / `roll` from -1 to 1, and `stream` (the camera picture, for a preview). `subscribe()` listeners are called when the status changes and when the face goes out of view or comes back.
+
+| `status`    | Meaning                                                                                        |
+| ----------- | ---------------------------------------------------------------------------------------------- |
+| `off`       | The setting is off                                                                             |
+| `starting`  | Waiting for the camera permission, or downloading the tracker                                  |
+| `on`        | Following the head (check `faceVisible`)                                                       |
+| `denied`    | The player or the browser blocked the camera                                                   |
+| `no-camera` | No camera, or the page may not use one (camera access needs HTTPS or localhost)                |
+| `error`     | The tracker could not be downloaded or started (offline, blocked by a content security policy) |
+
+After `denied`, `no-camera` or `error` the camera is closed; turning the setting off and on tries again.
+
+- **Where the files come from:** `@mediapipe/tasks-vision` is a dependency of `superable`, pinned to the exact version it is tested with (1.5.0). By default its WebAssembly files come from jsDelivr (`https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/wasm`) and the face model from Google's public model storage (`https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task`). To serve them yourself (offline games, a strict content security policy), copy `node_modules/@mediapipe/tasks-vision/wasm` and the model file to your server and pass their addresses:
+
+```ts
+const a11y = new SuperAble({
+  renderer,
+  scene,
+  camera,
+  headTracking: { wasmUrl: "/vendor/mediapipe/wasm", modelUrl: "/vendor/face_landmarker.task" },
+});
+```
+
+- **How far it is tested:** unit tests with a simulated camera and tracker; the whole chain (camera, real MediaPipe library, real face model) on a recorded face in Chromium, where a 15° head tilt reads as 15°. Not yet tested by players on physical webcams, or in Firefox.
+
 ```ts
 export interface ActionDefinition {
   /** Name for the game's controls screen (English: translate it if your game does). */
   label: string;
-  /** Default keys as KeyboardEvent.code values, and gamepad inputs (e.g., ["KeyW", "GamepadAxis1-"]). */
+  /** Default keys as KeyboardEvent.code values, gamepad inputs and head movements (e.g., ["KeyW", "GamepadAxis1-", "HeadPitch+"]). */
   defaultKeys: ReadonlyArray<string>;
   /** The game wants this key held: the player may make it a toggle. */
   supportsToggle?: boolean | undefined;
@@ -472,6 +532,30 @@ export interface DwellState {
   readonly progress: number;
 }
 
+export type HeadTrackingStatus = "off" | "starting" | "on" | "denied" | "no-camera" | "error";
+
+/** Webcam head-tracking as the game should show it (frozen). */
+export interface HeadTrackingState {
+  readonly status: HeadTrackingStatus;
+  /** A face is in view right now. When false, the head counts as in its neutral pose. */
+  readonly faceVisible: boolean;
+  /** Turned right (positive) or left, from -1 to 1 of the full range, from the neutral pose. */
+  readonly yaw: number;
+  /** Up (positive) or down, from -1 to 1. */
+  readonly pitch: number;
+  /** Tilted towards the right shoulder (positive) or the left, from -1 to 1. */
+  readonly roll: number;
+  /** The camera picture, to show the player a preview (mirror it); null unless the camera is open. */
+  readonly stream: MediaStream | null;
+}
+
+export interface HeadTrackingOptions {
+  /** Folder serving the `wasm` files of `@mediapipe/tasks-vision`. Default: the jsDelivr CDN. */
+  wasmUrl?: string | undefined;
+  /** URL of MediaPipe's `face_landmarker.task` model. Default: Google's public model storage. */
+  modelUrl?: string | undefined;
+}
+
 export interface InputModule {
   /** Registers the game's actions; SuperAble starts listening to the keyboard. Calling it again replaces them. */
   defineActions(actions: Readonly<Record<string, ActionDefinition>>): void;
@@ -520,10 +604,14 @@ export interface InputModule {
 
   /** Eye-gaze mode: the control about to be clicked and its progress, or null. */
   getDwell(): DwellState | null;
+
+  /** Webcam head-tracking: its state, for the game's settings screen. */
+  getHeadTracking(): HeadTrackingState;
+
+  /** Webcam head-tracking: the pose the player holds now becomes "looking straight ahead". */
+  calibrateHead(): void;
 }
 ```
-
-Planned for Milestone 3C (not implemented yet): webcam head-tracking.
 
 ---
 
@@ -557,5 +645,5 @@ export interface VisualModule {
 ## 3. Architectural Constraints
 
 - **Headless:** the SDK renders no UI. It adds no elements, styles, fonts or window listeners to the page; every visible piece of accessibility (settings screen, captions, radar) is drawn by the game from the public API, in the game's style.
-- **Zero-Byte Lazy Loading:** `@mediapipe/tasks-vision` is imported exclusively inside an async loader triggered only when `config.input.webcamHeadTrackingEnabled` becomes `true`.
+- **Zero-Byte Lazy Loading:** `@mediapipe/tasks-vision` is imported in one place only (`sdk/src/input/webcam/loader.ts`), with a dynamic `import()` that runs only after the player turned `config.input.webcamHeadTrackingEnabled` on and the camera was granted. It stays external in the SDK bundle. While the setting is off, nothing of it is downloaded and the camera is never asked for.
 - **No Demo Leakage:** the demo consumes `superable` purely as an external library. It builds its own settings screen, captions and radar with the public API, like any game, but never reimplements or polyfills SDK logic (rules, ranges, presets, timing, directions, saving).

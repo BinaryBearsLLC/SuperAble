@@ -16,9 +16,12 @@ type GamepadSource =
   | { readonly kind: "button"; readonly index: number }
   | { readonly kind: "axis"; readonly index: number; readonly sign: 1 | -1 };
 
-/** A stick direction counts as pressed from this value, and as released below the second one. */
-const PRESS_AT = 0.5;
-const RELEASE_AT = 0.35;
+/**
+ * A stick direction (or head movement) counts as pressed from the first value, and as released
+ * below the second one.
+ */
+export const PRESS_AT = 0.5;
+export const RELEASE_AT = 0.35;
 
 export function isGamepadCode(code: string): boolean {
   return code.startsWith("Gamepad");
