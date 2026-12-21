@@ -26,6 +26,7 @@ interface FixtureSdk {
   audio: {
     emitCue(cue: unknown): void;
     getGain(channel: string): number;
+    setCueStyle(style: unknown): void;
   };
   pace: { isPaused(): boolean; getDelta(raw: number): number };
 }
@@ -97,4 +98,38 @@ test("Sound and Game controls drive getGain and the pause", async ({ page }) => 
   expect(await page.evaluate(() => (window as unknown as FixtureWindow).sdk.pace.isPaused())).toBe(
     true
   );
+});
+
+test("the game styles its cues: icon, speaker, colour, size and background", async ({ page }) => {
+  const warnings: string[] = [];
+  page.on("console", (message) => {
+    if (message.type() === "warning") warnings.push(message.text());
+  });
+  await page.evaluate(() => {
+    const a11y = (window as unknown as FixtureWindow).sdk;
+    a11y.updateConfig({ paceAudio: { captionsEnabled: true, soundRadarEnabled: true } });
+    a11y.audio.setCueStyle({
+      captionTextSize: 24,
+      captionBackground: "rgba(0, 0, 0, 0.5)",
+      categories: {
+        dialogue: { icon: "💬", color: "rgb(0, 200, 120)" },
+        danger: { color: "nope" },
+      },
+    });
+    a11y.audio.emitCue({
+      label: "Over here!",
+      speaker: "Mara",
+      position: { x: -6, y: 0, z: 0 },
+      category: "dialogue",
+    });
+  });
+
+  const caption = page.locator(".sa-caption");
+  // Icon, then the speaker (its colon is drawn by CSS), then the line.
+  await expect(caption).toHaveText(/^💬Mara\s*Over here!/);
+  await expect(caption).toHaveCSS("font-size", "24px");
+  await expect(caption).toHaveCSS("background-color", "rgba(0, 0, 0, 0.5)");
+  await expect(caption.locator(".sa-cue-icon")).toHaveCSS("color", "rgb(0, 200, 120)");
+  await expect(page.locator(".sa-marker-label")).toHaveText("💬Over here!");
+  expect(warnings).toEqual(["[SuperAble] categories.danger.color must be a CSS colour, got nope."]);
 });

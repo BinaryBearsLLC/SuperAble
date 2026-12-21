@@ -19,6 +19,8 @@ camera.rotation.order = "YXZ";
 
 // --- SuperAble integration: this line is all the game needs ---
 const a11y = new SuperAble({ renderer, scene, camera, debug: true });
+// Optional: the game picks how its sound cues look (here, an icon for danger sounds).
+a11y.audio.setCueStyle({ categories: { danger: { icon: "⚠" } } });
 
 // --- Lighting ---
 const ambientLight = new THREE.AmbientLight(0xffffff, 0.7);

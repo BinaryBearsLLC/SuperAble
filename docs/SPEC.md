@@ -109,6 +109,8 @@ export interface A11yConfig {
 | `photosensitivity` | Enables `antiFlashEnabled: true`, `reduceMotion: true`, moderates `brightness`                                        |
 | `noAudio`          | Enables `soundRadarEnabled: true`, `captionsEnabled: true`                                                            |
 
+**Availability in the menu:** a preset appears as a normal switch only once the SDK delivers what its description promises. Until then it is greyed out (disabled, tagged "Coming soon") so players do not rely on it: `oneHand` until Milestone 3A, `photosensitivity` until Milestone 4. `lowVision` is available, and its description only promises what works today (bigger menu and captions, readable font); its `contrast` and `highContrastOutline` values take effect with Milestone 4. The API is not restricted: `togglePreset()` / `updateConfig({ presets })` still set every flag and value (a game may honour them itself), and a preset that is on can always be turned off from the menu.
+
 Disabling a preset restores the values it replaced, except settings the user changed while it was on (their newer choice wins). The values to restore are persisted with the config (in a `_presetBackups` field of the same `localStorage` entry), so this also works after a reload.
 
 ### Update Semantics
@@ -130,7 +132,7 @@ import { SuperAble } from "superable"; // ESM only; `three` (>=0.150) is a peer 
 
 The package exposes exactly one runtime export, `SuperAble`, plus these types:
 
-`SuperAbleOptions`, `A11yConfig`, `A11yPresetsConfig`, `A11yUiConfig`, `A11yPaceAudioConfig`, `A11yInputConfig`, `A11yVisualConfig`, `PresetId`, `MenuPosition`, `ColorblindMode`, `ConfigListener`, `DeepPartial`, `DeepReadonly`, `PaceModule`, `AudioModule`, `AudioChannel`, `AudioCueCategory`, `AudioCueOptions`.
+`SuperAbleOptions`, `A11yConfig`, `A11yPresetsConfig`, `A11yUiConfig`, `A11yPaceAudioConfig`, `A11yInputConfig`, `A11yVisualConfig`, `PresetId`, `MenuPosition`, `ColorblindMode`, `ConfigListener`, `DeepPartial`, `DeepReadonly`, `PaceModule`, `AudioModule`, `AudioChannel`, `AudioCueCategory`, `AudioCueOptions`, `CueStyle`, `CueCategoryStyle`.
 
 Everything else in the package is internal and may change without notice. Adding or removing an export is an API change: update this section and the guard test `sdk/test/unit/public-api.test.ts` together.
 
@@ -245,19 +247,59 @@ export interface PaceModule {
 
 #### Audio Module (`a11y.audio`)
 
-Integration: call `emitCue()` whenever the game plays a meaningful sound, and multiply the game's own gains by `getGain(channel)`. Cues are drawn only when the player turned on captions or the sound radar (the `noAudio` preset turns on both): a caption at the bottom centre with the sound's direction (`left`, `right`, `ahead`, `behind`, relative to the camera), and a marker on a ring around the screen centre pointing at the source. Captions last 4 s (at most 3 on screen), radar markers 3 s; the same label and category again replaces the previous one. Both live in the SDK's Shadow DOM, follow the menu size and readable-font settings, and are `aria-hidden` (visual equivalents of sounds).
+Integration: call `emitCue()` whenever the game plays a meaningful sound, and multiply the game's own gains by `getGain(channel)`. Cues are drawn only when the player turned on captions or the sound radar (the `noAudio` preset turns on both): a caption at the bottom centre with the sound's direction (`left`, `right`, `ahead`, `behind`, relative to the camera), and a marker on a ring around the screen centre pointing at the source. At most 3 captions are on screen; the same label, speaker and category again replaces the previous one. Both live in the SDK's Shadow DOM, follow the menu size and readable-font settings, and are `aria-hidden` (visual equivalents of sounds).
+
+**The game decides, the SDK draws.** SuperAble does not guess anything a game knows better; it gives the game a place to say it:
+
+- Per sound (`emitCue`): `speaker` (shown as "Mara: …", e.g. only when the speaker changes) and `durationMs` (e.g. from the length of the line or of the audio clip: `durationMs: 1500 + line.length * 60`). Without `durationMs`, captions last 4 s and markers 3 s. Cue time stops while the game is paused (`pace.isPaused()`), so a paused player never misses a caption.
+- Once, or whenever the game's own settings change (`setCueStyle`): caption text size and background (any CSS colour; its alpha is the opacity), and a colour and an icon per category. Calls merge; a field set to `undefined` goes back to its default. Invalid values are ignored with a console warning.
+- Defaults: 19 px captions on `rgba(12, 13, 16, 0.88)`, colours danger `#ff6b6b`, interaction `#ffd23f`, environment `#7cc4ff`, dialogue `#e9eaee` (no guideline mandates specific colours), and **no icons**. Without an icon a category is told apart by colour alone, which the Xbox Accessibility Guidelines (XAG 103) and the Game Accessibility Guidelines advise against: with `debug: true` the SDK logs a hint, once per category, until the game sets one.
+
+```ts
+a11y.audio.setCueStyle({
+  captionTextSize: 22,
+  captionBackground: "rgba(0, 0, 0, 0.6)",
+  categories: { danger: { icon: "⚠" }, dialogue: { icon: "💬", color: "#ffffff" } },
+});
+a11y.audio.emitCue({
+  label: "Get down!",
+  speaker: "Mara",
+  category: "dialogue",
+  position: mara.getWorldPosition(tmp),
+  durationMs: 2500,
+});
+```
 
 ```ts
 export type AudioChannel = "master" | "sfx" | "music";
 export type AudioCueCategory = "danger" | "interaction" | "environment" | "dialogue";
 
 export interface AudioCueOptions {
-  /** Short caption text describing the sound (e.g., "Alarm beep"). */
+  /** Short caption text describing the sound (e.g., "Alarm beep") or a line of dialogue. */
   label: string;
   /** World-space position of the sound source for directional radar calculation. */
   position: { readonly x: number; readonly y: number; readonly z: number };
-  /** Semantic category used for radar styling and filtering. */
+  /** Semantic category: sets the colour and icon of the caption and radar marker. */
   category: AudioCueCategory;
+  /** Who is speaking, shown before the label. Leave out for sounds that are not speech. */
+  speaker?: string | undefined;
+  /** Time on screen in ms (default 4000 caption / 3000 marker); does not run while paused. */
+  durationMs?: number | undefined;
+}
+
+export interface CueCategoryStyle {
+  /** Any CSS colour, for the icon, the caption arrow and the radar ring. */
+  color?: string | undefined;
+  /** Short symbol or emoji shown on every cue of the category. No icon by default. */
+  icon?: string | undefined;
+}
+
+export interface CueStyle {
+  /** Caption text size in CSS px at 100% menu size (default 19); the menu size scales it. */
+  captionTextSize?: number | undefined;
+  /** Caption background, any CSS colour; its alpha is the opacity. */
+  captionBackground?: string | undefined;
+  categories?: { [Category in AudioCueCategory]?: CueCategoryStyle | undefined } | undefined;
 }
 
 export interface AudioModule {
@@ -266,6 +308,9 @@ export interface AudioModule {
 
   /** Returns the effective gain (0.0–1.0) for a given channel (combining master * channel). */
   getGain(channel: AudioChannel): number;
+
+  /** Changes how cues look; each call merges, `undefined` restores a default. */
+  setCueStyle(style: CueStyle): void;
 }
 ```
 

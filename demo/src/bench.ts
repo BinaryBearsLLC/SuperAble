@@ -11,6 +11,8 @@ import type { Problem } from "./problems";
 export const INTEGRATION_SNIPPET = `import { SuperAble } from "superable";
 
 const a11y = new SuperAble({ renderer, scene, camera });
+// Optional: make captions and radar markers fit your game.
+a11y.audio.setCueStyle({ categories: { danger: { icon: "⚠" } } });
 
 // Game loop: slow motion and pause chosen by the player.
 const dt = a11y.pace.getDelta(clock.getDelta());

@@ -1,16 +1,23 @@
 import type { ConfigStore } from "../core/store.js";
 import { cueDirection } from "./direction.js";
 import type { CueDirection } from "./direction.js";
-import type { AudioCueOptions } from "./types.js";
+import type { AudioCueCategory, AudioCueOptions, CueStyle } from "./types.js";
 
-/** How long a caption stays on screen. */
+/** How long a caption stays on screen unless the cue sets `durationMs`. */
 export const CAPTION_MS = 4000;
-/** How long a radar marker stays on screen. */
+/** How long a radar marker stays on screen unless the cue sets `durationMs`. */
 export const RADAR_MS = 3000;
 /** The last part of a cue's life, during which it fades out. */
 const FADE_MS = 600;
 /** Captions on screen at once (the oldest goes first). */
 const MAX_CAPTIONS = 3;
+
+export const CUE_CATEGORIES: ReadonlyArray<AudioCueCategory> = [
+  "danger",
+  "interaction",
+  "environment",
+  "dialogue",
+];
 
 const ARROWS: Record<CueDirection["word"], string> = {
   ahead: "↑",
@@ -22,7 +29,12 @@ const ARROWS: Record<CueDirection["word"], string> = {
 interface ShownCue {
   cue: AudioCueOptions;
   key: string;
-  since: number;
+  /** Time the cue has been on screen while the game was not paused. */
+  age: number;
+  /** Timestamp of the last update, to measure the next step of `age`. */
+  last: number;
+  captionMs: number;
+  markerMs: number;
   caption: { el: HTMLLIElement; arrow: HTMLSpanElement; where: HTMLSpanElement } | null;
   marker: HTMLDivElement | null;
 }
@@ -36,13 +48,14 @@ export class CueOverlay {
   private readonly captionList: HTMLUListElement;
   private readonly radar: HTMLDivElement;
   private readonly cues: ShownCue[] = [];
+  private readonly icons = new Map<AudioCueCategory, string>();
   private readonly unsubscribe: () => void;
   private frame = 0;
 
   constructor(
     private readonly layer: HTMLElement,
     private readonly camera: unknown,
-    store: ConfigStore
+    private readonly store: ConfigStore
   ) {
     this.layer.setAttribute("aria-hidden", "true");
     this.radar = document.createElement("div");
@@ -72,13 +85,23 @@ export class CueOverlay {
       return;
     }
     // The same sound again replaces its previous caption and marker instead of piling up.
-    const key = `${cue.category}:${cue.label}`;
+    const key = `${cue.category}:${cue.speaker ?? ""}:${cue.label}`;
     const previous = this.cues.find((shown) => shown.key === key);
     if (previous) {
       this.remove(previous);
     }
 
-    const shown: ShownCue = { cue, key, since: performance.now(), caption: null, marker: null };
+    const now = performance.now();
+    const shown: ShownCue = {
+      cue,
+      key,
+      age: 0,
+      last: now,
+      captionMs: cue.durationMs ?? CAPTION_MS,
+      markerMs: cue.durationMs ?? RADAR_MS,
+      caption: null,
+      marker: null,
+    };
     if (captions) {
       shown.caption = this.createCaption(cue);
       const captionsShown = this.cues.filter((other) => other.caption);
@@ -93,8 +116,38 @@ export class CueOverlay {
       shown.marker = this.createMarker(cue);
     }
     this.cues.push(shown);
-    this.update(shown, shown.since);
+    this.update(shown, now);
     this.schedule();
+  }
+
+  /** Applies an already validated style patch (`undefined` = back to the default). */
+  public setStyle(style: CueStyle): void {
+    if ("captionTextSize" in style) {
+      this.setVar("--sa-caption-size", style.captionTextSize?.toString());
+    }
+    if ("captionBackground" in style) {
+      this.setVar("--sa-caption-bg", style.captionBackground);
+    }
+    for (const category of CUE_CATEGORIES) {
+      const categoryStyle = style.categories?.[category];
+      if (!style.categories || !(category in style.categories)) {
+        continue;
+      }
+      if (!categoryStyle || "color" in categoryStyle) {
+        this.setVar(`--sa-cue-${category}`, categoryStyle?.color);
+      }
+      if (!categoryStyle || "icon" in categoryStyle) {
+        if (categoryStyle?.icon) {
+          this.icons.set(category, categoryStyle.icon);
+        } else {
+          this.icons.delete(category);
+        }
+      }
+    }
+  }
+
+  public hasIcon(category: AudioCueCategory): boolean {
+    return this.icons.has(category);
   }
 
   public dispose(): void {
@@ -119,12 +172,18 @@ export class CueOverlay {
   }
 
   private update(shown: ShownCue, now: number): void {
-    const age = now - shown.since;
-    if (shown.caption && age >= CAPTION_MS) {
+    // A paused game stops the clock: captions wait for the player.
+    if (!this.store.get().paceAudio.paused) {
+      shown.age += Math.max(0, now - shown.last);
+    }
+    shown.last = now;
+    const { age } = shown;
+
+    if (shown.caption && age >= shown.captionMs) {
       shown.caption.el.remove();
       shown.caption = null;
     }
-    if (shown.marker && age >= RADAR_MS) {
+    if (shown.marker && age >= shown.markerMs) {
       shown.marker.remove();
       shown.marker = null;
     }
@@ -134,7 +193,7 @@ export class CueOverlay {
 
     const direction = cueDirection(this.camera, shown.cue.position);
     if (shown.caption) {
-      shown.caption.el.style.opacity = String(fade(age, CAPTION_MS));
+      shown.caption.el.style.opacity = String(fade(age, shown.captionMs));
       shown.caption.arrow.textContent = direction ? ARROWS[direction.word] : "";
       shown.caption.where.textContent = direction ? direction.word : "";
     }
@@ -146,7 +205,7 @@ export class CueOverlay {
         const y = window.innerHeight / 2 - Math.cos(direction.angle) * radius;
         shown.marker.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -50%)`;
         shown.marker.style.setProperty("--sa-angle", `${direction.angle.toFixed(3)}rad`);
-        shown.marker.style.opacity = String(fade(age, RADAR_MS));
+        shown.marker.style.opacity = String(fade(age, shown.markerMs));
       }
     }
   }
@@ -154,14 +213,13 @@ export class CueOverlay {
   private createCaption(cue: AudioCueOptions): NonNullable<ShownCue["caption"]> {
     const el = document.createElement("li");
     el.className = `sa-caption sa-cue-${cue.category}`;
-    const arrow = document.createElement("span");
-    arrow.className = "sa-caption-arrow";
-    const label = document.createElement("span");
-    label.className = "sa-caption-label";
-    label.textContent = cue.label;
-    const where = document.createElement("span");
-    where.className = "sa-caption-where";
-    el.append(arrow, label, where);
+    this.appendIcon(el, cue.category);
+    if (cue.speaker) {
+      el.appendChild(span("sa-caption-speaker", cue.speaker));
+    }
+    const arrow = span("sa-caption-arrow");
+    const where = span("sa-caption-where");
+    el.append(span("sa-caption-label", cue.label), arrow, where);
     this.captionList.appendChild(el);
     return { el, arrow, where };
   }
@@ -169,14 +227,27 @@ export class CueOverlay {
   private createMarker(cue: AudioCueOptions): HTMLDivElement {
     const marker = document.createElement("div");
     marker.className = `sa-marker sa-cue-${cue.category}`;
-    const pointer = document.createElement("span");
-    pointer.className = "sa-marker-pointer";
-    const label = document.createElement("span");
-    label.className = "sa-marker-label";
-    label.textContent = cue.label;
-    marker.append(pointer, label);
+    const label = span("sa-marker-label");
+    this.appendIcon(label, cue.category);
+    label.append(cue.label);
+    marker.append(span("sa-marker-pointer"), label);
     this.radar.appendChild(marker);
     return marker;
+  }
+
+  private appendIcon(parent: HTMLElement, category: AudioCueCategory): void {
+    const icon = this.icons.get(category);
+    if (icon) {
+      parent.appendChild(span("sa-cue-icon", icon));
+    }
+  }
+
+  private setVar(name: string, value: string | undefined): void {
+    if (value === undefined) {
+      this.layer.style.removeProperty(name);
+    } else {
+      this.layer.style.setProperty(name, value);
+    }
   }
 
   private remove(shown: ShownCue): void {
@@ -200,7 +271,17 @@ export class CueOverlay {
   }
 }
 
-/** Full opacity, then a linear fade over the last FADE_MS of the cue's life. */
+function span(className: string, text?: string): HTMLSpanElement {
+  const node = document.createElement("span");
+  node.className = className;
+  if (text !== undefined) {
+    node.textContent = text;
+  }
+  return node;
+}
+
+/** Full opacity, then a linear fade over the end of the cue's life. */
 function fade(age: number, lifetime: number): number {
-  return Math.max(0, Math.min(1, (lifetime - age) / FADE_MS));
+  const fadeMs = Math.min(FADE_MS, lifetime / 2);
+  return Math.max(0, Math.min(1, (lifetime - age) / fadeMs));
 }

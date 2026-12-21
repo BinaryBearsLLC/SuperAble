@@ -25,6 +25,8 @@ import type {
   AudioCueCategory,
   AudioCueOptions,
   AudioModule,
+  CueCategoryStyle,
+  CueStyle,
   PaceModule,
 } from "./pace-audio/types.js";
 import { AccessibleMenu } from "./ui/AccessibleMenu.js";
@@ -42,7 +44,7 @@ export interface SuperAbleOptions {
    * plus a `KeyboardEvent.code`, joined by `+`. Default: `"Alt+KeyA"`. `false` disables it.
    */
   menuShortcut?: string | false | undefined;
-  /** Log SDK lifecycle messages to the console (default: `false`). */
+  /** Log SDK lifecycle messages and integration hints to the console (default: `false`). */
   debug?: boolean | undefined;
 }
 
@@ -63,7 +65,10 @@ export class SuperAble {
   public readonly container: HTMLElement | undefined;
   /** Slow motion and global pause: scale your frame delta with `pace.getDelta()`. */
   public readonly pace: PaceModule;
-  /** Volume channels, captions and sound radar: report sounds with `audio.emitCue()`. */
+  /**
+   * Volume channels, captions and sound radar: report sounds with `audio.emitCue()` and
+   * make the cues fit your game with `audio.setCueStyle()`.
+   */
   public readonly audio: AudioModule;
 
   private readonly store: ConfigStore;
@@ -111,7 +116,7 @@ export class SuperAble {
       ? new CueOverlay(this.menu.mountLayer("sa-cues", CUE_STYLES), camera, this.store)
       : null;
     this.pace = new Pace(this.store);
-    this.audio = new AudioCues(this.store, this.cues);
+    this.audio = new AudioCues(this.store, this.cues, debug);
 
     this.log("SDK initialized");
   }
@@ -185,6 +190,8 @@ export type {
   AudioCueCategory,
   AudioCueOptions,
   AudioModule,
+  CueCategoryStyle,
+  CueStyle,
   PaceModule,
   A11yConfig,
   A11yInputConfig,

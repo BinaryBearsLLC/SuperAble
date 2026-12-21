@@ -34,7 +34,10 @@ export const PROBLEMS: ReadonlyArray<Problem> = [
     ready: {
       howTo: "Turn on the No sound preset, or Captions and Sound radar.",
       isOn: (config) => config.paceAudio.captionsEnabled || config.paceAudio.soundRadarEnabled,
-      code: `// Every time the game plays the beep:
+      code: `// Once: danger cues get an icon, not just a colour.
+a11y.audio.setCueStyle({ categories: { danger: { icon: "⚠" } } });
+
+// Every time the game plays the beep:
 a11y.audio.emitCue({ label: "Beep", position: speaker.position, category: "danger" });
 gain.gain.value = 0.25 * a11y.audio.getGain("sfx");`,
     },

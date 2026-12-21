@@ -97,6 +97,8 @@ export class AccessibleMenu {
   private readonly statusEl: HTMLParagraphElement;
   /** Every control and how to read its current value from the config. */
   private readonly switches: Array<[HTMLButtonElement, (config: Config) => boolean]> = [];
+  /** "Coming soon" switches: disabled while off, so players cannot rely on them yet. */
+  private readonly comingSoon: Array<[HTMLButtonElement, (config: Config) => boolean]> = [];
   private readonly radios: Array<[HTMLInputElement, (config: Config) => boolean]> = [];
   private readonly sliders: Array<[HTMLInputElement, HTMLElement, (config: Config) => number]> = [];
   private readonly unsubscribe: () => void;
@@ -255,7 +257,8 @@ export class AccessibleMenu {
 
     const body = el("div", "sa-body");
 
-    // Presets: one switch each, the main thing players come here for
+    // Presets: one switch each, the main thing players come here for. A preset the SDK
+    // cannot deliver yet stays visible but greyed out, so nobody relies on it.
     const presets = this.section("sa-presets-title", "Presets", "Combine as many as you need.");
     const presetGroup = el("div", "sa-group");
     for (const preset of PRESET_DEFINITIONS) {
@@ -267,7 +270,8 @@ export class AccessibleMenu {
           (config) => config.presets[preset.id],
           () => {
             this.store.togglePreset(preset.id);
-          }
+          },
+          !preset.available
         )
       );
     }
@@ -499,6 +503,18 @@ export class AccessibleMenu {
     for (const [toggle, read] of this.switches) {
       toggle.setAttribute("aria-checked", String(read(config)));
     }
+    // Still on (set through the API or saved earlier): the player can turn it off, once.
+    for (const [toggle, read] of this.comingSoon) {
+      const disabled = !read(config);
+      if (disabled && !toggle.disabled && this.shadow.activeElement === toggle) {
+        // Disabling the focused control would drop focus: move it to the next control.
+        const focusable = this.getFocusableElements();
+        const index = focusable.indexOf(toggle);
+        toggle.disabled = true;
+        (focusable[index + 1] ?? this.closeBtn).focus();
+      }
+      toggle.disabled = disabled;
+    }
     for (const [input, read] of this.radios) {
       input.checked = read(config);
     }
@@ -540,11 +556,19 @@ export class AccessibleMenu {
     this.store.update(patch(this.store.get()));
   }
 
-  private fieldText(id: string, label: string, hint: string | null): HTMLElement {
+  private fieldText(id: string, label: string, hint: string | null, tag?: string): HTMLElement {
     const text = el("span", "sa-field-text");
     const name = el("span", "sa-field-name", label);
     name.id = id;
-    text.appendChild(name);
+    if (tag) {
+      const line = el("span", "sa-name-line");
+      const badge = el("span", "sa-soon", tag);
+      badge.id = `${id}-tag`;
+      line.append(name, badge);
+      text.appendChild(line);
+    } else {
+      text.appendChild(name);
+    }
     if (hint) {
       const description = el("span", "sa-field-hint", hint);
       description.id = `${id}-hint`;
@@ -553,24 +577,31 @@ export class AccessibleMenu {
     return text;
   }
 
-  /** A whole row that is one big on/off switch: name, one-line explanation, switch. */
+  /**
+   * A whole row that is one big on/off switch: name, one-line explanation, switch. A
+   * `comingSoon` row is tagged "Coming soon" and disabled while it is off.
+   */
   private switchRow(
     id: string,
     label: string,
     hint: string,
     read: (config: Config) => boolean,
-    onToggle: () => void
+    onToggle: () => void,
+    comingSoon = false
   ): HTMLButtonElement {
     const row = button("sa-switch-row");
     row.setAttribute("role", "switch");
     row.setAttribute("aria-checked", "false");
     row.setAttribute("aria-labelledby", id);
-    row.setAttribute("aria-describedby", `${id}-hint`);
+    row.setAttribute("aria-describedby", comingSoon ? `${id}-tag ${id}-hint` : `${id}-hint`);
     const track = el("span", "sa-switch");
     track.setAttribute("aria-hidden", "true");
-    row.append(this.fieldText(id, label, hint), track);
+    row.append(this.fieldText(id, label, hint, comingSoon ? "Coming soon" : undefined), track);
     row.addEventListener("click", onToggle);
     this.switches.push([row, read]);
+    if (comingSoon) {
+      this.comingSoon.push([row, read]);
+    }
     return row;
   }
 

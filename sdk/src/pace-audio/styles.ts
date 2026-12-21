@@ -1,6 +1,7 @@
 /*
  * Captions and sound radar (inside the SDK's Shadow DOM, under the menu's .sa-root, so
- * they follow the player's menu size and readable-font settings).
+ * they follow the player's menu size and readable-font settings). `audio.setCueStyle()`
+ * sets --sa-caption-size, --sa-caption-bg and --sa-cue-<category> inline on .sa-cues.
  */
 export const CUE_STYLES = `
 .sa-cues {
@@ -50,15 +51,40 @@ export const CUE_STYLES = `
 .sa-caption {
   display: inline-flex;
   align-items: baseline;
-  gap: calc(10 * var(--sa-u));
+  gap: 0.5em;
   max-width: 100%;
-  padding: calc(6 * var(--sa-u)) calc(14 * var(--sa-u));
-  border-radius: calc(8 * var(--sa-u));
-  background: rgba(12, 13, 16, 0.88);
+  padding: 0.32em 0.74em;
+  border-radius: 0.42em;
+  background: var(--sa-caption-bg, rgba(12, 13, 16, 0.88));
   color: #ffffff;
-  font-size: calc(19 * var(--sa-u));
+  font-size: calc(var(--sa-caption-size, 19) * var(--sa-u));
   font-weight: 600;
   line-height: 1.35;
+}
+
+/* Text an outline can still read when the player makes the background transparent. */
+.sa-caption,
+.sa-marker-label {
+  text-shadow:
+    0 0 2px #000000,
+    0 1px 3px #000000;
+}
+
+.sa-cue-icon {
+  color: var(--sa-cue);
+  font-weight: 800;
+}
+
+.sa-marker-label .sa-cue-icon {
+  margin-right: 0.35em;
+}
+
+.sa-caption-speaker {
+  font-weight: 800;
+}
+
+.sa-caption-speaker::after {
+  content: ":";
 }
 
 .sa-caption-arrow {
@@ -71,9 +97,11 @@ export const CUE_STYLES = `
   display: none;
 }
 
+/* The direction word sits right after its arrow. */
 .sa-caption-where {
+  margin-left: -0.3em;
   color: #c5c9d1;
-  font-size: calc(15 * var(--sa-u));
+  font-size: 0.8em;
   font-weight: 500;
 }
 

@@ -41,6 +41,7 @@ No new accessibility features: make what exists reliable and easy to integrate.
 - [x] `a11y.pace.getDelta(rawDelta)` slow-motion (`0.25x`–`1.0x`) and global pause (`isPaused()`, `togglePause()`).
 - [x] 3 separate Web Audio volume controls (`master`, `sfx`, `music`) exposed via `getGain(channel)`.
 - [x] HTML Overlay **Visual Sound Radar** (directional arrows/indicators for off-screen cues) + closed captions via `a11y.audio.emitCue()`.
+- [x] Audit follow-up: the game decides how cues read and look — per cue `speaker` and `durationMs` (cue time stops while paused), `audio.setCueStyle()` for caption size, background and a colour + icon per category (debug hint when a category has no icon); presets the SDK cannot deliver yet are greyed out ("Coming soon") in the menu.
 - _Targets:_ deaf & hard-of-hearing players, auditory processing overload, slower motor/cognitive processing, fatigue.
 
 ---
@@ -51,6 +52,7 @@ No new accessibility features: make what exists reliable and easy to integrate.
 - [ ] Full key remapping UI inside the Shadow DOM settings panel.
 - [ ] Hold-to-Toggle conversion (e.g., hold Shift -> toggle sprint).
 - [ ] Single-press Anti-Mashing support.
+- [ ] Make the _One hand_ preset available in the menu (`available: true` in `sdk/src/core/defaults.ts`).
 - _Targets:_ hemiparesis, one-handed play, arthritis, muscular dystrophy, SMA, chronic fatigue.
 
 ---
@@ -80,6 +82,7 @@ No new accessibility features: make what exists reliable and easy to integrate.
 - [ ] Anti-Flash luminance clamp (`<3Hz` photosensitivity safety).
 - [ ] `reduceMotion` (honors OS `prefers-reduced-motion`, exposes `shouldReduceMotion()`, disables camera shake).
 - [ ] High-Contrast Outlines on meshes tagged via `a11y.visual.tag(object3D, 'enemy' | 'interactive' | 'goal')`.
+- [ ] Make the _Photosensitivity_ preset available in the menu, and add contrast and outlines to the _Low vision_ description.
 - _Targets:_ colorblindness, low vision, photosensitive epilepsy, vestibular migraine / motion sickness.
 
 ---

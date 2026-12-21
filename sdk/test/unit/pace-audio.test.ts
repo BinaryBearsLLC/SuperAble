@@ -27,6 +27,8 @@ beforeEach(() => {
 afterEach(() => {
   sdk?.dispose();
   sdk = undefined;
+  vi.useRealTimers();
+  vi.restoreAllMocks();
 });
 
 describe("pace", () => {
@@ -143,5 +145,106 @@ describe("audio cues", () => {
     a11y.updateConfig({ paceAudio: { captionsEnabled: false } });
 
     expect(shadow().querySelectorAll(".sa-caption")).toHaveLength(0);
+  });
+});
+
+describe("cue options chosen by the game", () => {
+  it("shows the speaker before the line and keeps two speakers apart", () => {
+    const a11y = createSdk();
+    a11y.updateConfig({ paceAudio: { captionsEnabled: true } });
+
+    a11y.audio.emitCue({ ...beep, category: "dialogue", label: "Get down!", speaker: " Mara " });
+    a11y.audio.emitCue({ ...beep, category: "dialogue", label: "Get down!", speaker: "Ivo" });
+    a11y.audio.emitCue({ ...beep, speaker: "   " });
+
+    const captions = [...shadow().querySelectorAll(".sa-caption")];
+    expect(captions).toHaveLength(3);
+    expect(captions[0]?.querySelector(".sa-caption-speaker")?.textContent).toBe("Mara");
+    expect(captions[1]?.querySelector(".sa-caption-speaker")?.textContent).toBe("Ivo");
+    expect(captions[2]?.querySelector(".sa-caption-speaker")).toBeNull();
+  });
+
+  it("keeps a cue for its own duration, and not while the game is paused", () => {
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame", "performance"] });
+    const a11y = createSdk();
+    a11y.togglePreset("noAudio");
+    const count = (selector: string): number => shadow().querySelectorAll(selector).length;
+
+    a11y.audio.emitCue({ ...beep, durationMs: 8000 });
+    a11y.audio.emitCue({ ...beep, label: "Click", durationMs: Number.NaN });
+    vi.advanceTimersByTime(4500);
+    expect(count(".sa-caption")).toBe(1); // "Click" fell back to the 4 s default
+    expect(count(".sa-marker")).toBe(1);
+
+    a11y.pace.togglePause();
+    vi.advanceTimersByTime(10000);
+    expect(count(".sa-caption")).toBe(1);
+
+    a11y.pace.togglePause();
+    vi.advanceTimersByTime(4000);
+    expect(count(".sa-caption, .sa-marker")).toBe(0);
+  });
+});
+
+describe("cue style", () => {
+  function layer(): HTMLElement {
+    return shadow().querySelector<HTMLElement>(".sa-cues")!;
+  }
+
+  it("adds the category icon to captions and radar markers", () => {
+    const a11y = createSdk();
+    a11y.togglePreset("noAudio");
+
+    a11y.audio.setCueStyle({ categories: { danger: { icon: "⚠", color: "#ff3b3b" } } });
+    a11y.audio.emitCue(beep);
+
+    expect(shadow().querySelector(".sa-caption .sa-cue-icon")?.textContent).toBe("⚠");
+    expect(shadow().querySelector(".sa-marker-label")?.textContent).toBe("⚠Beep");
+    expect(layer().style.getPropertyValue("--sa-cue-danger")).toBe("#ff3b3b");
+  });
+
+  it("merges each call, and undefined brings a default back", () => {
+    const a11y = createSdk();
+
+    a11y.audio.setCueStyle({ captionTextSize: 24, captionBackground: "rgba(0, 0, 0, 0.4)" });
+    a11y.audio.setCueStyle({ categories: { danger: { color: "red" } } });
+    expect(layer().style.getPropertyValue("--sa-caption-size")).toBe("24");
+    expect(layer().style.getPropertyValue("--sa-caption-bg")).toBe("rgba(0, 0, 0, 0.4)");
+
+    a11y.audio.setCueStyle({ captionTextSize: undefined, categories: undefined });
+
+    expect(layer().style.getPropertyValue("--sa-caption-size")).toBe("");
+    expect(layer().style.getPropertyValue("--sa-cue-danger")).toBe("");
+    expect(layer().style.getPropertyValue("--sa-caption-bg")).toBe("rgba(0, 0, 0, 0.4)");
+  });
+
+  it("ignores invalid values with a warning", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const a11y = createSdk();
+
+    a11y.audio.setCueStyle({ captionTextSize: -3 });
+    a11y.audio.setCueStyle({ categories: { loud: { icon: "!" } } as never });
+
+    expect(layer().style.getPropertyValue("--sa-caption-size")).toBe("");
+    expect(warn).toHaveBeenCalledTimes(2);
+  });
+
+  it("in debug mode, points out once a category told apart by colour alone", () => {
+    const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
+    sdk = new SuperAble({
+      renderer: {} as WebGLRenderer,
+      scene: {} as Scene,
+      camera: new PerspectiveCamera(),
+      debug: true,
+    });
+    info.mockClear();
+
+    sdk.audio.emitCue(beep);
+    sdk.audio.emitCue(beep);
+    sdk.audio.setCueStyle({ categories: { interaction: { icon: "✋" } } });
+    sdk.audio.emitCue({ ...beep, category: "interaction" });
+
+    expect(info).toHaveBeenCalledOnce();
+    expect(info.mock.calls[0]?.[0]).toContain('"danger" category have no icon');
   });
 });

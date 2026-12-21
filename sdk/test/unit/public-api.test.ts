@@ -12,6 +12,8 @@ import type {
   AudioCueCategory,
   AudioCueOptions,
   AudioModule,
+  CueCategoryStyle,
+  CueStyle,
   ColorblindMode,
   ConfigListener,
   DeepPartial,
@@ -49,6 +51,12 @@ describe("public API", () => {
     expectTypeOf<AudioModule["getGain"]>().parameter(0).toEqualTypeOf<AudioChannel>();
     expectTypeOf<AudioModule["emitCue"]>().parameter(0).toEqualTypeOf<AudioCueOptions>();
     expectTypeOf<AudioCueOptions["category"]>().toEqualTypeOf<AudioCueCategory>();
+    expectTypeOf<AudioCueOptions["speaker"]>().toEqualTypeOf<string | undefined>();
+    expectTypeOf<AudioCueOptions["durationMs"]>().toEqualTypeOf<number | undefined>();
+    expectTypeOf<AudioModule["setCueStyle"]>().parameter(0).toEqualTypeOf<CueStyle>();
+    expectTypeOf<NonNullable<CueStyle["categories"]>["danger"]>().toEqualTypeOf<
+      CueCategoryStyle | undefined
+    >();
   });
 
   it("reports the version from package.json", () => {

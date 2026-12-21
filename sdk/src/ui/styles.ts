@@ -366,6 +366,41 @@ p {
   transform: translateX(calc(20 * var(--sa-u)));
 }
 
+/* Not delivered by the SDK yet: greyed out, with a "Coming soon" tag. */
+.sa-name-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(4 * var(--sa-u)) calc(8 * var(--sa-u));
+}
+
+.sa-soon {
+  padding: 0 calc(7 * var(--sa-u));
+  border: 1px solid var(--sa-line);
+  border-radius: 999px;
+  color: var(--sa-muted);
+  font-size: calc(12 * var(--sa-u));
+  font-weight: 650;
+  line-height: 1.6;
+}
+
+.sa-switch-row:disabled {
+  cursor: not-allowed;
+}
+
+.sa-switch-row:disabled:hover {
+  background: transparent;
+}
+
+.sa-switch-row:disabled .sa-field-name {
+  color: var(--sa-muted);
+}
+
+.sa-switch-row:disabled .sa-switch {
+  border-style: dashed;
+  opacity: 0.55;
+}
+
 /* Rows that hold their own controls */
 .sa-field {
   display: flex;

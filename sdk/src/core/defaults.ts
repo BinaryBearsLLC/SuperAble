@@ -6,6 +6,11 @@ export interface PresetMeta {
   id: PresetId;
   label: string;
   description: string;
+  /**
+   * False while the SDK does not deliver what the description promises yet: the menu shows
+   * the preset greyed out as "Coming soon" instead of letting players rely on it.
+   */
+  available: boolean;
 }
 
 export const PRESET_DEFINITIONS: ReadonlyArray<PresetMeta> = [
@@ -13,21 +18,26 @@ export const PRESET_DEFINITIONS: ReadonlyArray<PresetMeta> = [
     id: "oneHand",
     label: "One hand",
     description: "Held actions become toggles. Rapid presses count once.",
+    available: false, // Milestone 3A: hold-to-toggle and anti-mashing
   },
   {
     id: "lowVision",
     label: "Low vision",
-    description: "Bigger menu, readable font, stronger contrast and outlines.",
+    // Contrast and outlines are set too, but only take effect from Milestone 4.
+    description: "Bigger menu and captions, in a more readable font.",
+    available: true,
   },
   {
     id: "photosensitivity",
     label: "Photosensitivity",
     description: "Blocks flashes, calms camera motion, lowers brightness.",
+    available: false, // Milestone 4: anti-flash, reduced motion and brightness
   },
   {
     id: "noAudio",
     label: "No sound",
     description: "Shows sounds as captions and on-screen direction markers.",
+    available: true,
   },
 ];
 

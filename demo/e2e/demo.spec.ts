@@ -106,14 +106,14 @@ test.describe("demo panel", () => {
   test("player settings update live from the SuperAble menu", async ({ page }) => {
     await page.goto("/");
     await page.getByRole("tab", { name: "Player settings" }).click();
-    const row = page.locator(".readout-row", { hasText: "Photosensitivity" });
+    const row = page.locator(".readout-row", { hasText: "No sound" });
     await expect(row.locator("dd")).toHaveText("Off");
 
     await page.keyboard.press("Alt+KeyA");
-    await page.getByRole("switch", { name: "Photosensitivity" }).click();
+    await page.getByRole("switch", { name: "No sound" }).click();
 
     await expect(row.locator("dd")).toHaveText("On");
-    await expect(page.locator("#raw-config")).toContainText('"photosensitivity": true');
+    await expect(page.locator("#raw-config")).toContainText('"noAudio": true');
   });
 
   test("shows the integration snippet", async ({ page }) => {
@@ -176,5 +176,7 @@ test("No sound preset turns the beep into a caption and a radar marker", async (
   const overlay = page.locator("[data-superable-ui]");
   await expect(overlay.locator(".sa-caption-label")).toHaveText("Beep");
   await expect(overlay.locator(".sa-caption-where")).toHaveText(/left|right/);
+  // The demo game gave danger sounds an icon through setCueStyle().
+  await expect(overlay.locator(".sa-caption .sa-cue-icon")).toHaveText("⚠");
   await expect(overlay.locator(".sa-marker")).toBeVisible();
 });

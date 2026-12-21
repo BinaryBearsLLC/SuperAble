@@ -36,7 +36,7 @@ const FIXTURE = `<!doctype html>
 
 interface FixtureWindow {
   gameEvents: string[];
-  sdk: { isMenuOpen(): boolean };
+  sdk: { isMenuOpen(): boolean; togglePreset(id: string, force?: boolean): void };
 }
 
 async function openFixture(page: Page): Promise<void> {
@@ -133,7 +133,7 @@ test("shortcut is ignored while the player types in a page text field", async ({
 test("menu controls change settings and big targets stay usable", async ({ page }) => {
   await trigger(page).click();
 
-  const preset = page.getByRole("switch", { name: "One hand" });
+  const preset = page.getByRole("switch", { name: "No sound" });
   await preset.click();
   await expect(preset).toBeChecked();
 
@@ -163,4 +163,30 @@ test("menu controls change settings and big targets stay usable", async ({ page 
     const box = await control.boundingBox();
     expect(box!.height).toBeGreaterThanOrEqual(44);
   }
+});
+
+test("presets the SDK cannot deliver yet are greyed out, not offered", async ({ page }) => {
+  await trigger(page).click();
+  const oneHand = page.getByRole("switch", { name: "One hand" });
+  const photosensitivity = page.getByRole("switch", { name: "Photosensitivity" });
+
+  for (const preset of [oneHand, photosensitivity]) {
+    await expect(preset).toBeDisabled();
+    await expect(preset).not.toBeChecked();
+    await expect(preset).toHaveAccessibleDescription(/^Coming soon/);
+  }
+  await expect(page.getByRole("switch", { name: "Low vision" })).toBeEnabled();
+  await expect(page.getByRole("switch", { name: "No sound" })).toBeEnabled();
+
+  // Turned on through the API (or saved earlier): the player can still turn it off.
+  await page.evaluate(() => {
+    (window as unknown as FixtureWindow).sdk.togglePreset("oneHand", true);
+  });
+  await expect(oneHand).toBeEnabled();
+  await oneHand.focus();
+  await page.keyboard.press("Space");
+
+  await expect(oneHand).not.toBeChecked();
+  await expect(oneHand).toBeDisabled();
+  await expect(page.getByRole("switch", { name: "Low vision" })).toBeFocused();
 });
