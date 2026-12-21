@@ -8,19 +8,19 @@ import type {
   A11yPresetsConfig,
   A11yUiConfig,
   A11yVisualConfig,
+  ActiveCue,
   AudioChannel,
   AudioCueCategory,
   AudioCueOptions,
   AudioModule,
-  CueCategoryStyle,
-  CueStyle,
   ColorblindMode,
   ConfigListener,
+  CueDirectionWord,
   DeepPartial,
   DeepReadonly,
-  MenuPosition,
   PaceModule,
   PresetId,
+  PresetInfo,
   SuperAble,
   SuperAbleOptions,
 } from "../../src/index.js";
@@ -35,13 +35,15 @@ describe("public API", () => {
   });
 
   it("exports the documented types", () => {
-    expectTypeOf<SuperAbleOptions["menuShortcut"]>().toEqualTypeOf<string | false | undefined>();
+    expectTypeOf<keyof SuperAbleOptions>().toEqualTypeOf<
+      "renderer" | "scene" | "camera" | "debug"
+    >();
     expectTypeOf<A11yConfig["presets"]>().toEqualTypeOf<A11yPresetsConfig>();
     expectTypeOf<A11yConfig["ui"]>().toEqualTypeOf<A11yUiConfig>();
     expectTypeOf<A11yConfig["paceAudio"]>().toEqualTypeOf<A11yPaceAudioConfig>();
     expectTypeOf<A11yConfig["input"]>().toEqualTypeOf<A11yInputConfig>();
     expectTypeOf<A11yConfig["visual"]>().toEqualTypeOf<A11yVisualConfig>();
-    expectTypeOf<A11yUiConfig["menuPosition"]>().toEqualTypeOf<MenuPosition>();
+    expectTypeOf<keyof A11yUiConfig>().toEqualTypeOf<"uiScale" | "readableFont">();
     expectTypeOf<A11yVisualConfig["colorblindMode"]>().toEqualTypeOf<ColorblindMode>();
     expectTypeOf<keyof A11yPresetsConfig>().toEqualTypeOf<PresetId>();
     expectTypeOf<ConfigListener>().parameter(0).toEqualTypeOf<DeepReadonly<A11yConfig>>();
@@ -53,10 +55,25 @@ describe("public API", () => {
     expectTypeOf<AudioCueOptions["category"]>().toEqualTypeOf<AudioCueCategory>();
     expectTypeOf<AudioCueOptions["speaker"]>().toEqualTypeOf<string | undefined>();
     expectTypeOf<AudioCueOptions["durationMs"]>().toEqualTypeOf<number | undefined>();
-    expectTypeOf<AudioModule["setCueStyle"]>().parameter(0).toEqualTypeOf<CueStyle>();
-    expectTypeOf<NonNullable<CueStyle["categories"]>["danger"]>().toEqualTypeOf<
-      CueCategoryStyle | undefined
-    >();
+    expectTypeOf<AudioModule["getCues"]>().returns.toEqualTypeOf<ReadonlyArray<ActiveCue>>();
+    expectTypeOf<NonNullable<ActiveCue["direction"]>["word"]>().toEqualTypeOf<CueDirectionWord>();
+    expectTypeOf<SuperAble["getPresets"]>().returns.toEqualTypeOf<ReadonlyArray<PresetInfo>>();
+    expectTypeOf<PresetInfo["id"]>().toEqualTypeOf<PresetId>();
+  });
+
+  it("has no menu methods: the game builds its own UI", () => {
+    const methods = Object.getOwnPropertyNames(publicApi.SuperAble.prototype).sort();
+    expect(methods).toEqual([
+      "constructor",
+      "dispose",
+      "getConfig",
+      "getPresets",
+      "log",
+      "resetConfig",
+      "subscribe",
+      "togglePreset",
+      "updateConfig",
+    ]);
   });
 
   it("reports the version from package.json", () => {

@@ -1,0 +1,278 @@
+import type { A11yConfig, DeepPartial, DeepReadonly, SuperAble } from "superable";
+
+/**
+ * This game's own accessibility options screen. It is drawn in the game's style and only
+ * calls SuperAble's public API: the presets and their availability come from `getPresets()`,
+ * every change goes through `updateConfig()`/`togglePreset()`, and `subscribe()` keeps the
+ * controls in sync. SuperAble holds the rules (ranges, unavailable presets, saving).
+ */
+
+type Config = DeepReadonly<A11yConfig>;
+
+const SPEEDS = [0.25, 0.5, 0.75, 1];
+const TEXT_SIZES = [1, 1.25, 1.5, 1.75, 2];
+
+const percent = (value: number): string => `${Math.round(value * 100)}%`;
+
+let uid = 0;
+const nextId = (prefix: string): string => `${prefix}-${++uid}`;
+
+function make<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  className = "",
+  text?: string
+): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  if (className) {
+    node.className = className;
+  }
+  if (text !== undefined) {
+    node.textContent = text;
+  }
+  return node;
+}
+
+export class SettingsScreen {
+  private readonly syncs: Array<(config: Config) => void> = [];
+  private readonly status = make("p", "sr-only");
+
+  constructor(
+    private readonly a11y: SuperAble,
+    root: HTMLElement
+  ) {
+    this.status.setAttribute("role", "status");
+    root.replaceChildren(
+      this.presets(),
+      this.group("Sound", [
+        this.switchField(
+          "Captions",
+          "Shows sounds as text at the bottom of the screen.",
+          (config) => config.paceAudio.captionsEnabled,
+          (captionsEnabled) => ({ paceAudio: { captionsEnabled } })
+        ),
+        this.switchField(
+          "Sound radar",
+          "Markers around the middle of the screen point to each sound.",
+          (config) => config.paceAudio.soundRadarEnabled,
+          (soundRadarEnabled) => ({ paceAudio: { soundRadarEnabled } })
+        ),
+        this.slider(
+          "All sound",
+          (config) => config.paceAudio.masterVolume,
+          (masterVolume) => ({ paceAudio: { masterVolume } })
+        ),
+        this.slider(
+          "Effects",
+          (config) => config.paceAudio.sfxVolume,
+          (sfxVolume) => ({ paceAudio: { sfxVolume } })
+        ),
+        this.slider(
+          "Music",
+          (config) => config.paceAudio.musicVolume,
+          (musicVolume) => ({ paceAudio: { musicVolume } })
+        ),
+      ]),
+      this.group("Game", [
+        this.choices(
+          "Speed",
+          "Slows the whole game so you have more time to react.",
+          SPEEDS,
+          (config) => config.paceAudio.gameSpeed,
+          (gameSpeed) => ({ paceAudio: { gameSpeed } })
+        ),
+        this.switchField(
+          "Pause game",
+          "Stops the game until you turn this off.",
+          (config) => config.paceAudio.paused,
+          (paused) => ({ paceAudio: { paused } })
+        ),
+      ]),
+      this.group("Text", [
+        this.choices(
+          "Text size",
+          "Menus, captions and markers.",
+          TEXT_SIZES,
+          (config) => config.ui.uiScale,
+          (uiScale) => ({ ui: { uiScale } })
+        ),
+        this.switchField(
+          "Readable font",
+          "Wider spacing and letters that are easier to tell apart.",
+          (config) => config.ui.readableFont,
+          (readableFont) => ({ ui: { readableFont } })
+        ),
+      ]),
+      this.resetButton(),
+      this.status
+    );
+    this.sync(a11y.getConfig());
+    a11y.subscribe((config) => {
+      this.sync(config);
+    });
+  }
+
+  /** The first control a keyboard user should land on. */
+  public firstControl(): HTMLElement | null {
+    return document.querySelector<HTMLElement>("#a11y-settings input:not(:disabled)");
+  }
+
+  private sync(config: Config): void {
+    for (const sync of this.syncs) {
+      sync(config);
+    }
+    // The game applies the player's text preferences to everything it draws.
+    document.documentElement.style.setProperty("--ui-scale", String(config.ui.uiScale));
+    document.body.classList.toggle("readable-font", config.ui.readableFont);
+  }
+
+  private group(title: string, fields: HTMLElement[], hint?: string): HTMLElement {
+    const fieldset = make("fieldset", "settings-group");
+    fieldset.appendChild(make("legend", "settings-title", title));
+    if (hint) {
+      fieldset.appendChild(make("p", "settings-hint", hint));
+    }
+    fieldset.append(...fields);
+    return fieldset;
+  }
+
+  private presets(): HTMLElement {
+    const fields = this.a11y.getPresets().map((preset) =>
+      this.switchField(
+        preset.label,
+        preset.description,
+        (config) => config.presets[preset.id],
+        null,
+        preset.available
+          ? (on) => {
+              this.a11y.togglePreset(preset.id, on);
+            }
+          : null
+      )
+    );
+    return this.group("Presets", fields, "Combine as many as you need.");
+  }
+
+  /** A switch; `onChange` null means SuperAble cannot deliver it yet ("Coming soon"). */
+  private switchField(
+    label: string,
+    description: string,
+    read: (config: Config) => boolean,
+    patch: ((on: boolean) => DeepPartial<A11yConfig>) | null,
+    onChange: ((on: boolean) => void) | null = null
+  ): HTMLElement {
+    const nameId = nextId("name");
+    const descId = nextId("desc");
+    const field = make("label", "switch-field");
+    const text = make("span", "field-text");
+    const name = make("span", "field-name", label);
+    name.id = nameId;
+    const desc = make("span", "field-desc", description);
+    desc.id = descId;
+    const input = make("input", "switch");
+    input.type = "checkbox";
+    input.setAttribute("role", "switch");
+    input.setAttribute("aria-labelledby", nameId);
+    input.setAttribute("aria-describedby", descId);
+
+    const comingSoon = patch === null && onChange === null;
+    if (comingSoon) {
+      const tagId = nextId("tag");
+      const tag = make("span", "soon", "Coming soon");
+      tag.id = tagId;
+      name.append(" ", tag);
+      input.setAttribute("aria-describedby", `${tagId} ${descId}`);
+      input.disabled = true;
+      field.classList.add("is-soon");
+    }
+    text.append(name, desc);
+    field.append(text, input);
+
+    input.addEventListener("change", () => {
+      if (onChange) {
+        onChange(input.checked);
+      } else if (patch) {
+        this.a11y.updateConfig(patch(input.checked));
+      }
+    });
+    this.syncs.push((config) => {
+      input.checked = read(config);
+    });
+    return field;
+  }
+
+  private choices(
+    legend: string,
+    hint: string,
+    values: number[],
+    read: (config: Config) => number,
+    patch: (value: number) => DeepPartial<A11yConfig>
+  ): HTMLElement {
+    const fieldset = make("fieldset", "choice-field");
+    const hintId = nextId("hint");
+    fieldset.setAttribute("aria-describedby", hintId);
+    fieldset.appendChild(make("legend", "field-name", legend));
+    const hintEl = make("p", "field-desc", hint);
+    hintEl.id = hintId;
+    const options = make("div", "choices");
+    const name = nextId("choice");
+    for (const value of values) {
+      const option = make("label", "choice");
+      const input = make("input");
+      input.type = "radio";
+      input.name = name;
+      input.value = String(value);
+      input.addEventListener("change", () => {
+        this.a11y.updateConfig(patch(value));
+      });
+      option.append(input, make("span", "", percent(value)));
+      options.appendChild(option);
+      this.syncs.push((config) => {
+        input.checked = Math.abs(read(config) - value) < 0.001;
+      });
+    }
+    fieldset.append(hintEl, options);
+    return fieldset;
+  }
+
+  private slider(
+    label: string,
+    read: (config: Config) => number,
+    patch: (value: number) => DeepPartial<A11yConfig>
+  ): HTMLElement {
+    const id = nextId("slider");
+    const field = make("div", "slider-field");
+    const head = make("div", "slider-head");
+    const name = make("label", "field-name", label);
+    name.htmlFor = id;
+    const value = make("span", "slider-value");
+    value.setAttribute("aria-hidden", "true");
+    head.append(name, value);
+    const input = make("input", "slider");
+    input.id = id;
+    input.type = "range";
+    input.min = "0";
+    input.max = "100";
+    input.step = "5";
+    input.addEventListener("input", () => {
+      this.a11y.updateConfig(patch(Number(input.value) / 100));
+    });
+    field.append(head, input);
+    this.syncs.push((config) => {
+      const current = read(config);
+      input.value = String(Math.round(current * 100));
+      input.setAttribute("aria-valuetext", percent(current));
+      value.textContent = percent(current);
+    });
+    return field;
+  }
+
+  private resetButton(): HTMLElement {
+    const reset = make("button", "btn-secondary", "Reset accessibility settings");
+    reset.type = "button";
+    reset.addEventListener("click", () => {
+      this.a11y.resetConfig();
+      this.status.textContent = "Accessibility settings reset";
+    });
+    return reset;
+  }
+}

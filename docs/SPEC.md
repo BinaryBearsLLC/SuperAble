@@ -2,6 +2,8 @@
 
 This document defines the reactive configuration schema and public TypeScript API of the `superable` SDK. Every module in `sdk/` implements a slice of this specification.
 
+**SuperAble is headless.** It draws nothing and adds nothing to the page: no menu, no button, no captions, no styles, no fonts. It holds the player's accessibility settings, the accessibility rules (ranges, presets, timing, directions, saving) and the data a game needs to show them. The game builds its own settings screen (in its onboarding, its Options menu, wherever it wants), and draws its own captions and markers, in its own style, from this API. The demo (`demo/src/settings.ts`, `demo/src/cue-view.ts`) shows one way to do it.
+
 ---
 
 ## 1. Configuration Schema (`A11yConfig`)
@@ -17,8 +19,6 @@ superable_config_v1
 ```ts
 export type PresetId = "oneHand" | "lowVision" | "photosensitivity" | "noAudio";
 
-export type MenuPosition = "top-left" | "top-right" | "bottom-left" | "bottom-right";
-
 export type ColorblindMode = "none" | "protanopia" | "deuteranopia" | "tritanopia";
 
 export interface A11yConfig {
@@ -30,14 +30,12 @@ export interface A11yConfig {
     noAudio: boolean;
   };
 
-  /** Overlay UI appearance and layout. */
+  /** Text preferences the game applies to its own UI (SuperAble draws nothing). */
   ui: {
-    /** Scale multiplier for SDK UI elements (1.0 to 2.0). */
+    /** Text and interface size the player wants, as a multiplier (1.0 to 2.0). */
     uiScale: number;
-    /** Switch SDK UI typography to a high-legibility font stack with extra spacing. */
+    /** The player wants a high-legibility font with extra letter and word spacing. */
     readableFont: boolean;
-    /** Corner anchor for the floating accessibility trigger button. */
-    menuPosition: MenuPosition;
   };
 
   /** Game speed, global pause, audio channels, visual radar, and captions. */
@@ -52,9 +50,9 @@ export interface A11yConfig {
     sfxVolume: number;
     /** Background music gain multiplier (0.0 to 1.0). */
     musicVolume: number;
-    /** Enable directional visual indicators for off-screen audio cues. */
+    /** The player wants to see where sounds come from (see `audio.getCues()`). */
     soundRadarEnabled: boolean;
-    /** Enable on-screen closed captions for emitted audio cues. */
+    /** The player wants sounds shown as captions (see `audio.getCues()`). */
     captionsEnabled: boolean;
   };
 
@@ -109,7 +107,7 @@ export interface A11yConfig {
 | `photosensitivity` | Enables `antiFlashEnabled: true`, `reduceMotion: true`, moderates `brightness`                                        |
 | `noAudio`          | Enables `soundRadarEnabled: true`, `captionsEnabled: true`                                                            |
 
-**Availability in the menu:** a preset appears as a normal switch only once the SDK delivers what its description promises. Until then it is greyed out (disabled, tagged "Coming soon") so players do not rely on it: `oneHand` until Milestone 3A, `photosensitivity` until Milestone 4. `lowVision` is available, and its description only promises what works today (bigger menu and captions, readable font); its `contrast` and `highContrastOutline` values take effect with Milestone 4. The API is not restricted: `togglePreset()` / `updateConfig({ presets })` still set every flag and value (a game may honour them itself), and a preset that is on can always be turned off from the menu.
+**Availability:** a preset is available only once the SDK delivers what its description promises: `oneHand` from Milestone 3A, `photosensitivity` from Milestone 4. Until then the SDK keeps it off: `togglePreset()` and `updateConfig({ presets })` leave it off and log a console warning, and one saved as on by an older version is turned off when the settings load. `getPresets()` reports `available: false`, so the game shows it as "Coming soon" (disabled), never as a working option. `lowVision` is available, and its description only promises what works today (bigger text and captions, readable font); its `contrast` and `highContrastOutline` values take effect with Milestone 4.
 
 Disabling a preset restores the values it replaced, except settings the user changed while it was on (their newer choice wins). The values to restore are persisted with the config (in a `_presetBackups` field of the same `localStorage` entry), so this also works after a reload.
 
@@ -132,7 +130,7 @@ import { SuperAble } from "superable"; // ESM only; `three` (>=0.150) is a peer 
 
 The package exposes exactly one runtime export, `SuperAble`, plus these types:
 
-`SuperAbleOptions`, `A11yConfig`, `A11yPresetsConfig`, `A11yUiConfig`, `A11yPaceAudioConfig`, `A11yInputConfig`, `A11yVisualConfig`, `PresetId`, `MenuPosition`, `ColorblindMode`, `ConfigListener`, `DeepPartial`, `DeepReadonly`, `PaceModule`, `AudioModule`, `AudioChannel`, `AudioCueCategory`, `AudioCueOptions`, `CueStyle`, `CueCategoryStyle`.
+`SuperAbleOptions`, `A11yConfig`, `A11yPresetsConfig`, `A11yUiConfig`, `A11yPaceAudioConfig`, `A11yInputConfig`, `A11yVisualConfig`, `PresetId`, `PresetInfo`, `ColorblindMode`, `ConfigListener`, `DeepPartial`, `DeepReadonly`, `PaceModule`, `AudioModule`, `AudioChannel`, `AudioCueCategory`, `AudioCueOptions`, `ActiveCue`, `CueDirectionWord`.
 
 Everything else in the package is internal and may change without notice. Adding or removing an export is an API change: update this section and the guard test `sdk/test/unit/public-api.test.ts` together.
 
@@ -169,17 +167,21 @@ import type { Camera, Object3D, Scene, WebGLRenderer } from "three";
 export interface SuperAbleOptions {
   renderer: WebGLRenderer;
   scene: Scene;
+  /** The camera the player looks through: sound directions are measured from it. */
   camera: Camera;
-  /** Optional DOM container for mounting the Shadow DOM overlay (defaults to document.body). */
-  container?: HTMLElement | undefined;
-  /**
-   * Shortcut that opens/closes the menu from anywhere, even during Pointer Lock:
-   * optional modifiers (Alt, Ctrl, Shift, Meta) + a KeyboardEvent.code, joined by "+".
-   * Default "Alt+KeyA"; `false` disables it. Ignored while the user types in a host text field.
-   */
-  menuShortcut?: string | false | undefined;
   /** Log SDK lifecycle messages to the console (default false: the SDK is silent). */
   debug?: boolean | undefined;
+}
+
+/** A preset as a game's settings screen should offer it. */
+export interface PresetInfo {
+  readonly id: PresetId;
+  /** Short name, e.g. "Low vision" (English: translate it if your game does). */
+  readonly label: string;
+  /** One sentence on what it does for the player. */
+  readonly description: string;
+  /** False while the SDK cannot deliver it yet: it stays off; show it as "Coming soon". */
+  readonly available: boolean;
 }
 
 export class SuperAble {
@@ -188,29 +190,24 @@ export class SuperAble {
   readonly renderer: WebGLRenderer;
   readonly scene: Scene;
   readonly camera: Camera;
-  readonly container: HTMLElement | undefined;
   /** Slow motion and global pause (Milestone 2). */
   readonly pace: PaceModule;
-  /** Volume channels, captions and sound radar (Milestone 2). */
+  /** Volume channels and sound cues for captions and radar (Milestone 2). */
   readonly audio: AudioModule;
 
   constructor(options: SuperAbleOptions);
 
-  // Settings (Milestone 1)
+  // Settings (Milestone 1): everything a game's own settings screen needs.
   getConfig(): DeepReadonly<A11yConfig>;
   updateConfig(patch: DeepPartial<A11yConfig>): void;
   togglePreset(presetId: PresetId, force?: boolean): void;
+  /** The presets in display order, with name, description and availability (frozen). */
+  getPresets(): ReadonlyArray<PresetInfo>;
   resetConfig(): void;
   /** Returns an unsubscribe function. A throwing listener never breaks the SDK or other listeners. */
   subscribe(listener: (config: DeepReadonly<A11yConfig>) => void): () => void;
 
-  // Accessibility menu (Milestone 1)
-  openMenu(): void;
-  closeMenu(): void;
-  toggleMenu(): void;
-  isMenuOpen(): boolean;
-
-  /** Removes the overlay (menu, captions, radar) and every listener the SDK added (from Milestone 4: also GPU resources). */
+  /** Stops the SDK: forgets active cues and its listeners. Settings stay saved (from Milestone 4: also GPU resources). */
   dispose(): void;
 
   // Planned, not implemented yet:
@@ -220,9 +217,9 @@ export class SuperAble {
 }
 ```
 
-**Single instance:** only one `SuperAble` may be active per page. Creating a second one disposes the previous instance and logs a warning (keeps hot-reload safe; never two menus).
+**Single instance:** only one `SuperAble` may be active per page. Creating a second one disposes the previous instance and logs a warning (keeps hot-reload safe; never two settings stores).
 
-**Keyboard while the menu is open:** the game receives no key presses (the SDK stops them on `window` in the capture phase). The release of any key the game saw pressed before the menu opened is always delivered, so no key stays stuck. On close, focus returns to where it was before opening.
+**The game's settings screen:** build it from `getPresets()` (show `available: false` as disabled "Coming soon"), read values from `getConfig()`, write them with `updateConfig()` / `togglePreset()`, and keep the controls in sync with `subscribe()` (a preset changes several settings at once). The SDK checks every value (ranges, invalid values, unavailable presets) and saves it. Where the screen lives, how it opens (key, button, pause menu, onboarding) and how it looks are the game's choice; apply `ui.uiScale` and `ui.readableFont` to the game's own text.
 
 ---
 
@@ -230,7 +227,7 @@ export class SuperAble {
 
 #### Pace Module (`a11y.pace`)
 
-Integration: run the game simulation on `a11y.pace.getDelta(rawDelta)` instead of the raw frame delta. The player picks the speed (25–100%) and can pause from the menu.
+Integration: run the game simulation on `a11y.pace.getDelta(rawDelta)` instead of the raw frame delta. The player picks the speed (25–100%) and can pause, from the game's settings screen.
 
 ```ts
 export interface PaceModule {
@@ -247,70 +244,76 @@ export interface PaceModule {
 
 #### Audio Module (`a11y.audio`)
 
-Integration: call `emitCue()` whenever the game plays a meaningful sound, and multiply the game's own gains by `getGain(channel)`. Cues are drawn only when the player turned on captions or the sound radar (the `noAudio` preset turns on both): a caption at the bottom centre with the sound's direction (`left`, `right`, `ahead`, `behind`, relative to the camera), and a marker on a ring around the screen centre pointing at the source. At most 3 captions are on screen; the same label, speaker and category again replaces the previous one. Both live in the SDK's Shadow DOM, follow the menu size and readable-font settings, and are `aria-hidden` (visual equivalents of sounds).
+Integration: call `emitCue()` whenever the game plays a meaningful sound, multiply the game's own gains by `getGain(channel)`, and every frame draw `getCues()` in the game's own style. SuperAble decides which cues are active, for how long, and where each comes from compared with the camera; the game decides how they look and where on screen.
 
-**The game decides, the SDK draws.** SuperAble does not guess anything a game knows better; it gives the game a place to say it:
-
-- Per sound (`emitCue`): `speaker` (shown as "Mara: …", e.g. only when the speaker changes) and `durationMs` (e.g. from the length of the line or of the audio clip: `durationMs: 1500 + line.length * 60`). Without `durationMs`, captions last 4 s and markers 3 s. Cue time stops while the game is paused (`pace.isPaused()`), so a paused player never misses a caption.
-- Once, or whenever the game's own settings change (`setCueStyle`): caption text size and background (any CSS colour; its alpha is the opacity), and a colour and an icon per category. Calls merge; a field set to `undefined` goes back to its default. Invalid values are ignored with a console warning.
-- Defaults: 19 px captions on `rgba(12, 13, 16, 0.88)`, colours danger `#ff6b6b`, interaction `#ffd23f`, environment `#7cc4ff`, dialogue `#e9eaee` (no guideline mandates specific colours), and **no icons**. Without an icon a category is told apart by colour alone, which the Xbox Accessibility Guidelines (XAG 103) and the Game Accessibility Guidelines advise against: with `debug: true` the SDK logs a hint, once per category, until the game sets one.
+- A cue is kept only while the player has captions or the sound radar on (the `noAudio` preset turns on both); otherwise `emitCue()` ignores it and `getCues()` is empty. Each `ActiveCue` says what the player wants: `caption` (show it as text) and `radar` (show where it comes from).
+- `direction.angle` is in radians around the view axis (0 ahead, +π/2 right, ±π behind, −π/2 left); `direction.word` is the same in one word: `ahead` within 30°, `behind` beyond 150°, otherwise `left` or `right`. It is `null` when the sound is on the camera. It is measured from the camera's last rendered view, so call `getCues()` after `renderer.render()`.
+- Each cue lasts `durationMs` (default 4000 ms; set it e.g. from the length of the line: `1500 + line.length * 60`). `ageMs` only grows while the game is not paused (`pace.isPaused()`), so a paused player never misses a caption. Expired cues are dropped.
+- The same `category` + `speaker` + `label` again restarts the cue (with a new `id`) instead of adding a copy. At most 32 cues are kept; the oldest goes first. Invalid cues (empty label, position not finite, unknown category) are ignored.
+- Everything visible is the game's choice: how many captions at once, size (from `config.ui.uiScale`), font (`config.ui.readableFont`), background and opacity, colour and icon per category, when to show the speaker, fading. When drawing, follow the guidelines (Xbox Accessibility Guidelines 103 and 104, Game Accessibility Guidelines): never tell categories apart by colour alone (add an icon or a word), keep captions large on a solid background, and name the speaker of dialogue.
 
 ```ts
-a11y.audio.setCueStyle({
-  captionTextSize: 22,
-  captionBackground: "rgba(0, 0, 0, 0.6)",
-  categories: { danger: { icon: "⚠" }, dialogue: { icon: "💬", color: "#ffffff" } },
-});
 a11y.audio.emitCue({
   label: "Get down!",
   speaker: "Mara",
   category: "dialogue",
-  position: mara.getWorldPosition(tmp),
+  position: mara.getWorldPosition(tmp), // copied: tmp can be reused
   durationMs: 2500,
 });
+
+// Every frame, after renderer.render():
+for (const cue of a11y.audio.getCues()) {
+  if (cue.caption) drawCaption(cue.speaker, cue.label, cue.direction?.word, cue.category);
+  if (cue.radar && cue.direction) drawMarker(cue.direction.angle, cue.label, cue.category);
+}
 ```
 
 ```ts
 export type AudioChannel = "master" | "sfx" | "music";
 export type AudioCueCategory = "danger" | "interaction" | "environment" | "dialogue";
+export type CueDirectionWord = "ahead" | "behind" | "left" | "right";
 
 export interface AudioCueOptions {
   /** Short caption text describing the sound (e.g., "Alarm beep") or a line of dialogue. */
   label: string;
-  /** World-space position of the sound source for directional radar calculation. */
+  /** World-space position of the sound source (any `{ x, y, z }`, e.g. a `Vector3`). */
   position: { readonly x: number; readonly y: number; readonly z: number };
-  /** Semantic category: sets the colour and icon of the caption and radar marker. */
+  /** What kind of sound it is. The game decides how each category looks. */
   category: AudioCueCategory;
-  /** Who is speaking, shown before the label. Leave out for sounds that are not speech. */
+  /** Who is speaking. Leave out for sounds that are not speech. */
   speaker?: string | undefined;
-  /** Time on screen in ms (default 4000 caption / 3000 marker); does not run while paused. */
+  /** How long the cue stays active, in ms (default 4000); does not run while paused. */
   durationMs?: number | undefined;
 }
 
-export interface CueCategoryStyle {
-  /** Any CSS colour, for the icon, the caption arrow and the radar ring. */
-  color?: string | undefined;
-  /** Short symbol or emoji shown on every cue of the category. No icon by default. */
-  icon?: string | undefined;
-}
-
-export interface CueStyle {
-  /** Caption text size in CSS px at 100% menu size (default 19); the menu size scales it. */
-  captionTextSize?: number | undefined;
-  /** Caption background, any CSS colour; its alpha is the opacity. */
-  captionBackground?: string | undefined;
-  categories?: { [Category in AudioCueCategory]?: CueCategoryStyle | undefined } | undefined;
+/** A sound to show right now (frozen). Draw it any way that fits the game. */
+export interface ActiveCue {
+  /** Stable while the cue is active: use it as a key to reuse what you draw. */
+  readonly id: number;
+  readonly label: string;
+  readonly speaker: string | undefined;
+  readonly category: AudioCueCategory;
+  readonly position: { readonly x: number; readonly y: number; readonly z: number };
+  readonly direction: { readonly angle: number; readonly word: CueDirectionWord } | null;
+  /** The player wants captions. */
+  readonly caption: boolean;
+  /** The player wants the sound radar. */
+  readonly radar: boolean;
+  /** Time active so far, not counting pauses (ms). */
+  readonly ageMs: number;
+  /** Total time active (ms). */
+  readonly durationMs: number;
 }
 
 export interface AudioModule {
-  /** Emit a spatial audio cue to drive the Visual Sound Radar and closed captions overlay. */
+  /** Reports a sound the game just played (kept only while captions or radar are on). */
   emitCue(cue: AudioCueOptions): void;
+
+  /** The cues to show right now, oldest first. Empty when captions and radar are both off. */
+  getCues(): ReadonlyArray<ActiveCue>;
 
   /** Returns the effective gain (0.0–1.0) for a given channel (combining master * channel). */
   getGain(channel: AudioChannel): number;
-
-  /** Changes how cues look; each call merges, `undefined` restores a default. */
-  setCueStyle(style: CueStyle): void;
 }
 ```
 
@@ -322,7 +325,7 @@ export interface AudioModule {
 
 ```ts
 export interface ActionDefinition {
-  /** Human-readable label shown in the remapping UI and One-Switch bar. */
+  /** Human-readable label, for the game's remapping screen and One-Switch scanning. */
   label: string;
   /** Default keyboard/gamepad codes (e.g., ["KeyW", "ArrowUp"]). */
   defaultKeys: string[];
@@ -347,7 +350,7 @@ export interface InputModule {
   /** Returns a filtered analog value in [-1, 1] with deadzone and sensitivity applied. */
   getAxis(action: string): number;
 
-  /** Returns false when Eye-Gaze / No-Pointer-Lock mode or the accessibility menu is active. */
+  /** Returns false while Eye-Gaze / No-Pointer-Lock mode is on. */
   isPointerLockAllowed(): boolean;
 }
 ```
@@ -379,6 +382,6 @@ export interface VisualModule {
 
 ## 3. Architectural Constraints
 
-- **Shadow DOM Isolation:** All SDK UI overlays mount inside an open Shadow Root attached to `options.container ?? document.body`. The host element's own layout rules are `!important` inside the shadow tree, so host page CSS (even `!important`) cannot hide or displace the overlay.
+- **Headless:** the SDK renders no UI. It adds no elements, styles, fonts or window listeners to the page; every visible piece of accessibility (settings screen, captions, radar) is drawn by the game from the public API, in the game's style.
 - **Zero-Byte Lazy Loading:** `@mediapipe/tasks-vision` is imported exclusively inside an async loader triggered only when `config.input.webcamHeadTrackingEnabled` becomes `true`.
-- **No Demo Leakage:** None of the APIs above may be implemented or polyfilled inside `demo/`. The demo consumes `superable` purely as an external library.
+- **No Demo Leakage:** the demo consumes `superable` purely as an external library. It builds its own settings screen, captions and radar with the public API, like any game, but never reimplements or polyfills SDK logic (rules, ranges, presets, timing, directions, saving).

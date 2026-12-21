@@ -1,4 +1,8 @@
-/* Demo page chrome only: the developer panel and the HUD. No accessibility fixes here. */
+/*
+ * The demo game's own look: developer panel, HUD, settings screen, captions and radar.
+ * SuperAble draws nothing; the player's text size (--ui-scale) and readable-font choice
+ * come from its config and are applied here, in this game's style.
+ */
 
 :root {
   --paper: #f3f5f8;
@@ -33,9 +37,28 @@ body {
     BlinkMacSystemFont,
     "Segoe UI",
     sans-serif;
-  font-size: 100%;
   line-height: 1.5;
   user-select: none;
+}
+
+/* Text size chosen by the player: every rem on the page follows it. */
+html {
+  font-size: calc(100% * var(--ui-scale, 1));
+}
+
+body.readable-font {
+  font-family: "Atkinson Hyperlegible", Verdana, Tahoma, "DejaVu Sans", sans-serif;
+  letter-spacing: 0.03em;
+  word-spacing: 0.12em;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 canvas {
@@ -200,7 +223,7 @@ body.panel-hidden .panel {
   top: 12px;
   bottom: 12px;
   left: 12px;
-  width: min(440px, calc(100vw - 24px));
+  width: min(calc(440px * var(--ui-scale, 1)), calc(100vw - 24px));
   overflow-y: auto;
   overscroll-behavior: contain;
   border-radius: 14px;
@@ -468,50 +491,290 @@ body.panel-hidden .panel {
   content: "− ";
 }
 
-/* --- Player settings --- */
+/* --- The game's accessibility settings (built by settings.ts) --- */
 
-#settings-readout {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
-  gap: 20px 24px;
-  margin-top: 18px;
+.settings-group,
+.choice-field {
+  min-width: 0;
+  border: 0;
 }
 
-.readout-title {
-  padding-bottom: 6px;
+.settings-group {
+  margin-top: 22px;
+}
+
+/* Legends: floated so they lay out like headings. */
+.settings-group > legend,
+.choice-field > legend {
+  float: left;
+  width: 100%;
+}
+
+.settings-group > legend + *,
+.choice-field > legend + * {
+  clear: both;
+}
+
+.settings-title {
+  padding-bottom: 8px;
   border-bottom: 1px solid var(--ink);
-  font-size: 0.9375rem;
+  font-size: 1rem;
   font-weight: 700;
 }
 
-.readout-row {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 7px 0;
-  border-bottom: 1px solid var(--line);
-  font-size: 0.9375rem;
+.settings-hint {
+  padding-top: 8px;
+  color: var(--muted);
+  font-size: 0.875rem;
 }
 
-.readout dd {
+.switch-field,
+.choice-field,
+.slider-field {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.switch-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 56px;
+  cursor: pointer;
+}
+
+.field-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.field-name {
+  font-size: 1rem;
+  font-weight: 650;
+  line-height: 1.35;
+}
+
+.field-desc {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+/* Switch: the knob's side, not only its colour, shows on and off. */
+.switch {
+  flex: none;
+  width: 3.25rem;
+  height: 2rem;
+  border: 2px solid var(--ink);
+  border-radius: 999px;
+  appearance: none;
+  background-color: var(--surface);
+  background-image: radial-gradient(circle, var(--ink) 56%, transparent 60%);
+  background-position: left center;
+  background-repeat: no-repeat;
+  background-size: 1.75rem 1.75rem;
+  cursor: pointer;
+  transition: background-position 0.15s ease;
+}
+
+.switch:checked {
+  background-color: var(--ink);
+  background-image: radial-gradient(circle, #ffffff 56%, transparent 60%);
+  background-position: right center;
+}
+
+.is-soon {
+  cursor: not-allowed;
+}
+
+.is-soon .field-name {
+  color: var(--muted);
+}
+
+.switch:disabled {
+  border-color: var(--line);
+  background-color: var(--paper);
+  background-image: radial-gradient(circle, #aab2bb 56%, transparent 60%);
+  cursor: not-allowed;
+}
+
+.soon {
+  display: inline-block;
+  padding: 0 7px;
+  border: 1px solid var(--muted);
+  border-radius: 4px;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.choice {
+  position: relative;
+}
+
+/* The radio stays in place (invisible) over its button, so it keeps clicks and focus. */
+.choice input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.choice span {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  color: var(--muted);
-  text-align: right;
+  justify-content: center;
+  gap: 6px;
+  min-width: 4.5rem;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1.5px solid var(--ink);
+  border-radius: 8px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
-.readout dd.is-on {
-  color: var(--ink);
-  font-weight: 650;
-}
-
-.readout dd.is-on::before {
-  content: "";
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
+.choice input:checked + span {
   background: var(--ink);
+  color: #ffffff;
+}
+
+.choice input:checked + span::before {
+  content: "✓";
+}
+
+.choice input:focus-visible + span {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.slider-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.slider-value {
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.slider {
+  width: 100%;
+  height: 44px;
+  accent-color: var(--ink);
+  cursor: pointer;
+}
+
+#a11y-settings > .btn-secondary {
+  margin-top: 24px;
+}
+
+/* --- Captions and sound radar (drawn by cue-view.ts from a11y.audio.getCues()) --- */
+
+#cue-layer {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  /* Above the flash, so a cue stays readable while the screen flashes. */
+  z-index: 45;
+}
+
+#radar {
+  position: absolute;
+  inset: 0;
+}
+
+.marker {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+/* Points away from the centre of the screen, towards the sound. */
+.marker-pointer {
+  width: 0;
+  height: 0;
+  border-right: 0.625rem solid transparent;
+  border-bottom: 1rem solid var(--cue-color);
+  border-left: 0.625rem solid transparent;
+  filter: drop-shadow(0 0 2px rgba(0, 0, 0, 0.9));
+  transform: rotate(var(--cue-angle, 0rad));
+}
+
+.marker-label,
+.caption {
+  display: flex;
+  align-items: center;
+  gap: 0.4em;
+  background: rgba(0, 0, 0, 0.85);
+  color: #ffffff;
+  white-space: nowrap;
+}
+
+.marker-label {
+  padding: 0.15em 0.55em;
+  border-radius: 4px;
+  font-size: 1rem;
+}
+
+#captions {
+  position: absolute;
+  bottom: 72px;
+  left: 50%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  max-width: calc(100% - 32px);
+  list-style: none;
+  transform: translateX(-50%);
+}
+
+.caption {
+  padding: 0.3em 0.8em;
+  border-left: 4px solid var(--cue-color);
+  border-radius: 6px;
+  font-size: 1.25rem;
+  line-height: 1.35;
+}
+
+.cue-icon {
+  color: var(--cue-color);
+}
+
+.caption-speaker,
+.caption-arrow {
+  font-weight: 700;
+}
+
+.caption-where {
+  color: #d6dbe1;
+  font-size: 0.875em;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .switch {
+    transition: none;
+  }
 }
 
 .raw {

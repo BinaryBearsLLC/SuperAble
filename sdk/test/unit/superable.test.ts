@@ -16,44 +16,29 @@ function createSdk(options: Partial<SuperAbleOptions> = {}): SuperAble {
   return sdk;
 }
 
-function overlays(): NodeListOf<HTMLElement> {
-  return document.querySelectorAll<HTMLElement>("[data-superable-ui]");
-}
-
-function trigger(): HTMLButtonElement {
-  return overlays()[0]!.shadowRoot!.querySelector<HTMLButtonElement>(".sa-trigger")!;
-}
-
 beforeEach(() => {
   localStorage.clear();
+  document.body.innerHTML = "<main id='game'></main>";
 });
 
 afterEach(() => {
   for (const sdk of instances.splice(0)) {
     sdk.dispose();
   }
+  vi.restoreAllMocks();
 });
 
 describe("lifecycle", () => {
-  it("mounts one overlay in document.body and removes it on dispose", () => {
+  it("adds nothing to the page: the game owns every pixel", () => {
+    const before = document.documentElement.outerHTML;
+    const addListener = vi.spyOn(window, "addEventListener");
+
     const sdk = createSdk();
-    expect(overlays()).toHaveLength(1);
-    expect(overlays()[0]!.parentElement).toBe(document.body);
+    sdk.updateConfig({ paceAudio: { captionsEnabled: true } });
+    sdk.audio.emitCue({ label: "Beep", position: { x: 1, y: 0, z: 0 }, category: "danger" });
 
-    sdk.dispose();
-    sdk.dispose();
-
-    expect(overlays()).toHaveLength(0);
-  });
-
-  it("mounts into a custom container", () => {
-    const container = document.createElement("section");
-    document.body.appendChild(container);
-
-    createSdk({ container });
-
-    expect(overlays()[0]!.parentElement).toBe(container);
-    container.remove();
+    expect(document.documentElement.outerHTML).toBe(before);
+    expect(addListener).not.toHaveBeenCalled();
   });
 
   it("is silent by default and logs only with debug: true", () => {
@@ -71,15 +56,13 @@ describe("lifecycle", () => {
   it("keeps a single active instance", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const first = createSdk();
+    first.updateConfig({ paceAudio: { captionsEnabled: true } });
+    first.audio.emitCue({ label: "Beep", position: { x: 1, y: 0, z: 0 }, category: "danger" });
 
-    const second = createSdk();
+    createSdk();
 
     expect(warn).toHaveBeenCalledOnce();
-    expect(overlays()).toHaveLength(1);
-    first.openMenu();
-    expect(first.isMenuOpen()).toBe(false);
-    second.openMenu();
-    expect(second.isMenuOpen()).toBe(true);
+    expect(first.audio.getCues()).toHaveLength(0);
   });
 });
 
@@ -99,37 +82,17 @@ describe("settings API", () => {
     expect(sdk.getConfig().ui.uiScale).toBe(1);
     expect(listener).toHaveBeenCalledTimes(3);
   });
-});
 
-describe("menu", () => {
-  it("opens and closes through the API", () => {
-    const sdk = createSdk();
+  it("lists the presets a menu should offer, with their availability", () => {
+    const presets = createSdk().getPresets();
 
-    sdk.toggleMenu();
-    expect(sdk.isMenuOpen()).toBe(true);
-    expect(trigger().getAttribute("aria-expanded")).toBe("true");
-
-    sdk.closeMenu();
-    expect(sdk.isMenuOpen()).toBe(false);
-  });
-
-  it("announces the default shortcut and lets the host disable it", () => {
-    const sdk = createSdk();
-    expect(trigger().getAttribute("aria-keyshortcuts")).toBe("Alt+A");
-    sdk.dispose();
-
-    createSdk({ menuShortcut: false });
-    expect(trigger().hasAttribute("aria-keyshortcuts")).toBe(false);
-  });
-
-  it("reflects settings changes in the overlay", () => {
-    const sdk = createSdk();
-    const root = overlays()[0]!.shadowRoot!.querySelector<HTMLElement>(".sa-root")!;
-
-    sdk.updateConfig({ ui: { menuPosition: "top-left", readableFont: true } });
-
-    expect(root.classList.contains("pos-top-left")).toBe(true);
-    expect(root.classList.contains("pos-bottom-right")).toBe(false);
-    expect(root.classList.contains("sa-readable")).toBe(true);
+    expect(presets.map(({ id, available }) => [id, available])).toEqual([
+      ["oneHand", false],
+      ["lowVision", true],
+      ["photosensitivity", false],
+      ["noAudio", true],
+    ]);
+    expect(presets.every((preset) => preset.label && preset.description)).toBe(true);
+    expect(Object.isFrozen(presets[0])).toBe(true);
   });
 });

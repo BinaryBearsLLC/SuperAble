@@ -14,7 +14,7 @@ export interface Problem {
   trigger?: "flash" | "beep";
   /** Present when the fix is in this build. */
   ready?: {
-    /** Where the player turns it on in the Accessibility menu. */
+    /** Where the player turns it on in the game's accessibility settings. */
     howTo: string;
     /** True while the player's settings remove the problem. */
     isOn(config: DeepReadonly<A11yConfig>): boolean;
@@ -32,14 +32,19 @@ export const PROBLEMS: ReadonlyArray<Problem> = [
     milestone: "2",
     trigger: "beep",
     ready: {
-      howTo: "Turn on the No sound preset, or Captions and Sound radar.",
+      howTo: "In the Accessibility tab (Alt+A), turn on No sound, or Captions and Sound radar.",
       isOn: (config) => config.paceAudio.captionsEnabled || config.paceAudio.soundRadarEnabled,
-      code: `// Once: danger cues get an icon, not just a colour.
-a11y.audio.setCueStyle({ categories: { danger: { icon: "⚠" } } });
+      code: `// Every time the game plays the beep:
+a11y.audio.emitCue({
+  label: "Beep",
+  position: speaker.getWorldPosition(cuePosition),
+  category: "danger",
+});
+gain.gain.value = 0.25 * a11y.audio.getGain("sfx");
 
-// Every time the game plays the beep:
-a11y.audio.emitCue({ label: "Beep", position: speaker.position, category: "danger" });
-gain.gain.value = 0.25 * a11y.audio.getGain("sfx");`,
+// Every frame: draw a11y.audio.getCues() as this game's
+// captions and radar markers, with an icon per category.
+drawCues();`,
     },
   },
   {
@@ -49,7 +54,7 @@ gain.gain.value = 0.25 * a11y.audio.getGain("sfx");`,
     fix: "Game speed and pause",
     milestone: "2",
     ready: {
-      howTo: "In the Game section, pick a slower speed or pause the game.",
+      howTo: "In the Accessibility tab, under Game, pick a slower speed or pause the game.",
       isOn: (config) => config.paceAudio.gameSpeed < 1 || config.paceAudio.paused,
       code: `// Game loop: simulate with SuperAble's delta instead of the raw one.
 const dt = a11y.pace.getDelta(clock.getDelta());`,

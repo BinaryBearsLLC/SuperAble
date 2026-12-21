@@ -14,10 +14,6 @@ function createSdk(camera = new PerspectiveCamera()): SuperAble {
   return sdk;
 }
 
-function shadow(): ShadowRoot {
-  return document.querySelector<HTMLElement>("[data-superable-ui]")!.shadowRoot!;
-}
-
 const beep: AudioCueOptions = { label: "Beep", position: { x: 5, y: 0, z: 0 }, category: "danger" };
 
 beforeEach(() => {
@@ -104,147 +100,111 @@ describe("cue direction", () => {
 });
 
 describe("audio cues", () => {
-  it("shows nothing until the player turns captions or the radar on", () => {
+  it("are ignored until the player turns captions or the radar on", () => {
     const a11y = createSdk();
 
     a11y.audio.emitCue(beep);
+    a11y.updateConfig({ paceAudio: { captionsEnabled: true } });
 
-    expect(shadow().querySelectorAll(".sa-caption, .sa-marker")).toHaveLength(0);
+    expect(a11y.audio.getCues()).toEqual([]);
   });
 
-  it("shows a caption with direction and a radar marker", () => {
+  it("come back as data: text, direction and what the player wants shown", () => {
     const a11y = createSdk();
+    a11y.updateConfig({ paceAudio: { soundRadarEnabled: true } });
+
+    a11y.audio.emitCue({ ...beep, label: "  Beep " });
+
+    const [cue] = a11y.audio.getCues();
+    expect(cue).toMatchObject({
+      label: "Beep",
+      speaker: undefined,
+      category: "danger",
+      position: { x: 5, y: 0, z: 0 },
+      caption: false,
+      radar: true,
+      durationMs: 4000,
+    });
+    expect(cue?.direction?.word).toBe("right");
+    expect(cue?.direction?.angle).toBeCloseTo(Math.PI / 2);
+    expect(Object.isFrozen(cue)).toBe(true);
+  });
+
+  it("follows the camera: the direction is computed when the game asks", () => {
+    const camera = new PerspectiveCamera();
+    const a11y = createSdk(camera);
     a11y.togglePreset("noAudio");
-
     a11y.audio.emitCue(beep);
 
-    const caption = shadow().querySelector(".sa-caption")!;
-    expect(caption.querySelector(".sa-caption-label")?.textContent).toBe("Beep");
-    expect(caption.querySelector(".sa-caption-where")?.textContent).toBe("right");
-    expect(shadow().querySelector(".sa-marker")?.textContent).toBe("Beep");
+    camera.rotation.y = -Math.PI / 2; // turn right, towards the sound
+    camera.updateMatrixWorld();
+
+    expect(a11y.audio.getCues()[0]?.direction?.word).toBe("ahead");
   });
 
-  it("replaces a repeated sound and drops invalid cues", () => {
-    const a11y = createSdk();
-    a11y.updateConfig({ paceAudio: { captionsEnabled: true } });
-
-    a11y.audio.emitCue(beep);
-    a11y.audio.emitCue(beep);
-    a11y.audio.emitCue({ ...beep, label: "  " });
-    a11y.audio.emitCue({ ...beep, position: { x: Number.NaN, y: 0, z: 0 } });
-
-    expect(shadow().querySelectorAll(".sa-caption")).toHaveLength(1);
-    expect(shadow().querySelectorAll(".sa-marker")).toHaveLength(0);
-  });
-
-  it("clears captions as soon as the player turns them off", () => {
-    const a11y = createSdk();
-    a11y.updateConfig({ paceAudio: { captionsEnabled: true } });
-    a11y.audio.emitCue(beep);
-
-    a11y.updateConfig({ paceAudio: { captionsEnabled: false } });
-
-    expect(shadow().querySelectorAll(".sa-caption")).toHaveLength(0);
-  });
-});
-
-describe("cue options chosen by the game", () => {
-  it("shows the speaker before the line and keeps two speakers apart", () => {
+  it("keeps the speaker, restarts a repeated sound and drops invalid cues", () => {
     const a11y = createSdk();
     a11y.updateConfig({ paceAudio: { captionsEnabled: true } });
 
     a11y.audio.emitCue({ ...beep, category: "dialogue", label: "Get down!", speaker: " Mara " });
     a11y.audio.emitCue({ ...beep, category: "dialogue", label: "Get down!", speaker: "Ivo" });
-    a11y.audio.emitCue({ ...beep, speaker: "   " });
+    a11y.audio.emitCue(beep);
+    a11y.audio.emitCue(beep);
+    a11y.audio.emitCue({ ...beep, label: "  " });
+    a11y.audio.emitCue({ ...beep, position: { x: Number.NaN, y: 0, z: 0 } });
+    a11y.audio.emitCue({ ...beep, category: "loud" as never });
 
-    const captions = [...shadow().querySelectorAll(".sa-caption")];
-    expect(captions).toHaveLength(3);
-    expect(captions[0]?.querySelector(".sa-caption-speaker")?.textContent).toBe("Mara");
-    expect(captions[1]?.querySelector(".sa-caption-speaker")?.textContent).toBe("Ivo");
-    expect(captions[2]?.querySelector(".sa-caption-speaker")).toBeNull();
+    const cues = a11y.audio.getCues();
+    expect(cues.map((cue) => [cue.speaker, cue.label])).toEqual([
+      ["Mara", "Get down!"],
+      ["Ivo", "Get down!"],
+      [undefined, "Beep"],
+    ]);
+    expect(new Set(cues.map((cue) => cue.id)).size).toBe(3);
   });
 
-  it("keeps a cue for its own duration, and not while the game is paused", () => {
-    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame", "performance"] });
+  it("copies the position, so the game can reuse its own object", () => {
     const a11y = createSdk();
     a11y.togglePreset("noAudio");
-    const count = (selector: string): number => shadow().querySelectorAll(selector).length;
+    const position = { x: 5, y: 0, z: 0 };
+
+    a11y.audio.emitCue({ ...beep, position });
+    position.x = -5;
+
+    expect(a11y.audio.getCues()[0]?.position.x).toBe(5);
+  });
+
+  it("lasts its own duration, and its time stops while the game is paused", () => {
+    vi.useFakeTimers({ toFake: ["performance"] });
+    const a11y = createSdk();
+    a11y.togglePreset("noAudio");
+    const labels = (): string[] => a11y.audio.getCues().map((cue) => cue.label);
 
     a11y.audio.emitCue({ ...beep, durationMs: 8000 });
     a11y.audio.emitCue({ ...beep, label: "Click", durationMs: Number.NaN });
     vi.advanceTimersByTime(4500);
-    expect(count(".sa-caption")).toBe(1); // "Click" fell back to the 4 s default
-    expect(count(".sa-marker")).toBe(1);
+    expect(labels()).toEqual(["Beep"]); // "Click" fell back to the 4 s default
+    expect(a11y.audio.getCues()[0]?.ageMs).toBe(4500);
 
     a11y.pace.togglePause();
     vi.advanceTimersByTime(10000);
-    expect(count(".sa-caption")).toBe(1);
+    expect(labels()).toEqual(["Beep"]);
 
     a11y.pace.togglePause();
-    vi.advanceTimersByTime(4000);
-    expect(count(".sa-caption, .sa-marker")).toBe(0);
+    vi.advanceTimersByTime(3500);
+    expect(labels()).toEqual([]);
   });
-});
 
-describe("cue style", () => {
-  function layer(): HTMLElement {
-    return shadow().querySelector<HTMLElement>(".sa-cues")!;
-  }
-
-  it("adds the category icon to captions and radar markers", () => {
+  it("are forgotten as soon as the player turns both captions and the radar off", () => {
     const a11y = createSdk();
     a11y.togglePreset("noAudio");
-
-    a11y.audio.setCueStyle({ categories: { danger: { icon: "⚠", color: "#ff3b3b" } } });
     a11y.audio.emitCue(beep);
 
-    expect(shadow().querySelector(".sa-caption .sa-cue-icon")?.textContent).toBe("⚠");
-    expect(shadow().querySelector(".sa-marker-label")?.textContent).toBe("⚠Beep");
-    expect(layer().style.getPropertyValue("--sa-cue-danger")).toBe("#ff3b3b");
-  });
+    a11y.updateConfig({ paceAudio: { soundRadarEnabled: false } });
+    expect(a11y.audio.getCues()[0]).toMatchObject({ caption: true, radar: false });
 
-  it("merges each call, and undefined brings a default back", () => {
-    const a11y = createSdk();
-
-    a11y.audio.setCueStyle({ captionTextSize: 24, captionBackground: "rgba(0, 0, 0, 0.4)" });
-    a11y.audio.setCueStyle({ categories: { danger: { color: "red" } } });
-    expect(layer().style.getPropertyValue("--sa-caption-size")).toBe("24");
-    expect(layer().style.getPropertyValue("--sa-caption-bg")).toBe("rgba(0, 0, 0, 0.4)");
-
-    a11y.audio.setCueStyle({ captionTextSize: undefined, categories: undefined });
-
-    expect(layer().style.getPropertyValue("--sa-caption-size")).toBe("");
-    expect(layer().style.getPropertyValue("--sa-cue-danger")).toBe("");
-    expect(layer().style.getPropertyValue("--sa-caption-bg")).toBe("rgba(0, 0, 0, 0.4)");
-  });
-
-  it("ignores invalid values with a warning", () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    const a11y = createSdk();
-
-    a11y.audio.setCueStyle({ captionTextSize: -3 });
-    a11y.audio.setCueStyle({ categories: { loud: { icon: "!" } } as never });
-
-    expect(layer().style.getPropertyValue("--sa-caption-size")).toBe("");
-    expect(warn).toHaveBeenCalledTimes(2);
-  });
-
-  it("in debug mode, points out once a category told apart by colour alone", () => {
-    const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
-    sdk = new SuperAble({
-      renderer: {} as WebGLRenderer,
-      scene: {} as Scene,
-      camera: new PerspectiveCamera(),
-      debug: true,
-    });
-    info.mockClear();
-
-    sdk.audio.emitCue(beep);
-    sdk.audio.emitCue(beep);
-    sdk.audio.setCueStyle({ categories: { interaction: { icon: "✋" } } });
-    sdk.audio.emitCue({ ...beep, category: "interaction" });
-
-    expect(info).toHaveBeenCalledOnce();
-    expect(info.mock.calls[0]?.[0]).toContain('"danger" category have no icon');
+    a11y.updateConfig({ paceAudio: { captionsEnabled: false } });
+    a11y.updateConfig({ paceAudio: { captionsEnabled: true } });
+    expect(a11y.audio.getCues()).toEqual([]);
   });
 });

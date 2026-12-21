@@ -1,12 +1,19 @@
 import { expect, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
 
 /**
- * Smoke tests of the hostile demo, consuming "superable" exactly like a third-party game.
- * They catch integration breakage: broken package exports, runtime errors, a menu that
- * cannot be reached, settings that do not persist.
+ * Tests of the hostile demo, which uses "superable" exactly like a third-party game: its
+ * settings screen, captions and radar are its own, built only on SuperAble's public API.
+ * They catch integration breakage: broken package exports, runtime errors, settings that
+ * do not reach the game or do not persist.
  */
 
-test("loads without errors and mounts the SuperAble overlay", async ({ page }) => {
+async function openSettings(page: Page): Promise<void> {
+  await page.getByRole("button", { name: /accessibility settings/i }).click();
+  await expect(page.getByRole("tabpanel", { name: "Accessibility" })).toBeVisible();
+}
+
+test("loads without errors", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   page.on("console", (message) => {
@@ -22,29 +29,96 @@ test("loads without errors and mounts the SuperAble overlay", async ({ page }) =
   expect(errors).toEqual([]);
 });
 
-test("Alt+A opens the accessibility menu over the game", async ({ page }) => {
-  await page.goto("/");
-  await expect(page.locator("canvas")).toBeVisible();
+test.describe("the game's accessibility settings", () => {
+  test("Alt+A opens them, on the first control a player can change", async ({ page }) => {
+    await page.goto("/");
+    await expect(page.locator("canvas")).toBeVisible();
 
-  await page.keyboard.press("Alt+KeyA");
+    await page.keyboard.press("Alt+KeyA");
 
-  await expect(page.getByRole("dialog", { name: "Accessibility" })).toBeVisible();
-});
+    await expect(page.getByRole("tab", { name: "Accessibility" })).toHaveAttribute(
+      "aria-selected",
+      "true"
+    );
+    // One hand is not available yet, so Low vision is the first control.
+    await expect(page.getByRole("switch", { name: "Low vision" })).toBeFocused();
+  });
 
-test("settings chosen in the menu survive a reload", async ({ page }) => {
-  await page.goto("/");
-  await page.getByRole("button", { name: /accessibility settings/i }).click();
-  const lowVision = page.getByRole("switch", { name: "Low vision" });
+  test("Alt+A brings back a hidden panel", async ({ page }) => {
+    await page.goto("/");
+    await page.getByRole("button", { name: "Hide panel" }).click();
+    await expect(page.locator("#panel")).toBeHidden();
 
-  await lowVision.click();
-  await expect(lowVision).toBeChecked();
-  await page.reload();
-  await page.getByRole("button", { name: /accessibility settings/i }).click();
+    await page.keyboard.press("Alt+KeyA");
 
-  await expect(page.getByRole("switch", { name: "Low vision" })).toBeChecked();
-  await expect(
-    page.getByRole("radiogroup", { name: "Menu size" }).getByRole("radio", { name: "150%" })
-  ).toBeChecked();
+    await expect(page.locator("#panel")).toBeVisible();
+    await expect(page.getByRole("switch", { name: "Low vision" })).toBeFocused();
+  });
+
+  test("survive a reload and reach the game's text", async ({ page }) => {
+    await page.goto("/");
+    await openSettings(page);
+    await page.getByRole("switch", { name: "Low vision" }).check();
+
+    await page.reload();
+    await openSettings(page);
+
+    await expect(page.getByRole("switch", { name: "Low vision" })).toBeChecked();
+    // The preset sets the text size and the readable font; the game applies them.
+    await expect(
+      page.getByRole("group", { name: "Text size" }).getByRole("radio", { name: "150%" })
+    ).toBeChecked();
+    await expect(page.getByRole("switch", { name: "Readable font" })).toBeChecked();
+    await expect(page.locator("body")).toHaveClass(/readable-font/);
+    const rootFontSize = await page.evaluate(() =>
+      Number.parseFloat(getComputedStyle(document.documentElement).fontSize)
+    );
+    expect(rootFontSize).toBe(24);
+  });
+
+  test("presets SuperAble cannot deliver yet are shown as coming soon", async ({ page }) => {
+    await page.goto("/");
+    await openSettings(page);
+
+    for (const name of ["One hand", "Photosensitivity"]) {
+      const preset = page.getByRole("switch", { name });
+      await expect(preset).toBeDisabled();
+      await expect(preset).not.toBeChecked();
+      await expect(preset).toHaveAccessibleDescription(/Coming soon/);
+    }
+    await expect(page.getByRole("switch", { name: "No sound" })).toBeEnabled();
+  });
+
+  test("every change goes to SuperAble's config", async ({ page }) => {
+    await page.goto("/");
+    await openSettings(page);
+    const raw = page.locator("#raw-config");
+    await expect(raw).toContainText('"noAudio": false');
+
+    await page.getByRole("switch", { name: "No sound" }).check();
+    await page.getByRole("group", { name: "Speed" }).getByRole("radio", { name: "25%" }).check();
+    await page.getByRole("slider", { name: "Music" }).fill("40");
+
+    await expect(raw).toContainText('"noAudio": true');
+    await expect(raw).toContainText('"gameSpeed": 0.25');
+    await expect(raw).toContainText('"musicVolume": 0.4');
+    // The preset turned its features on, and the switches show it.
+    await expect(page.getByRole("switch", { name: "Captions" })).toBeChecked();
+    await expect(page.getByRole("switch", { name: "Sound radar" })).toBeChecked();
+  });
+
+  test("reset puts every setting back", async ({ page }) => {
+    await page.goto("/");
+    await openSettings(page);
+    const lowVision = page.getByRole("switch", { name: "Low vision" });
+    await lowVision.check();
+
+    await page.getByRole("button", { name: "Reset accessibility settings" }).click();
+
+    await expect(lowVision).not.toBeChecked();
+    await expect(page.getByRole("status")).toHaveText("Accessibility settings reset");
+    await expect(page.locator("body")).not.toHaveClass(/readable-font/);
+  });
 });
 
 test.describe("demo panel", () => {
@@ -56,28 +130,34 @@ test.describe("demo panel", () => {
     await beep.getByText("Code in this game").click();
     await expect(beep.locator("code")).toContainText("a11y.audio.emitCue(");
 
-    await page.getByRole("button", { name: /Accessibility menu/ }).click();
-    await page.getByRole("switch", { name: "No sound" }).click();
+    await openSettings(page);
+    await page.getByRole("switch", { name: "No sound" }).check();
+    await page.getByRole("tab", { name: "Problems" }).click();
 
     await expect(beep.locator(".state")).toHaveText("On");
     await expect(beep.locator(".problem-howto")).toBeHidden();
   });
 
-  test("hides and shows, and resets SuperAble settings", async ({ page }) => {
+  test("a slower game speed fixes the fast enemy", async ({ page }) => {
+    await page.goto("/");
+    const enemy = page.locator("#ready-list > li", { hasText: "Fast-moving enemy" });
+    await expect(enemy.locator(".state")).toHaveText("Off");
+
+    await openSettings(page);
+    await page.getByRole("group", { name: "Speed" }).getByRole("radio", { name: "25%" }).check();
+
+    await expect(enemy.locator(".state")).toHaveText("On");
+  });
+
+  test("hides and shows", async ({ page }) => {
     await page.goto("/");
     await page.getByRole("button", { name: "Hide panel" }).click();
     await expect(page.locator("#panel")).toBeHidden();
+
     await page.getByRole("button", { name: "Show demo panel" }).click();
+
     await expect(page.locator("#panel")).toBeVisible();
-
-    await page.keyboard.press("Alt+KeyA");
-    await page.getByRole("switch", { name: "Low vision" }).click();
-    await page.keyboard.press("Escape");
-    await page.getByRole("tab", { name: "Player settings" }).click();
-    await page.getByRole("button", { name: "Reset SuperAble settings" }).click();
-
-    const lowVision = page.locator(".readout-row", { hasText: "Low vision" }).locator("dd");
-    await expect(lowVision).toHaveText("Off");
+    await expect(page.getByRole("button", { name: "Hide panel" })).toBeFocused();
   });
 
   test("lists every built-in problem with its fix", async ({ page }) => {
@@ -96,33 +176,20 @@ test.describe("demo panel", () => {
 
     await page.keyboard.press("ArrowRight");
 
-    const settingsTab = page.getByRole("tab", { name: "Player settings" });
+    const settingsTab = page.getByRole("tab", { name: "Accessibility" });
     await expect(settingsTab).toBeFocused();
     await expect(settingsTab).toHaveAttribute("aria-selected", "true");
-    await expect(page.getByRole("tabpanel", { name: "Player settings" })).toBeVisible();
+    await expect(page.getByRole("tabpanel", { name: "Accessibility" })).toBeVisible();
     await expect(page.getByRole("tabpanel", { name: "Problems" })).toBeHidden();
-  });
-
-  test("player settings update live from the SuperAble menu", async ({ page }) => {
-    await page.goto("/");
-    await page.getByRole("tab", { name: "Player settings" }).click();
-    const row = page.locator(".readout-row", { hasText: "No sound" });
-    await expect(row.locator("dd")).toHaveText("Off");
-
-    await page.keyboard.press("Alt+KeyA");
-    await page.getByRole("switch", { name: "No sound" }).click();
-
-    await expect(row.locator("dd")).toHaveText("On");
-    await expect(page.locator("#raw-config")).toContainText('"noAudio": true');
   });
 
   test("shows the integration snippet", async ({ page }) => {
     await page.goto("/");
     await page.getByRole("tab", { name: "Integration" }).click();
 
-    await expect(page.locator("#integration-code")).toContainText(
-      "new SuperAble({ renderer, scene, camera })"
-    );
+    const code = page.locator("#integration-code");
+    await expect(code).toContainText("new SuperAble({ renderer, scene, camera })");
+    await expect(code).toContainText("a11y.audio.getCues()");
     await expect(page.getByRole("button", { name: "Copy code" })).toBeVisible();
   });
 
@@ -145,38 +212,35 @@ test.describe("demo panel", () => {
       .poll(() => page.evaluate(() => (window as unknown as { maxFlash: number }).maxFlash))
       .toBeGreaterThan(0.5);
   });
-
-  test("game speed chosen in the menu shows in the readout", async ({ page }) => {
-    await page.goto("/");
-    await page.getByRole("tab", { name: "Player settings" }).click();
-    const speed = page.locator(".readout-row", { hasText: "Speed" }).locator("dd");
-    await expect(speed).toHaveText("100%");
-
-    await page.keyboard.press("Alt+KeyA");
-    await page
-      .getByRole("radiogroup", { name: "Speed" })
-      .getByRole("radio", { name: "25%", exact: true })
-      .locator("..")
-      .click();
-
-    await expect(speed).toHaveText("25%");
-  });
 });
 
-test("No sound preset turns the beep into a caption and a radar marker", async ({ page }) => {
+test("No sound turns the beep into the game's own caption and radar marker", async ({ page }) => {
   await page.goto("/");
   await expect(page.locator("canvas")).toBeVisible();
-  await page.keyboard.press("Alt+KeyA");
-  await page.getByRole("switch", { name: "No sound" }).click();
-  await page.keyboard.press("Escape");
+  await openSettings(page);
+  await page.getByRole("switch", { name: "No sound" }).check();
 
   await page.keyboard.press("KeyB");
 
   // Captions and radar are visual only (aria-hidden), so they are found by class.
-  const overlay = page.locator("[data-superable-ui]");
-  await expect(overlay.locator(".sa-caption-label")).toHaveText("Beep");
-  await expect(overlay.locator(".sa-caption-where")).toHaveText(/left|right/);
-  // The demo game gave danger sounds an icon through setCueStyle().
-  await expect(overlay.locator(".sa-caption .sa-cue-icon")).toHaveText("⚠");
-  await expect(overlay.locator(".sa-marker")).toBeVisible();
+  const layer = page.locator("#cue-layer");
+  await expect(layer.locator(".caption-label")).toHaveText("Beep");
+  await expect(layer.locator(".caption-where")).toHaveText(/left|right/);
+  // The game gives danger sounds an icon, so the category is not told by colour alone.
+  await expect(layer.locator(".caption .cue-icon")).toHaveText("⚠");
+  await expect(layer.locator(".marker")).toBeVisible();
+});
+
+test("captions and markers go away when the player turns them off", async ({ page }) => {
+  await page.goto("/");
+  await openSettings(page);
+  await page.getByRole("switch", { name: "No sound" }).check();
+  await page.keyboard.press("KeyB");
+  const layer = page.locator("#cue-layer");
+  await expect(layer.locator(".caption")).toHaveCount(1);
+
+  await page.getByRole("switch", { name: "No sound" }).uncheck();
+
+  await expect(layer.locator(".caption")).toHaveCount(0);
+  await expect(layer.locator(".marker")).toHaveCount(0);
 });

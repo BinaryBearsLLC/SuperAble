@@ -1,4 +1,4 @@
-import type { A11yConfig, DeepReadonly, MenuPosition, PresetId } from "./types.js";
+import type { A11yConfig, DeepReadonly, PresetId } from "./types.js";
 
 export const STORAGE_KEY = "superable_config_v1";
 
@@ -7,8 +7,8 @@ export interface PresetMeta {
   label: string;
   description: string;
   /**
-   * False while the SDK does not deliver what the description promises yet: the menu shows
-   * the preset greyed out as "Coming soon" instead of letting players rely on it.
+   * False while the SDK does not deliver what the description promises yet: the preset
+   * cannot be turned on, and a game's menu should show it as "Coming soon".
    */
   available: boolean;
 }
@@ -24,7 +24,7 @@ export const PRESET_DEFINITIONS: ReadonlyArray<PresetMeta> = [
     id: "lowVision",
     label: "Low vision",
     // Contrast and outlines are set too, but only take effect from Milestone 4.
-    description: "Bigger menu and captions, in a more readable font.",
+    description: "Bigger text and captions, in a more readable font.",
     available: true,
   },
   {
@@ -39,13 +39,6 @@ export const PRESET_DEFINITIONS: ReadonlyArray<PresetMeta> = [
     description: "Shows sounds as captions and on-screen direction markers.",
     available: true,
   },
-];
-
-export const MENU_POSITIONS: ReadonlyArray<{ value: MenuPosition; label: string }> = [
-  { value: "top-left", label: "Top left" },
-  { value: "top-right", label: "Top right" },
-  { value: "bottom-left", label: "Bottom left" },
-  { value: "bottom-right", label: "Bottom right" },
 ];
 
 export function detectSystemReducedMotion(): boolean {
@@ -70,7 +63,6 @@ export function createDefaultConfig(): A11yConfig {
     ui: {
       uiScale: 1.0,
       readableFont: false,
-      menuPosition: "bottom-right",
     },
     paceAudio: {
       gameSpeed: 1.0,

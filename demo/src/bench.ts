@@ -1,42 +1,41 @@
-import type { A11yConfig, DeepReadonly, MenuPosition, PresetId, SuperAble } from "superable";
+import type { A11yConfig, DeepReadonly, SuperAble } from "superable";
 import { PROBLEMS } from "./problems";
 import type { Problem } from "./problems";
+import { SettingsScreen } from "./settings";
 
 /**
- * Demo panel for developers. It only *reads* SuperAble (getConfig/subscribe) and calls
- * its public API (openMenu, resetConfig): no accessibility logic lives in the demo
- * (AGENTS.md rule 1). Fixes are turned on by the player, in SuperAble's own menu.
+ * Demo panel for developers: the hostile problems, the game's own accessibility settings
+ * and the integration code. It only uses SuperAble's public API; the rules, timing and
+ * saving stay in SuperAble (AGENTS.md rule 1), the look is this game's.
  */
 
 export const INTEGRATION_SNIPPET = `import { SuperAble } from "superable";
 
 const a11y = new SuperAble({ renderer, scene, camera });
-// Optional: make captions and radar markers fit your game.
-a11y.audio.setCueStyle({ categories: { danger: { icon: "⚠" } } });
+
+// Your own settings screen, in your game's style (demo: settings.ts).
+const presets = a11y.getPresets(); // id, label, description, available
+a11y.updateConfig({ paceAudio: { captionsEnabled: true } });
+a11y.subscribe((config) => syncMySettings(config));
 
 // Game loop: slow motion and pause chosen by the player.
 const dt = a11y.pace.getDelta(clock.getDelta());
 
-// When a sound plays: captions, sound radar and the player's volume.
-a11y.audio.emitCue({ label: "Beep", position: speaker.position, category: "danger" });
+// When a sound plays: report it, at the player's volume.
+a11y.audio.emitCue({
+  label: "Beep",
+  position: speaker.getWorldPosition(new THREE.Vector3()),
+  category: "danger",
+});
 gain.gain.value = 0.25 * a11y.audio.getGain("sfx");
 
-// Optional: read the player's choices, now and whenever they change.
-a11y.subscribe((config) => updateMyUi(config));`;
+// Every frame, after rendering: draw captions and radar your way (demo: cue-view.ts).
+for (const cue of a11y.audio.getCues()) drawCue(cue);`;
 
-const PRESET_LABELS: Record<PresetId, string> = {
-  oneHand: "One hand",
-  lowVision: "Low vision",
-  photosensitivity: "Photosensitivity",
-  noAudio: "No sound",
-};
-
-const POSITION_LABELS: Record<MenuPosition, string> = {
-  "top-left": "Top left",
-  "top-right": "Top right",
-  "bottom-left": "Bottom left",
-  "bottom-right": "Bottom right",
-};
+export interface Bench {
+  /** Opens the panel on the Accessibility tab, with focus on its first control. */
+  showSettings(): void;
+}
 
 export interface BenchActions {
   flash(): void;
@@ -141,56 +140,8 @@ function renderProblems(actions: BenchActions): Array<(config: DeepReadonly<A11y
   return syncs;
 }
 
-function readoutGroup(title: string, rows: Array<[string, string, boolean?]>): HTMLElement {
-  const group = make("section", "readout-group");
-  group.appendChild(make("h3", "readout-title", title));
-  const list = make("dl", "readout");
-  for (const [label, value, highlighted] of rows) {
-    const row = make("div", "readout-row");
-    const valueEl = make("dd", highlighted ? "is-on" : "", value);
-    row.append(make("dt", "", label), valueEl);
-    list.appendChild(row);
-  }
-  group.appendChild(list);
-  return group;
-}
-
-function renderSettings(config: DeepReadonly<A11yConfig>): void {
-  const onOff = (on: boolean): [string, boolean] => [on ? "On" : "Off", on];
-  const presets = (Object.keys(PRESET_LABELS) as PresetId[]).map(
-    (id): [string, string, boolean] => [PRESET_LABELS[id], ...onOff(config.presets[id])]
-  );
-  const level = (value: number, normal: number): [string, boolean] => [
-    `${Math.round(value * 100)}%`,
-    value !== normal,
-  ];
-  const { paceAudio } = config;
-  const sound: Array<[string, string, boolean]> = [
-    ["Captions", ...onOff(paceAudio.captionsEnabled)],
-    ["Sound radar", ...onOff(paceAudio.soundRadarEnabled)],
-    ["All sound", ...level(paceAudio.masterVolume, 1)],
-    ["Effects", ...level(paceAudio.sfxVolume, 1)],
-    ["Music", ...level(paceAudio.musicVolume, 1)],
-  ];
-  const game: Array<[string, string, boolean]> = [
-    ["Speed", ...level(paceAudio.gameSpeed, 1)],
-    ["Paused", paceAudio.paused ? "Yes" : "No", paceAudio.paused],
-  ];
-  const display: Array<[string, string, boolean]> = [
-    ["Menu size", `${Math.round(config.ui.uiScale * 100)}%`, config.ui.uiScale !== 1],
-    ["Readable font", config.ui.readableFont ? "On" : "Off", config.ui.readableFont],
-    ["Button position", POSITION_LABELS[config.ui.menuPosition], false],
-  ];
-  byId("settings-readout").replaceChildren(
-    readoutGroup("Presets", presets),
-    readoutGroup("Sound", sound),
-    readoutGroup("Game", game),
-    readoutGroup("Display", display)
-  );
-  byId("raw-config").textContent = JSON.stringify(config, null, 2);
-}
-
-function setupTabs(): void {
+/** Accessible tabs (arrow keys, Home, End); returns a function that selects a tab by id. */
+function setupTabs(): (id: string) => void {
   const tabs = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
   const select = (tab: HTMLButtonElement): void => {
     for (const other of tabs) {
@@ -223,6 +174,9 @@ function setupTabs(): void {
       }
     });
   }
+  return (id) => {
+    select(byId<HTMLButtonElement>(id));
+  };
 }
 
 function setupCopy(): void {
@@ -243,13 +197,15 @@ function setupCopy(): void {
   });
 }
 
-/** Panel chrome: hide/show, open SuperAble's menu, reset, automatic events. */
-function setupPanel(a11y: SuperAble, actions: BenchActions): void {
+/** Panel chrome: hide/show and automatic events. Returns a function that shows the panel. */
+function setupPanel(actions: BenchActions): (focus: boolean) => void {
   const show = byId<HTMLButtonElement>("show-panel");
-  const setHidden = (hidden: boolean): void => {
+  const setHidden = (hidden: boolean, focus = true): void => {
     document.body.classList.toggle("panel-hidden", hidden);
     show.hidden = !hidden;
-    (hidden ? show : byId("hide-panel")).focus();
+    if (focus) {
+      (hidden ? show : byId("hide-panel")).focus();
+    }
   };
   byId("hide-panel").addEventListener("click", () => {
     setHidden(true);
@@ -257,30 +213,37 @@ function setupPanel(a11y: SuperAble, actions: BenchActions): void {
   show.addEventListener("click", () => {
     setHidden(false);
   });
-  byId("open-menu").addEventListener("click", () => {
-    a11y.openMenu();
-  });
-  byId("reset-settings").addEventListener("click", () => {
-    a11y.resetConfig();
-  });
   const auto = byId<HTMLInputElement>("auto-events");
   auto.addEventListener("change", () => {
     actions.setAutoEvents(auto.checked);
   });
   actions.setAutoEvents(auto.checked);
+  return (focus) => {
+    setHidden(false, focus);
+  };
 }
 
-export function mountBench(a11y: SuperAble, actions: BenchActions): void {
+export function mountBench(a11y: SuperAble, actions: BenchActions): Bench {
   const problemSyncs = renderProblems(actions);
-  setupPanel(a11y, actions);
-  setupTabs();
+  const showPanel = setupPanel(actions);
+  const selectTab = setupTabs();
+  const settings = new SettingsScreen(a11y, byId("a11y-settings"));
   setupCopy();
+
+  const showSettings = (): void => {
+    showPanel(false);
+    selectTab("tab-a11y");
+    settings.firstControl()?.focus();
+  };
+  byId("open-settings").addEventListener("click", showSettings);
+
   const render = (config: DeepReadonly<A11yConfig>): void => {
-    renderSettings(config);
+    byId("raw-config").textContent = JSON.stringify(config, null, 2);
     for (const sync of problemSyncs) {
       sync(config);
     }
   };
   render(a11y.getConfig());
   a11y.subscribe(render);
+  return { showSettings };
 }

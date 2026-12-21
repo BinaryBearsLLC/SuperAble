@@ -10,6 +10,12 @@
     <div id="flash-overlay" aria-hidden="true"></div>
     <div id="crosshair" aria-hidden="true"></div>
 
+    <!-- The game's own captions and sound radar, drawn from SuperAble's cues (cue-view.ts). -->
+    <div id="cue-layer" aria-hidden="true">
+      <div id="radar"></div>
+      <ul id="captions"></ul>
+    </div>
+
     <div id="hud" class="hud" aria-hidden="true">
       <span><kbd>Esc</kbd> Back to the panel</span>
       <span><kbd>F</kbd> Flash now</span>
@@ -26,13 +32,14 @@
           <button id="hide-panel" class="btn-ghost" type="button">Hide panel</button>
         </div>
         <p class="lede">
-          A Three.js game with accessibility problems built in on purpose. SuperAble removes them
-          from outside: the game only calls its API.
+          A Three.js game with accessibility problems built in on purpose. Its settings screen,
+          captions and radar are its own; SuperAble supplies the rules, timing and saving behind
+          them.
         </p>
         <div class="actions">
           <button id="play" class="btn-primary" type="button">Play</button>
-          <button id="open-menu" class="btn-secondary" type="button">
-            Accessibility menu <kbd>Alt+A</kbd>
+          <button id="open-settings" class="btn-secondary" type="button">
+            Accessibility settings <kbd>Alt+A</kbd>
           </button>
         </div>
         <p class="hint">
@@ -57,15 +64,15 @@
           Problems
         </button>
         <button
-          id="tab-settings"
+          id="tab-a11y"
           class="tab"
           type="button"
           role="tab"
           aria-selected="false"
-          aria-controls="panel-settings"
+          aria-controls="panel-a11y"
           tabindex="-1"
         >
-          Player settings
+          Accessibility
         </button>
         <button
           id="tab-integration"
@@ -87,25 +94,16 @@
         <ul id="planned-list" class="problems"></ul>
       </div>
 
-      <div
-        id="panel-settings"
-        class="tab-panel"
-        role="tabpanel"
-        aria-labelledby="tab-settings"
-        hidden
-      >
+      <div id="panel-a11y" class="tab-panel" role="tabpanel" aria-labelledby="tab-a11y" hidden>
         <p class="panel-intro">
-          What the player chose in the Accessibility menu, read live with
-          <code>a11y.subscribe()</code> and saved in this browser.
+          This game's own settings screen, in its own style. Each control calls SuperAble's API,
+          which checks the values and saves them in this browser.
         </p>
-        <div id="settings-readout"></div>
+        <div id="a11y-settings"></div>
         <details class="raw">
           <summary>Raw config from <code>getConfig()</code></summary>
           <pre id="raw-config"></pre>
         </details>
-        <button id="reset-settings" class="btn-secondary" type="button">
-          Reset SuperAble settings
-        </button>
       </div>
 
       <div

@@ -10,14 +10,14 @@ SuperAble is an open-source, framework-agnostic accessibility SDK for Three.js /
 
 Keep the repository strictly divided into two top-level code folders:
 
-- `sdk/` — The standalone, reusable TypeScript library published to npm (`superable`). **100% of accessibility features, state, UI, audio, input, and rendering logic MUST live here.**
-- `demo/` — A minimal Vite + Three.js "hostile" test game that imports `superable` from the outside, exactly like a third-party developer would. **NEVER write accessibility logic inside `demo/`.**
+- `sdk/` — The standalone, reusable TypeScript library published to npm (`superable`). **100% of accessibility logic MUST live here:** settings and presets, rules and ranges, timing, directions, audio, input, rendering passes, saving.
+- `demo/` — A minimal Vite + Three.js "hostile" test game that imports `superable` from the outside, exactly like a third-party developer would. Like any game, it builds its own accessibility UI (settings screen, captions, radar) in its own style, using only the public API. **NEVER reimplement accessibility logic inside `demo/`:** if the demo needs a rule, a calculation or a value check, it belongs in `sdk/`.
 
 **Strict Boundary Enforcement:**
 
 - `sdk/` MUST never import from `demo/`.
 - `demo/` MUST only import from `superable` via its public package entry point (`import { SuperAble } from "superable"`), never via relative paths into `sdk/src/`.
-- Never add accessibility workarounds, captions, filters, toggles, or assistive input handling directly inside `demo/`. The demo exists specifically as an adversarial baseline to verify that `sdk/` solves accessibility from the outside.
+- The demo draws, the SDK decides: the demo may draw captions, markers and settings controls from SuperAble's data (`getPresets()`, `getConfig()`, `audio.getCues()`), but never works out what to show itself (no own presets, ranges, cue timing, sound directions, filters or input handling). The demo exists as an adversarial baseline and as the example integrators copy.
 
 ### 2. Framework-Agnostic & Zero Cost
 
@@ -27,7 +27,7 @@ Keep the repository strictly divided into two top-level code folders:
 
 ### 3. Zero Side Effects on Host Games
 
-- **Style Isolation:** Mount the accessibility UI overlay inside an isolated Shadow DOM (or strictly `sa-`-prefixed CSS) so SDK styles never leak into or break the host game's DOM/CSS.
+- **Headless, No UI:** The SDK renders no UI and adds nothing to the page (no elements, styles, fonts or shortcuts). Games are free in their look: everything visible is drawn by the game from the public API. Fixed rules only cover accessibility itself (what the guidelines require), never visual style.
 - **Composable Visual Pipeline:** `VisualPass` MUST work both standalone via `a11y.render()` AND by exposing modular passes via `a11y.visual.getPasses()` so complex games that already own a Three.js `EffectComposer` do not break.
 - **Strict Lazy Loading for Heavy Optional Dependencies:** `@mediapipe/tasks-vision` (webcam head-tracking) MUST be lazy-loaded via dynamic `import()` ONLY when the user explicitly toggles webcam head-tracking ON — **0 bytes downloaded when OFF**.
 

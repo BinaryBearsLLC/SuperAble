@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { SuperAble } from "superable";
 import { mountBench } from "./bench";
+import { createCueView } from "./cue-view";
 
 // --- Three.js Scene Setup ---
 const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -17,10 +18,10 @@ scene.fog = new THREE.Fog(0x87b4d4, 25, 85);
 const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 150);
 camera.rotation.order = "YXZ";
 
-// --- SuperAble integration: this line is all the game needs ---
+// --- SuperAble integration: one instance holds the player's accessibility settings ---
 const a11y = new SuperAble({ renderer, scene, camera, debug: true });
-// Optional: the game picks how its sound cues look (here, an icon for danger sounds).
-a11y.audio.setCueStyle({ categories: { danger: { icon: "⚠" } } });
+// The game draws its own captions and sound radar from SuperAble's cues (see cue-view.ts).
+const drawCues = createCueView(a11y);
 
 // --- Lighting ---
 const ambientLight = new THREE.AmbientLight(0xffffff, 0.7);
@@ -125,8 +126,17 @@ let pitch = -0.12;
 const keys = new Set<string>();
 
 window.addEventListener("keydown", (event) => {
-  keys.add(event.code);
   ensureAudioContext();
+  // This game's shortcut for its accessibility settings (the game picks the key, not SuperAble).
+  if (event.altKey && event.code === "KeyA") {
+    event.preventDefault();
+    openAccessibilitySettings();
+    return;
+  }
+  // Movement keys only steer the player while playing, never while using the panel.
+  if (isPlaying()) {
+    keys.add(event.code);
+  }
   // Test hotkeys: trigger a hostile event now instead of waiting for its timer.
   if (!event.repeat && event.code === "KeyF") {
     flashNow();
@@ -148,6 +158,22 @@ const flashOverlayEl = document.getElementById("flash-overlay");
 const playButton = document.getElementById("play");
 const showPanelButton = document.getElementById("show-panel");
 
+function isPlaying(): boolean {
+  return document.pointerLockElement === renderer.domElement;
+}
+
+/** Set while the mouse is being released to show the accessibility settings. */
+let settingsRequested = false;
+
+function openAccessibilitySettings(): void {
+  if (isPlaying()) {
+    settingsRequested = true;
+    document.exitPointerLock();
+  } else {
+    bench.showSettings();
+  }
+}
+
 function requestPointerLock(): void {
   ensureAudioContext();
   // Rejects when the lock is refused (e.g. clicking again right after Esc): nothing to do.
@@ -158,17 +184,24 @@ playButton?.addEventListener("click", requestPointerLock);
 
 // Pause screen: visible whenever the mouse is not locked to the game.
 document.addEventListener("pointerlockchange", () => {
-  const playing = document.pointerLockElement === renderer.domElement;
+  const playing = isPlaying();
   document.body.classList.toggle("is-playing", playing);
-  // Back from playing: give keyboard users a place to continue, unless SuperAble's menu took focus.
-  if (!playing && !a11y.isMenuOpen()) {
-    const panelHidden = document.body.classList.contains("panel-hidden");
-    (panelHidden ? showPanelButton : playButton)?.focus({ preventScroll: true });
+  if (playing) {
+    return;
   }
+  keys.clear();
+  if (settingsRequested) {
+    settingsRequested = false;
+    bench.showSettings();
+    return;
+  }
+  // Back from playing: give keyboard users a place to continue.
+  const panelHidden = document.body.classList.contains("panel-hidden");
+  (panelHidden ? showPanelButton : playButton)?.focus({ preventScroll: true });
 });
 
 document.addEventListener("mousemove", (event) => {
-  if (document.pointerLockElement !== renderer.domElement) {
+  if (!isPlaying()) {
     return;
   }
   yaw -= event.movementX * MOUSE_SENSITIVITY;
@@ -197,12 +230,18 @@ function beepNow(): void {
   playBeep();
 }
 
+const cuePosition = new THREE.Vector3();
+
 function playBeep(): void {
   const index = Math.random() < 0.5 ? 0 : 1;
   const speaker = speakers[index]!;
 
   // SuperAble integration: report the sound (even if the browser still blocks audio).
-  a11y.audio.emitCue({ label: "Beep", position: speaker.position, category: "danger" });
+  a11y.audio.emitCue({
+    label: "Beep",
+    position: speaker.getWorldPosition(cuePosition),
+    category: "danger",
+  });
 
   if (!audioCtx || audioCtx.state !== "running") {
     return;
@@ -213,7 +252,7 @@ function playBeep(): void {
   const gain = audioCtx.createGain();
 
   // Hostile on purpose: the only hint of the speaker's direction is stereo panning.
-  const local = speaker.position.clone().applyMatrix4(camera.matrixWorldInverse);
+  const local = cuePosition.clone().applyMatrix4(camera.matrixWorldInverse);
   const pan = THREE.MathUtils.clamp(local.x / Math.max(1, Math.hypot(local.x, local.z)), -1, 1);
   // SuperAble integration: play it at the player's volume.
   const volume = Math.max(0.0001, 0.25 * a11y.audio.getGain("sfx"));
@@ -354,15 +393,17 @@ function animate(): void {
   camera.rotation.set(pitch, yaw, shakeRoll);
 
   renderer.render(scene, camera);
+  // SuperAble integration: draw the active sound cues, after the camera has moved.
+  drawCues();
 }
 
-animate();
-
-// Demo panel for developers (reads SuperAble settings; never changes the game).
-mountBench(a11y, {
+// Demo panel: the hostile problems, the game's accessibility settings and the integration code.
+const bench = mountBench(a11y, {
   flash: flashNow,
   beep: beepNow,
   setAutoEvents: (on) => {
     autoEvents = on;
   },
 });
+
+animate();

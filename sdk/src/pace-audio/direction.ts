@@ -1,8 +1,10 @@
+import type { CueDirectionWord } from "./types.js";
+
 /** Where a sound is relative to the player's view. */
 export interface CueDirection {
   /** Radians around the view axis: 0 ahead, +π/2 right, ±π behind, -π/2 left. */
   angle: number;
-  word: "ahead" | "behind" | "left" | "right";
+  word: CueDirectionWord;
 }
 
 /** The part of a Three.js camera this needs (kept structural: no runtime `three` import). */
@@ -11,8 +13,10 @@ interface CameraLike {
 }
 
 /**
- * Direction of a world-space point as seen from the camera, or `null` when the camera has
- * no view matrix yet (not rendered) or the point sits on the camera itself.
+ * Direction of a world-space point as seen from the camera, or `null` when the object has no
+ * view matrix or the point sits on the camera itself. Three.js refreshes `matrixWorldInverse`
+ * in `renderer.render()`; before the first render it is the identity (camera at the origin
+ * looking down -z).
  */
 export function cueDirection(
   camera: unknown,

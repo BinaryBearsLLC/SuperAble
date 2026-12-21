@@ -1,4 +1,5 @@
 import {
+  PRESET_DEFINITIONS,
   PRESET_IDS,
   STORAGE_KEY,
   applyPresetChange,
@@ -12,19 +13,23 @@ import type {
   ConfigListener,
   DeepPartial,
   DeepReadonly,
-  MenuPosition,
   PresetId,
 } from "./types.js";
 
 /** Property of the persisted JSON that holds preset backups (not part of `A11yConfig`). */
 const BACKUPS_FIELD = "_presetBackups";
 
-const VALID_MENU_POSITIONS: ReadonlySet<MenuPosition> = new Set([
-  "top-left",
-  "top-right",
-  "bottom-left",
-  "bottom-right",
-]);
+/** Presets the SDK cannot deliver yet: they can never be turned on (see `PresetMeta.available`). */
+const UNAVAILABLE_PRESETS: ReadonlySet<PresetId> = new Set(
+  PRESET_DEFINITIONS.filter((preset) => !preset.available).map((preset) => preset.id)
+);
+
+function warnUnavailable(presetId: PresetId): void {
+  console.warn(
+    `[SuperAble] The "${presetId}" preset is not available yet, so it stays off ` +
+      "(see getPresets(): show it as coming soon)."
+  );
+}
 
 const VALID_COLORBLIND_MODES: ReadonlySet<ColorblindMode> = new Set([
   "none",
@@ -141,12 +146,6 @@ function sanitizeConfig(raw: unknown, base: DeepReadonly<A11yConfig>): A11yConfi
     }
     if (typeof u.readableFont === "boolean") {
       next.ui.readableFont = u.readableFont;
-    }
-    if (
-      typeof u.menuPosition === "string" &&
-      VALID_MENU_POSITIONS.has(u.menuPosition as MenuPosition)
-    ) {
-      next.ui.menuPosition = u.menuPosition as MenuPosition;
     }
   }
 
@@ -267,7 +266,9 @@ export class ConfigStore {
     if (presets) {
       for (const id of PRESET_IDS) {
         const wanted = presets[id];
-        if (typeof wanted === "boolean") {
+        if (wanted === true && UNAVAILABLE_PRESETS.has(id)) {
+          warnUnavailable(id);
+        } else if (typeof wanted === "boolean") {
           ({ config, backups } = applyPresetChange(config, backups, id, wanted));
         }
       }
@@ -278,6 +279,10 @@ export class ConfigStore {
   public togglePreset(presetId: PresetId, force?: boolean): void {
     const enabled = force ?? !this.config.presets[presetId];
     if (enabled === this.config.presets[presetId]) {
+      return;
+    }
+    if (enabled && UNAVAILABLE_PRESETS.has(presetId)) {
+      warnUnavailable(presetId);
       return;
     }
     const result = applyPresetChange(this.config, this.backups, presetId, enabled);
@@ -328,7 +333,14 @@ export class ConfigStore {
         isPlainObject(parsed) ? parsed[BACKUPS_FIELD] : undefined,
         config
       );
-      return { config, backups };
+      // Saved by an older version while still allowed: turned off, restoring its values.
+      let result: { config: A11yConfig; backups: PresetBackups } = { config, backups };
+      for (const id of UNAVAILABLE_PRESETS) {
+        if (result.config.presets[id]) {
+          result = applyPresetChange(result.config, result.backups, id, false);
+        }
+      }
+      return result;
     } catch {
       return { config: defaults, backups: {} };
     }

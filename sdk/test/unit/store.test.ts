@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { STORAGE_KEY } from "../../src/core/defaults.js";
+import { STORAGE_KEY, applyPresetChange, createDefaultConfig } from "../../src/core/defaults.js";
 import { ConfigStore } from "../../src/core/store.js";
 
 beforeEach(() => {
@@ -35,11 +35,11 @@ describe("update", () => {
     const store = new ConfigStore();
 
     store.update({ ui: { uiScale: 9 }, paceAudio: { gameSpeed: 0 } });
-    store.update({ ui: { menuPosition: "middle" as never }, visual: { contrast: Number.NaN } });
+    store.update({ ui: { readableFont: "yes" as never }, visual: { contrast: Number.NaN } });
 
     expect(store.get().ui.uiScale).toBe(2);
     expect(store.get().paceAudio.gameSpeed).toBe(0.25);
-    expect(store.get().ui.menuPosition).toBe("bottom-right");
+    expect(store.get().ui.readableFont).toBe(false);
     expect(store.get().visual.contrast).toBe(1);
   });
 
@@ -131,14 +131,46 @@ describe("presets", () => {
   });
 
   it("removes the map keys it added (One-Hand)", () => {
+    const on = applyPresetChange(createDefaultConfig(), {}, "oneHand", true);
+    expect(on.config.input.holdToToggle).toEqual({ sprint: true, crouch: true });
+
+    const off = applyPresetChange(on.config, on.backups, "oneHand", false);
+
+    expect(off.config.input.holdToToggle).toEqual({});
+    expect(off.config.input.antiMashing).toEqual({});
+  });
+
+  it("never turns on a preset the SDK cannot deliver yet", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const store = new ConfigStore();
+    const listener = vi.fn();
+    store.subscribe(listener);
+
+    store.togglePreset("oneHand");
+    store.togglePreset("photosensitivity", true);
+    store.update({ presets: { photosensitivity: true }, ui: { uiScale: 1.25 } });
+
+    expect(store.get().presets.oneHand).toBe(false);
+    expect(store.get().presets.photosensitivity).toBe(false);
+    expect(store.get().visual.antiFlashEnabled).toBe(false);
+    expect(store.get().ui.uiScale).toBe(1.25);
+    expect(listener).toHaveBeenCalledOnce();
+    expect(warn).toHaveBeenCalledTimes(3);
+    warn.mockRestore();
+  });
+
+  it("turns off a not-yet-available preset saved by an older version", () => {
+    const saved = applyPresetChange(createDefaultConfig(), {}, "photosensitivity", true);
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({ ...saved.config, _presetBackups: saved.backups })
+    );
+
     const store = new ConfigStore();
 
-    store.togglePreset("oneHand");
-    expect(store.get().input.holdToToggle).toEqual({ sprint: true, crouch: true });
-    store.togglePreset("oneHand");
-
-    expect(store.get().input.holdToToggle).toEqual({});
-    expect(store.get().input.antiMashing).toEqual({});
+    expect(store.get().presets.photosensitivity).toBe(false);
+    expect(store.get().visual.antiFlashEnabled).toBe(false);
+    expect(store.get().visual.brightness).toBe(1);
   });
 
   it("applies the full preset through update({ presets })", () => {
@@ -154,10 +186,10 @@ describe("presets", () => {
   it("lets explicit settings in the same patch win over the preset", () => {
     const store = new ConfigStore();
 
-    store.update({ presets: { photosensitivity: true }, visual: { brightness: 0.7 } });
+    store.update({ presets: { lowVision: true }, ui: { uiScale: 1.25 } });
 
-    expect(store.get().visual.antiFlashEnabled).toBe(true);
-    expect(store.get().visual.brightness).toBe(0.7);
+    expect(store.get().ui.readableFont).toBe(true);
+    expect(store.get().ui.uiScale).toBe(1.25);
   });
 
   it("does nothing when toggled to its current state", () => {

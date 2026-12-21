@@ -1,8 +1,20 @@
 export type PresetId = "oneHand" | "lowVision" | "photosensitivity" | "noAudio";
 
-export type MenuPosition = "top-left" | "top-right" | "bottom-left" | "bottom-right";
-
 export type ColorblindMode = "none" | "protanopia" | "deuteranopia" | "tritanopia";
+
+/** A preset as a game's menu should offer it (see `SuperAble.getPresets`). */
+export interface PresetInfo {
+  readonly id: PresetId;
+  /** Short name, e.g. "Low vision" (English: translate it if your game does). */
+  readonly label: string;
+  /** One sentence on what it does for the player. */
+  readonly description: string;
+  /**
+   * False while SuperAble cannot deliver what the description promises yet: the preset stays
+   * off whatever the game asks. Show it as "Coming soon", never as a working option.
+   */
+  readonly available: boolean;
+}
 
 export interface A11yPresetsConfig {
   oneHand: boolean;
@@ -11,13 +23,12 @@ export interface A11yPresetsConfig {
   noAudio: boolean;
 }
 
+/** Player preferences for the game's own interface (menus, HUD, captions): the game applies them. */
 export interface A11yUiConfig {
-  /** Scale multiplier for SDK UI elements (1.0 to 2.0). */
+  /** Text and interface size the player wants, as a multiplier (1.0 to 2.0). */
   uiScale: number;
-  /** Switch SDK UI typography to a high-legibility font stack with extra spacing. */
+  /** The player wants a high-legibility font with extra letter and word spacing. */
   readableFont: boolean;
-  /** Corner anchor for the floating accessibility trigger button. */
-  menuPosition: MenuPosition;
 }
 
 export interface A11yPaceAudioConfig {

@@ -17,8 +17,8 @@ Progress tracker for **SuperAble v0.1** — executed strictly one milestone at a
 ## Milestone 1 — Core Store, Accessible Menu & Presets (`sdk/src/core`, `sdk/src/ui`)
 
 - [x] Reactive `A11yConfig` store persisted automatically to `localStorage` (`superable_config_v1`).
-- [x] Isolated Shadow DOM floating trigger button + settings panel navigable 100% by keyboard (`Tab`, `Enter`, `Esc`) and pointer/gaze.
-- [x] UI scaling (`100%`–`200%`), readable font option, configurable menu corner position.
+- [x] Isolated Shadow DOM floating trigger button + settings panel navigable 100% by keyboard (`Tab`, `Enter`, `Esc`) and pointer/gaze. _Replaced in Milestone 1.5 Phase 4: the game builds its own settings screen from the API._
+- [x] UI scaling (`100%`–`200%`), readable font option, configurable menu corner position. _Since Phase 4: text size and readable font are player preferences the game applies; the corner position went with the menu._
 - [x] 4 quick presets: _One-Hand_, _Low Vision_, _Photosensitivity_, _No Audio_.
 - _Targets:_ dyslexia, low vision, ADHD/cognitive load, screen-reader/keyboard-only users.
 
@@ -33,6 +33,7 @@ No new accessibility features: make what exists reliable and easy to integrate.
 - [x] Phase 2 — API contract: public surface reduced to `SuperAble` + types (guarded by a test), `docs/SPEC.md` aligned with the real API, package metadata (author BinaryBears LLC, repository, keywords, `sideEffects: false`, LICENSE in the package, version read from `package.json`), package validated by `publint` + `arethetypeswrong` in `npm run check`.
   - README rewrite deferred until the project is publicly announced (also the npm package README).
 - [x] Phase 3 — Demo & menu UI: redesigned SuperAble menu (compact settings panel, whole-row switches, native radio groups, big targets); demo turned into a developer playground: the game stays visible beside a panel listing each built-in problem with who it hurts, its fix, the live fix state, how to try it and the code the game added; live player-settings readout (display only, no accessibility logic), integration snippet, automatic events that can be turned off, `F`/`B` hotkeys.
+- [x] Phase 4 — Headless SDK: SuperAble draws nothing and adds nothing to the page (no menu, button, shortcut, captions, radar or styles), so it fits any game's look and any place in it (onboarding, Options menu). New API for the game's own UI: `getPresets()` (name, description, `available`) and `audio.getCues()` (label, speaker, category, direction, timing, what the player wants shown). Removed: `openMenu`/`closeMenu`/`toggleMenu`/`isMenuOpen`, `menuShortcut`, `container`, `ui.menuPosition`, `audio.setCueStyle`. The SDK itself keeps unavailable presets off. The demo builds its own settings screen (Accessibility tab, `Alt+A`), captions and radar with the public API only.
 
 ---
 
@@ -40,8 +41,8 @@ No new accessibility features: make what exists reliable and easy to integrate.
 
 - [x] `a11y.pace.getDelta(rawDelta)` slow-motion (`0.25x`–`1.0x`) and global pause (`isPaused()`, `togglePause()`).
 - [x] 3 separate Web Audio volume controls (`master`, `sfx`, `music`) exposed via `getGain(channel)`.
-- [x] HTML Overlay **Visual Sound Radar** (directional arrows/indicators for off-screen cues) + closed captions via `a11y.audio.emitCue()`.
-- [x] Audit follow-up: the game decides how cues read and look — per cue `speaker` and `durationMs` (cue time stops while paused), `audio.setCueStyle()` for caption size, background and a colour + icon per category (debug hint when a category has no icon); presets the SDK cannot deliver yet are greyed out ("Coming soon") in the menu.
+- [x] **Visual Sound Radar** (directional indicators for off-screen cues) + closed captions: the game reports sounds with `a11y.audio.emitCue()` and draws `a11y.audio.getCues()` (direction, timing) its own way (headless since Milestone 1.5 Phase 4).
+- [x] Audit follow-up: the game decides how cues read and look — per cue `speaker` and `durationMs` (cue time stops while paused), its own colour and icon per category (the demo gives each category an icon, so none is told by colour alone); presets the SDK cannot deliver yet stay off and are reported by `getPresets()` as unavailable ("Coming soon").
 - _Targets:_ deaf & hard-of-hearing players, auditory processing overload, slower motor/cognitive processing, fatigue.
 
 ---
@@ -49,10 +50,10 @@ No new accessibility features: make what exists reliable and easy to integrate.
 ## Milestone 3A — InputAdapter: Remapping, Hold-to-Toggle & Anti-Mashing (`sdk/src/input`)
 
 - [ ] Action-based input abstraction (`defineActions`, `isActive`, `isTriggered`, `getAxis`).
-- [ ] Full key remapping UI inside the Shadow DOM settings panel.
+- [ ] Key remapping through the API (`input.keyBindings` + action labels), so the game's own settings screen can offer it (the demo shows how).
 - [ ] Hold-to-Toggle conversion (e.g., hold Shift -> toggle sprint).
 - [ ] Single-press Anti-Mashing support.
-- [ ] Make the _One hand_ preset available in the menu (`available: true` in `sdk/src/core/defaults.ts`).
+- [ ] Make the _One hand_ preset available (`available: true` in `sdk/src/core/defaults.ts`).
 - _Targets:_ hemiparesis, one-handed play, arthritis, muscular dystrophy, SMA, chronic fatigue.
 
 ---
@@ -82,7 +83,7 @@ No new accessibility features: make what exists reliable and easy to integrate.
 - [ ] Anti-Flash luminance clamp (`<3Hz` photosensitivity safety).
 - [ ] `reduceMotion` (honors OS `prefers-reduced-motion`, exposes `shouldReduceMotion()`, disables camera shake).
 - [ ] High-Contrast Outlines on meshes tagged via `a11y.visual.tag(object3D, 'enemy' | 'interactive' | 'goal')`.
-- [ ] Make the _Photosensitivity_ preset available in the menu, and add contrast and outlines to the _Low vision_ description.
+- [ ] Make the _Photosensitivity_ preset available, and add contrast and outlines to the _Low vision_ description.
 - _Targets:_ colorblindness, low vision, photosensitive epilepsy, vestibular migraine / motion sickness.
 
 ---

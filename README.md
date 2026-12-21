@@ -4,7 +4,7 @@
 
 - **100% Client-Side & Zero Cost:** Pure TypeScript running entirely in the browser — no servers, no cloud APIs, no tracking.
 - **Framework-Agnostic:** Works with plain Three.js, Vite, React Three Fiber, Vue, Svelte, or custom engines (`three` is a `peerDependency`).
-- **Zero Side Effects:** Isolated Shadow DOM overlay, composable post-processing passes (`a11y.render()` or `a11y.visual.getPasses()`), and strictly lazy-loaded optional webcam tracking (0 bytes when off).
+- **Zero Side Effects:** Headless (no UI of its own: your game draws menus, captions and radar in its own style), composable post-processing passes (`a11y.render()` or `a11y.visual.getPasses()`), and strictly lazy-loaded optional webcam tracking (0 bytes when off).
 
 ---
 
