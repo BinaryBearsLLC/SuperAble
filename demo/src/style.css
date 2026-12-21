@@ -154,8 +154,65 @@ kbd {
   color: #ffffff;
 }
 
+.status-hud {
+  position: fixed;
+  top: 16px;
+  left: 50%;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100% - 32px);
+  color: #f2f4f7;
+  font-size: 1.25rem;
+  transform: translateX(-50%);
+  pointer-events: none;
+  z-index: 10;
+}
+
+.status-hud kbd {
+  border-color: rgba(255, 255, 255, 0.35);
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+}
+
+.push,
+.chip {
+  padding: 6px 14px;
+  border-radius: 8px;
+  background: rgba(12, 15, 19, 0.78);
+}
+
+/* A switched-on state is shown in words, so a toggle is never a guess. */
+.chip {
+  display: none;
+  font-weight: 650;
+}
+
+.chip.is-on {
+  display: block;
+}
+
+.chip::before {
+  content: "● ";
+}
+
+.push-bar {
+  height: 10px;
+  margin-top: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.6);
+  border-radius: 5px;
+}
+
+.push-fill {
+  width: 0;
+  height: 100%;
+  border-radius: 4px;
+  background: #ffd23f;
+}
+
 #crosshair,
-.hud {
+.hud,
+.status-hud {
   display: none;
 }
 
@@ -163,7 +220,8 @@ body.is-playing #crosshair {
   display: block;
 }
 
-body.is-playing .hud {
+body.is-playing .hud,
+body.is-playing .status-hud {
   display: flex;
 }
 
@@ -669,6 +727,30 @@ body.panel-hidden .panel {
 .choice input:focus-visible + span {
   outline: 3px solid var(--focus);
   outline-offset: 2px;
+}
+
+.key-field {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  min-height: 56px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.key-field .field-name {
+  flex: 1 1 10rem;
+}
+
+.key-list {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.no-key {
+  color: var(--muted);
 }
 
 .slider-head {

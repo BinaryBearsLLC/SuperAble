@@ -8,6 +8,8 @@ import type {
   A11yPresetsConfig,
   A11yUiConfig,
   A11yVisualConfig,
+  ActionDefinition,
+  ActionInfo,
   ActiveCue,
   AudioChannel,
   AudioCueCategory,
@@ -18,6 +20,7 @@ import type {
   CueDirectionWord,
   DeepPartial,
   DeepReadonly,
+  InputModule,
   PaceModule,
   PresetId,
   PresetInfo,
@@ -59,6 +62,12 @@ describe("public API", () => {
     expectTypeOf<AudioModule["getCues"]>().returns.toEqualTypeOf<ReadonlyArray<ActiveCue>>();
     expectTypeOf<NonNullable<ActiveCue["direction"]>["word"]>().toEqualTypeOf<CueDirectionWord>();
     expectTypeOf<SuperAble["getPresets"]>().returns.toEqualTypeOf<ReadonlyArray<PresetInfo>>();
+    expectTypeOf<SuperAble["input"]>().toEqualTypeOf<InputModule>();
+    expectTypeOf<InputModule["defineActions"]>()
+      .parameter(0)
+      .toEqualTypeOf<Readonly<Record<string, ActionDefinition>>>();
+    expectTypeOf<InputModule["getActions"]>().returns.toEqualTypeOf<ReadonlyArray<ActionInfo>>();
+    expectTypeOf<InputModule["captureKey"]>().returns.toEqualTypeOf<Promise<string | null>>();
     expectTypeOf<PresetInfo["id"]>().toEqualTypeOf<PresetId>();
   });
 

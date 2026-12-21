@@ -23,6 +23,16 @@
       <span><kbd>Alt</kbd>+<kbd>A</kbd> Accessibility</span>
     </div>
 
+    <!-- In-game state: what is switched on, and the push bar (filled by pressing fast). -->
+    <div id="status-hud" class="status-hud" aria-hidden="true">
+      <span id="hud-sprint" class="chip">Sprint on</span>
+      <span id="hud-push" class="chip">Enemy pushed back</span>
+      <div class="push">
+        <span id="push-label"></span>
+        <div class="push-bar"><div id="push-fill" class="push-fill"></div></div>
+      </div>
+    </div>
+
     <button id="show-panel" class="show-panel" type="button" hidden>Show demo panel</button>
 
     <aside id="panel" class="panel" aria-labelledby="panel-title">
@@ -42,10 +52,7 @@
             Accessibility settings <kbd>Alt+A</kbd>
           </button>
         </div>
-        <p class="hint">
-          Play locks the mouse. <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move,
-          <kbd>Shift</kbd> sprint, <kbd>Space</kbd> jump, <kbd>Esc</kbd> comes back here.
-        </p>
+        <p id="controls-hint" class="hint"></p>
         <label class="check">
           <input id="auto-events" type="checkbox" checked />
           <span>Run the flash and the beeps automatically</span>

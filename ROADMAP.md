@@ -50,11 +50,12 @@ No new accessibility features: make what exists reliable and easy to integrate.
 
 ## Milestone 3A — InputAdapter: Remapping, Hold-to-Toggle & Anti-Mashing (`sdk/src/input`)
 
-- [ ] Action-based input abstraction (`defineActions`, `isActive`, `isTriggered`, `getAxis`).
-- [ ] Key remapping through the API (`input.keyBindings` + action labels), so the game's own settings screen can offer it (the demo shows how).
-- [ ] Hold-to-Toggle conversion (e.g., hold Shift -> toggle sprint).
-- [ ] Single-press Anti-Mashing support.
-- [ ] Make the _One hand_ preset available (`available: true` in `sdk/src/core/defaults.ts`).
+- [x] Action-based input abstraction (`defineActions`, `isActive`, `isTriggered`, `getAxis`, `setEnabled`); the keyboard is listened to only once actions are defined.
+- [x] Key remapping through the API (`getActions`, `captureKey`, `rebind`, `resetBindings`, `getKeyLabel`), so the game's own settings screen can offer it (the demo's Controls section shows how).
+- [x] Hold-to-Toggle conversion (e.g., hold Shift -> toggle sprint).
+- [x] Anti-Mashing: holding a key produces the presses the game asks for (`supportsAntiMash`, `mashRate`).
+- [x] _One hand_ preset available: turns on both for every action that supports them, unless the player chose otherwise for an action.
+- [x] Demo: actions instead of keys, a "press fast" push mechanic as the hostile case, on-screen "Sprint on" state, controls hint that follows the player's keys.
 - _Targets:_ hemiparesis, one-handed play, arthritis, muscular dystrophy, SMA, chronic fatigue.
 
 ---

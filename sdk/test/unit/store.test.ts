@@ -130,14 +130,15 @@ describe("presets", () => {
     expect(reloaded.get().ui.readableFont).toBe(false);
   });
 
-  it("removes the map keys it added (One-Hand)", () => {
-    const on = applyPresetChange(createDefaultConfig(), {}, "oneHand", true);
-    expect(on.config.input.holdToToggle).toEqual({ sprint: true, crouch: true });
+  it("One hand changes no stored setting (the input module reads the preset itself)", () => {
+    const store = new ConfigStore();
+    store.update({ input: { holdToToggle: { sprint: false } } });
+    const before = store.get().input;
 
-    const off = applyPresetChange(on.config, on.backups, "oneHand", false);
+    store.togglePreset("oneHand");
 
-    expect(off.config.input.holdToToggle).toEqual({});
-    expect(off.config.input.antiMashing).toEqual({});
+    expect(store.get().presets.oneHand).toBe(true);
+    expect(store.get().input).toEqual(before);
   });
 
   it("never turns on a preset the SDK cannot deliver yet", () => {
@@ -146,11 +147,10 @@ describe("presets", () => {
     const listener = vi.fn();
     store.subscribe(listener);
 
-    store.togglePreset("oneHand");
+    store.togglePreset("photosensitivity");
     store.togglePreset("photosensitivity", true);
     store.update({ presets: { photosensitivity: true }, ui: { uiScale: 1.25 } });
 
-    expect(store.get().presets.oneHand).toBe(false);
     expect(store.get().presets.photosensitivity).toBe(false);
     expect(store.get().visual.antiFlashEnabled).toBe(false);
     expect(store.get().ui.uiScale).toBe(1.25);

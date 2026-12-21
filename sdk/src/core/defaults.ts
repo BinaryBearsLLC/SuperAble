@@ -17,8 +17,8 @@ export const PRESET_DEFINITIONS: ReadonlyArray<PresetMeta> = [
   {
     id: "oneHand",
     label: "One hand",
-    description: "Held actions become toggles. Rapid presses count once.",
-    available: false, // Milestone 3A: hold-to-toggle and anti-mashing
+    description: "Press once instead of holding. Hold instead of pressing again and again.",
+    available: true,
   },
   {
     id: "lowVision",
@@ -122,12 +122,10 @@ export const PRESET_IDS: ReadonlyArray<PresetId> = PRESET_DEFINITIONS.map((prese
 function getPresetEffects(presetId: PresetId, config: DeepReadonly<A11yConfig>): PresetEffect[] {
   switch (presetId) {
     case "oneHand":
-      return [
-        { path: ["input", "holdToToggle", "sprint"], value: true },
-        { path: ["input", "holdToToggle", "crouch"], value: true },
-        { path: ["input", "antiMashing", "jump"], value: true },
-        { path: ["input", "antiMashing", "interact"], value: true },
-      ];
+      // Changes no stored setting: while it is on, the input module turns on hold-to-toggle
+      // and anti-mashing for every action that supports them, unless the player chose
+      // otherwise for that action (`input.holdToToggle` / `input.antiMashing`).
+      return [];
     case "lowVision":
       return [
         { path: ["ui", "uiScale"], value: Math.max(config.ui.uiScale, 1.5) },

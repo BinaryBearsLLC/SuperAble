@@ -87,7 +87,7 @@ describe("settings API", () => {
     const presets = createSdk().getPresets();
 
     expect(presets.map(({ id, available }) => [id, available])).toEqual([
-      ["oneHand", false],
+      ["oneHand", true],
       ["lowVision", true],
       ["photosensitivity", false],
       ["noAudio", true],

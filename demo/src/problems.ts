@@ -1,4 +1,4 @@
-import type { A11yConfig, DeepReadonly } from "superable";
+import type { A11yConfig, DeepReadonly, SuperAble } from "superable";
 
 /** An accessibility problem built into the scene on purpose, and what removes it. */
 export interface Problem {
@@ -16,8 +16,8 @@ export interface Problem {
   ready?: {
     /** Where the player turns it on in the game's accessibility settings. */
     howTo: string;
-    /** True while the player's settings remove the problem. */
-    isOn(config: DeepReadonly<A11yConfig>): boolean;
+    /** True while the player's settings remove the problem (SuperAble says so, not the demo). */
+    isOn(config: DeepReadonly<A11yConfig>, a11y: SuperAble): boolean;
     /** The lines this game added for the fix (see main.ts). */
     code: string;
   };
@@ -66,6 +66,57 @@ const delta = a11y.pace.getDelta(rawDelta);`,
     },
   },
   {
+    id: "hold",
+    title: "Hold Shift to sprint",
+    impact: "Holding a key is hard with one hand or limited strength.",
+    fix: "Hold-to-toggle and key remapping",
+    milestone: "3A",
+    ready: {
+      howTo: "In the Accessibility tab, turn on One hand, or Sprint: press once under Controls.",
+      isOn: (_config, a11y) =>
+        a11y.input.getActions().some((action) => action.id === "sprint" && action.toggle),
+      code: `// Once: the game's actions and keys.
+a11y.input.defineActions({
+  sprint: {
+    label: "Sprint",
+    defaultKeys: ["ShiftLeft"],
+    supportsToggle: true,
+  },
+});
+
+// Game loop: ask for the action, not
+// for the key.
+if (a11y.input.isActive("sprint")) {
+  speed = SPRINT_SPEED;
+}`,
+    },
+  },
+  {
+    id: "push",
+    title: "Press E fast to push the enemy back",
+    impact: "Rapid presses hurt or are impossible with limited strength or stamina.",
+    fix: "Anti-mashing: hold instead",
+    milestone: "3A",
+    ready: {
+      howTo: "In the Accessibility tab, turn on One hand, or Push the enemy back: hold.",
+      isOn: (_config, a11y) =>
+        a11y.input.getActions().some((action) => action.id === "push" && action.antiMash),
+      code: `// Once, with the other actions:
+push: {
+  label: "Push the enemy back",
+  defaultKeys: ["KeyE"],
+  supportsAntiMash: true,
+},
+
+// Game loop: every press fills the bar.
+// With anti-mashing on, holding the key
+// keeps producing presses.
+if (a11y.input.isTriggered("push")) {
+  pushCharge += 0.12;
+}`,
+    },
+  },
+  {
     id: "flash",
     title: "White flash every 5 seconds",
     impact: "Can trigger seizures and migraines in photosensitive players.",
@@ -86,13 +137,6 @@ const delta = a11y.pace.getDelta(rawDelta);`,
     impact: "Nearly invisible with red-green colour blindness.",
     fix: "Colour filters and high-contrast outlines",
     milestone: "4",
-  },
-  {
-    id: "hold",
-    title: "Hold Shift to sprint",
-    impact: "Holding a key is hard with one hand or limited strength.",
-    fix: "Hold-to-toggle (One hand preset)",
-    milestone: "3A",
   },
   {
     id: "pointer-lock",

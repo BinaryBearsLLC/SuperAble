@@ -89,8 +89,7 @@ test.describe("the game's accessibility settings", () => {
       "aria-selected",
       "true"
     );
-    // One hand is not available yet, so Low vision is the first control.
-    await expect(page.getByRole("switch", { name: "Low vision" })).toBeFocused();
+    await expect(page.getByRole("switch", { name: "One hand" })).toBeFocused();
   });
 
   test("Alt+A follows the keyboard layout (the key labelled A on AZERTY too)", async ({ page }) => {
@@ -123,7 +122,7 @@ test.describe("the game's accessibility settings", () => {
     await page.keyboard.press("Alt+KeyA");
 
     await expect(page.locator("#panel")).toBeVisible();
-    await expect(page.getByRole("switch", { name: "Low vision" })).toBeFocused();
+    await expect(page.getByRole("switch", { name: "One hand" })).toBeFocused();
   });
 
   test("survive a reload and reach the game's text", async ({ page }) => {
@@ -151,13 +150,13 @@ test.describe("the game's accessibility settings", () => {
     await page.goto("/");
     await openSettings(page);
 
-    for (const name of ["One hand", "Photosensitivity"]) {
-      const preset = page.getByRole("switch", { name });
-      await expect(preset).toBeDisabled();
-      await expect(preset).not.toBeChecked();
-      await expect(preset).toHaveAccessibleDescription(/Coming soon/);
+    const preset = page.getByRole("switch", { name: "Photosensitivity" });
+    await expect(preset).toBeDisabled();
+    await expect(preset).not.toBeChecked();
+    await expect(preset).toHaveAccessibleDescription(/Coming soon/);
+    for (const name of ["One hand", "No sound"]) {
+      await expect(page.getByRole("switch", { name, exact: true })).toBeEnabled();
     }
-    await expect(page.getByRole("switch", { name: "No sound" })).toBeEnabled();
   });
 
   test("every change goes to SuperAble's config", async ({ page }) => {
@@ -259,9 +258,9 @@ test.describe("demo panel", () => {
   test("lists every built-in problem with its fix", async ({ page }) => {
     await page.goto("/");
 
-    await expect(page.locator("#ready-list > li")).toHaveCount(2);
+    await expect(page.locator("#ready-list > li")).toHaveCount(4);
     const planned = page.locator("#planned-list > li");
-    await expect(planned).toHaveCount(5);
+    await expect(planned).toHaveCount(4);
     await expect(planned.first()).toContainText("White flash every 5 seconds");
     await expect(planned.first()).toContainText("Milestone 4");
   });
@@ -339,4 +338,118 @@ test("captions and markers go away when the player turns them off", async ({ pag
 
   await expect(layer.locator(".caption")).toHaveCount(0);
   await expect(layer.locator(".marker")).toHaveCount(0);
+});
+
+test.describe("controls", () => {
+  /** Starts playing: the mouse is locked and gameplay keys count. */
+  async function play(page: Page): Promise<void> {
+    await page.getByRole("button", { name: "Play" }).click();
+    await expect(page.locator("body")).toHaveClass(/is-playing/);
+  }
+
+  async function stopPlaying(page: Page): Promise<void> {
+    await page.evaluate(() => {
+      document.exitPointerLock();
+    });
+    await expect(page.locator("body")).not.toHaveClass(/is-playing/);
+  }
+
+  test("sprint needs the key held, until One hand makes it a switch", async ({ page }) => {
+    await page.goto("/");
+    const sprinting = page.locator("#hud-sprint");
+    await play(page);
+    await page.keyboard.down("ShiftLeft");
+    await expect(sprinting).toBeVisible();
+    await page.keyboard.up("ShiftLeft");
+    await expect(sprinting).toBeHidden();
+
+    await stopPlaying(page);
+    await openSettings(page);
+    await page.getByRole("switch", { name: "One hand" }).check();
+    await expect(page.getByRole("switch", { name: "Sprint: press once" })).toBeChecked();
+    await play(page);
+    await page.keyboard.press("ShiftLeft");
+
+    await expect(sprinting).toBeVisible();
+    await page.keyboard.press("ShiftLeft");
+    await expect(sprinting).toBeHidden();
+  });
+
+  test("pushing the enemy needs fast presses, until holding is allowed", async ({ page }) => {
+    await page.goto("/");
+    const pushed = page.locator("#hud-push");
+    await play(page);
+    await page.keyboard.down("KeyE");
+    await page.waitForTimeout(2500);
+    await page.keyboard.up("KeyE");
+    await expect(pushed).toBeHidden();
+
+    await stopPlaying(page);
+    await openSettings(page);
+    await page.getByRole("switch", { name: "Push the enemy back: hold" }).check();
+    await play(page);
+    await expect(page.locator("#push-label")).toContainText("Hold to push");
+    await page.keyboard.down("KeyE");
+
+    await expect(pushed).toBeVisible();
+    await page.keyboard.up("KeyE");
+  });
+
+  test("a key can be changed, takes effect, and survives a reload", async ({ page }) => {
+    await page.goto("/");
+    await openSettings(page);
+    const sprintRow = page.locator(".key-field", { hasText: "Sprint" });
+    await expect(sprintRow.locator("kbd")).toHaveText(["Left Shift", "Right Shift"]);
+
+    await sprintRow.getByRole("button", { name: "Change the key for Sprint" }).click();
+    await expect(sprintRow.getByRole("button")).toHaveText("Press a key (Esc cancels)");
+    await page.keyboard.press("KeyR");
+
+    await expect(sprintRow.locator("kbd")).toHaveText(["R"]);
+    await expect(page.getByRole("status")).toHaveText("Sprint is now R");
+    await expect(page.locator("#controls-hint")).toContainText("R sprint (hold)");
+    await play(page);
+    await page.keyboard.down("KeyR");
+    await expect(page.locator("#hud-sprint")).toBeVisible();
+    await page.keyboard.up("KeyR");
+
+    await page.reload();
+    await openSettings(page);
+    await expect(page.locator(".key-field", { hasText: "Sprint" }).locator("kbd")).toHaveText([
+      "R",
+    ]);
+  });
+
+  test("a key taken from another action is reported, and Escape cancels", async ({ page }) => {
+    await page.goto("/");
+    await openSettings(page);
+    const jumpRow = page.locator(".key-field", { hasText: "Jump" });
+    const change = jumpRow.getByRole("button", { name: "Change the key for Jump" });
+
+    await change.click();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("status")).toHaveText("Key not changed");
+    await expect(jumpRow.locator("kbd")).toHaveText(["Space"]);
+
+    await change.click();
+    await page.keyboard.press("KeyW");
+
+    await expect(page.getByRole("status")).toHaveText(
+      "Jump is now W. Move forward no longer uses that key."
+    );
+    await expect(page.locator(".key-field", { hasText: "Move forward" })).toContainText("No key");
+  });
+
+  test("keys do nothing behind the panel", async ({ page }) => {
+    await page.goto("/");
+    await expect(page.locator("canvas")).toBeVisible();
+    await openSettings(page);
+    await page.getByRole("switch", { name: "One hand" }).check();
+
+    // Shift while the panel is open (e.g. Shift+Tab) must not switch sprint on.
+    await page.keyboard.press("ShiftLeft");
+    await play(page);
+
+    await expect(page.locator("#hud-sprint")).toBeHidden();
+  });
 });

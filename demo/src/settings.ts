@@ -1,4 +1,4 @@
-import type { A11yConfig, DeepPartial, DeepReadonly, SuperAble } from "superable";
+import type { A11yConfig, ActionInfo, DeepPartial, DeepReadonly, SuperAble } from "superable";
 
 /**
  * This game's own accessibility options screen. It is drawn in the game's style and only
@@ -92,6 +92,7 @@ export class SettingsScreen {
           (paused) => ({ paceAudio: { paused } })
         ),
       ]),
+      ...this.controls(),
       this.group("Text", [
         this.choices(
           "Text size",
@@ -269,6 +270,87 @@ export class SettingsScreen {
       value.textContent = percent(current);
     });
     return field;
+  }
+
+  /**
+   * Controls: one row per game action with its key and a "Change" button, plus the options
+   * each action supports. SuperAble knows the actions (`input.getActions()`), waits for the
+   * new key (`captureKey`), stores it and frees it from other actions (`rebind`).
+   */
+  private controls(): HTMLElement[] {
+    const actions = this.a11y.input.getActions();
+    if (actions.length === 0) {
+      return [];
+    }
+    const find = (id: string): ActionInfo | undefined =>
+      this.a11y.input.getActions().find((action) => action.id === id);
+    const fields: HTMLElement[] = [];
+
+    for (const { id, label } of actions) {
+      const row = make("div", "key-field");
+      const name = make("span", "field-name", label);
+      const keys = make("span", "key-list");
+      const change = make("button", "btn-secondary btn-small");
+      change.type = "button";
+      const idle = (): void => {
+        change.textContent = "Change";
+        change.setAttribute("aria-label", `Change the key for ${label}`);
+      };
+      idle();
+      change.addEventListener("click", () => {
+        change.textContent = "Press a key (Esc cancels)";
+        this.status.textContent = `Press the new key for ${label}. Escape cancels.`;
+        void this.a11y.input.captureKey().then((code) => {
+          idle();
+          if (code === null) {
+            this.status.textContent = "Key not changed";
+            return;
+          }
+          const lost = this.a11y.input
+            .rebind(id, [code])
+            .map((other) => find(other)?.label ?? other);
+          const key = this.a11y.input.getKeyLabel(code);
+          this.status.textContent =
+            lost.length > 0
+              ? `${label} is now ${key}. ${lost.join(", ")} no longer uses that key.`
+              : `${label} is now ${key}`;
+        });
+      });
+      row.append(name, keys, change);
+      fields.push(row);
+      this.syncs.push(() => {
+        const codes = find(id)?.keys ?? [];
+        keys.replaceChildren(
+          ...(codes.length > 0
+            ? codes.map((code) => make("kbd", "", this.a11y.input.getKeyLabel(code)))
+            : [make("span", "no-key", "No key")])
+        );
+      });
+    }
+
+    for (const action of actions) {
+      if (action.supportsToggle) {
+        fields.push(
+          this.switchField(
+            `${action.label}: press once`,
+            "One press turns it on, the next turns it off. No need to hold the key.",
+            () => find(action.id)?.toggle ?? false,
+            (on) => ({ input: { holdToToggle: { [action.id]: on } } })
+          )
+        );
+      }
+      if (action.supportsAntiMash) {
+        fields.push(
+          this.switchField(
+            `${action.label}: hold`,
+            "Holding the key counts as pressing it again and again.",
+            () => find(action.id)?.antiMash ?? false,
+            (on) => ({ input: { antiMashing: { [action.id]: on } } })
+          )
+        );
+      }
+    }
+    return [this.group("Controls", fields)];
   }
 
   /** Reset asks first: one stray click must not throw away a player's whole setup. */

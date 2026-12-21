@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { SuperAble } from "superable";
 import { mountBench } from "./bench";
+import { mountControlsHint } from "./controls-hint";
 import { createCueView } from "./cue-view";
 
 // --- Three.js Scene Setup ---
@@ -23,6 +24,21 @@ camera.rotation.order = "YXZ";
 const a11y = new SuperAble({ renderer, scene, camera, debug: true });
 // The game draws its own captions and sound radar from SuperAble's cues (see cue-view.ts).
 const drawCues = createCueView(a11y);
+// The game's actions and default keys: SuperAble applies the player's remapping,
+// hold-to-toggle and anti-mashing choices, and the game asks it what is pressed.
+a11y.input.defineActions({
+  forward: { label: "Move forward", defaultKeys: ["KeyW"], axis: { name: "moveZ", value: 1 } },
+  back: { label: "Move back", defaultKeys: ["KeyS"], axis: { name: "moveZ", value: -1 } },
+  left: { label: "Move left", defaultKeys: ["KeyA"], axis: { name: "moveX", value: -1 } },
+  right: { label: "Move right", defaultKeys: ["KeyD"], axis: { name: "moveX", value: 1 } },
+  // Hostile on purpose: sprinting needs the key held, pushing needs it mashed.
+  sprint: { label: "Sprint", defaultKeys: ["ShiftLeft", "ShiftRight"], supportsToggle: true },
+  jump: { label: "Jump", defaultKeys: ["Space"] },
+  push: { label: "Push the enemy back", defaultKeys: ["KeyE"], supportsAntiMash: true },
+});
+// Keys only steer the player while playing (see the pointerlockchange handler).
+a11y.input.setEnabled(false);
+mountControlsHint(a11y);
 
 // --- Lighting ---
 const ambientLight = new THREE.AmbientLight(0xffffff, 0.7);
@@ -108,7 +124,7 @@ enemy.castShadow = true;
 enemy.position.set(0, 0.8, -10);
 scene.add(enemy);
 
-// --- Player State & Controls (WASD, Hold Shift to sprint, Space to jump, Pointer Lock mouse look) ---
+// --- Player State (the controls are the actions defined above; Pointer Lock mouse look) ---
 const EYE_HEIGHT = 1.7;
 const WALK_SPEED = 5.5;
 const SPRINT_SPEED = 11.0;
@@ -123,8 +139,6 @@ let isGrounded = true;
 let yaw = 0;
 // Look slightly down, so the whole arena floor is in view.
 let pitch = -0.12;
-
-const keys = new Set<string>();
 
 /** What each physical key types on the player's keyboard layout (Chrome and Edge only). */
 type KeyboardLayoutMap = { get(code: string): string | undefined };
@@ -162,10 +176,6 @@ window.addEventListener("keydown", (event) => {
     openAccessibilitySettings();
     return;
   }
-  // Movement keys only steer the player while playing, never while using the panel.
-  if (isPlaying()) {
-    keys.add(event.code);
-  }
   // Test hotkeys: trigger a hostile event now instead of waiting for its timer.
   if (!event.repeat && event.code === "KeyF") {
     flashNow();
@@ -174,16 +184,19 @@ window.addEventListener("keydown", (event) => {
   }
 });
 
-window.addEventListener("keyup", (event) => {
-  keys.delete(event.code);
-});
-
-// Key releases are not delivered while the tab is unfocused: forget held keys.
-window.addEventListener("blur", () => {
-  keys.clear();
-});
-
 const flashOverlayEl = document.getElementById("flash-overlay");
+const sprintHudEl = document.getElementById("hud-sprint");
+const pushHudEl = document.getElementById("hud-push");
+const pushFillEl = document.getElementById("push-fill");
+
+// Push mechanic: each press fills the bar, which drains all the time.
+const PUSH_PER_PRESS = 0.12;
+const PUSH_DRAIN_PER_SECOND = 0.3;
+const PUSHED_SECONDS = 4;
+const PUSH_DISTANCE = 16;
+let pushCharge = 0;
+let pushedFor = 0;
+let pushBack = 0;
 const playButton = document.getElementById("play");
 const showPanelButton = document.getElementById("show-panel");
 
@@ -215,10 +228,11 @@ playButton?.addEventListener("click", requestPointerLock);
 document.addEventListener("pointerlockchange", () => {
   const playing = isPlaying();
   document.body.classList.toggle("is-playing", playing);
+  // SuperAble integration: gameplay keys count only while playing, never behind the panel.
+  a11y.input.setEnabled(playing);
   if (playing) {
     return;
   }
-  keys.clear();
   if (settingsRequested) {
     settingsRequested = false;
     bench.showSettings();
@@ -348,14 +362,14 @@ function animate(timestamp?: number): void {
   right.set(Math.cos(yaw), 0, -Math.sin(yaw));
   moveDir.set(0, 0, 0);
 
-  if (keys.has("KeyW")) moveDir.add(forward);
-  if (keys.has("KeyS")) moveDir.sub(forward);
-  if (keys.has("KeyD")) moveDir.add(right);
-  if (keys.has("KeyA")) moveDir.sub(right);
+  // SuperAble integration: ask for actions, not keys.
+  moveDir.addScaledVector(forward, a11y.input.getAxis("moveZ"));
+  moveDir.addScaledVector(right, a11y.input.getAxis("moveX"));
+  const isSprinting = a11y.input.isActive("sprint");
+  sprintHudEl?.classList.toggle("is-on", isSprinting);
 
   if (moveDir.lengthSq() > 0) {
     moveDir.normalize();
-    const isSprinting = keys.has("ShiftLeft") || keys.has("ShiftRight");
     const speed = isSprinting ? SPRINT_SPEED : WALK_SPEED;
     playerPosition.addScaledVector(moveDir, speed * delta);
     playerPosition.x = Math.max(-ARENA_HALF_SIZE, Math.min(ARENA_HALF_SIZE, playerPosition.x));
@@ -363,7 +377,7 @@ function animate(timestamp?: number): void {
   }
 
   // Update jump & gravity
-  if (keys.has("Space") && isGrounded) {
+  if (a11y.input.isActive("jump") && isGrounded) {
     velocityY = JUMP_VELOCITY;
     isGrounded = false;
   }
@@ -377,9 +391,25 @@ function animate(timestamp?: number): void {
     isGrounded = true;
   }
 
+  // Hostile on purpose: pushing the enemy back takes rapid presses (the bar drains fast).
+  if (a11y.input.isTriggered("push")) {
+    pushCharge += PUSH_PER_PRESS;
+  }
+  if (pushCharge >= 1) {
+    pushCharge = 0;
+    pushedFor = PUSHED_SECONDS;
+  }
+  pushCharge = Math.max(0, pushCharge - PUSH_DRAIN_PER_SECOND * delta);
+  pushedFor = Math.max(0, pushedFor - delta);
+  pushBack += ((pushedFor > 0 ? PUSH_DISTANCE : 0) - pushBack) * Math.min(1, delta * 6);
+  if (pushFillEl) {
+    pushFillEl.style.width = `${Math.round(Math.min(1, pushCharge) * 100)}%`;
+  }
+  pushHudEl?.classList.toggle("is-on", pushedFor > 0);
+
   // Move red enemy cube along a patrolling path across the green floor
   enemy.position.x = Math.sin(gameTime * 0.9) * 11;
-  enemy.position.z = -6 + Math.sin(gameTime * 1.8) * 5;
+  enemy.position.z = -6 - pushBack + Math.sin(gameTime * 1.8) * 5;
   enemy.rotation.y += delta * 1.4;
 
   // Periodic white screen flash + camera shake (every 5 seconds)

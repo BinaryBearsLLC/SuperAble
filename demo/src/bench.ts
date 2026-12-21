@@ -31,6 +31,17 @@ const dt = a11y.pace.getDelta(
   timer.getDelta()
 );
 
+// Controls: your actions, the player's
+// keys and options.
+a11y.input.defineActions({
+  sprint: {
+    label: "Sprint",
+    defaultKeys: ["ShiftLeft"],
+    supportsToggle: true,
+  },
+});
+if (a11y.input.isActive("sprint")) run();
+
 // When a sound plays: report it, and
 // play it at the player's volume.
 const position =
@@ -87,7 +98,8 @@ function make<K extends keyof HTMLElementTagNameMap>(
 /** One problem: what it is, who it hurts, its fix and (when shipped) its live state and code. */
 function renderProblem(
   problem: Problem,
-  actions: BenchActions
+  actions: BenchActions,
+  a11y: SuperAble
 ): {
   item: HTMLLIElement;
   sync?: (config: DeepReadonly<A11yConfig>) => void;
@@ -136,7 +148,7 @@ function renderProblem(
   return {
     item,
     sync: (config) => {
-      const on = ready.isOn(config);
+      const on = ready.isOn(config, a11y);
       item.classList.toggle("is-fixed", on);
       state.textContent = on ? "On" : "Off";
       state.classList.toggle("is-on", on);
@@ -145,10 +157,13 @@ function renderProblem(
   };
 }
 
-function renderProblems(actions: BenchActions): Array<(config: DeepReadonly<A11yConfig>) => void> {
+function renderProblems(
+  actions: BenchActions,
+  a11y: SuperAble
+): Array<(config: DeepReadonly<A11yConfig>) => void> {
   const syncs: Array<(config: DeepReadonly<A11yConfig>) => void> = [];
   for (const problem of PROBLEMS) {
-    const { item, sync } = renderProblem(problem, actions);
+    const { item, sync } = renderProblem(problem, actions, a11y);
     byId(problem.ready ? "ready-list" : "planned-list").appendChild(item);
     if (sync) {
       syncs.push(sync);
@@ -241,7 +256,7 @@ function setupPanel(actions: BenchActions): (focus: boolean) => void {
 }
 
 export function mountBench(a11y: SuperAble, actions: BenchActions): Bench {
-  const problemSyncs = renderProblems(actions);
+  const problemSyncs = renderProblems(actions, a11y);
   const showPanel = setupPanel(actions);
   const selectTab = setupTabs();
   const settings = new SettingsScreen(a11y, byId("a11y-settings"));

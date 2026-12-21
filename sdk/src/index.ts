@@ -16,6 +16,8 @@ import type {
   PresetId,
   PresetInfo,
 } from "./core/types.js";
+import { InputAdapter } from "./input/input.js";
+import type { ActionDefinition, ActionInfo, InputModule } from "./input/types.js";
 import { AudioCues } from "./pace-audio/audio.js";
 import { Pace } from "./pace-audio/pace.js";
 import type {
@@ -64,9 +66,12 @@ export class SuperAble {
   public readonly pace: PaceModule;
   /** Volume channels, captions and sound radar: report sounds with `audio.emitCue()`. */
   public readonly audio: AudioModule;
+  /** Game actions with remapping, hold-to-toggle and anti-mashing: `input.defineActions()`. */
+  public readonly input: InputModule;
 
   private readonly store: ConfigStore;
   private readonly cues: AudioCues;
+  private readonly inputAdapter: InputAdapter;
   private readonly debug: boolean;
   private disposed = false;
 
@@ -91,6 +96,8 @@ export class SuperAble {
     this.pace = new Pace(this.store);
     this.cues = new AudioCues(this.store, camera);
     this.audio = this.cues;
+    this.inputAdapter = new InputAdapter(this.store);
+    this.input = this.inputAdapter;
 
     this.log("SDK initialized");
   }
@@ -128,13 +135,14 @@ export class SuperAble {
     return this.store.subscribe(listener);
   }
 
-  /** Stops the SDK: forgets active cues and its listeners. Settings stay saved. */
+  /** Stops the SDK: forgets active cues and removes its listeners. Settings stay saved. */
   public dispose(): void {
     if (this.disposed) {
       return;
     }
     this.disposed = true;
     this.cues.dispose();
+    this.inputAdapter.dispose();
 
     const registry = globalThis as InstanceRegistry;
     if (registry[ACTIVE_INSTANCE] === this) {
@@ -151,12 +159,15 @@ export class SuperAble {
 }
 
 export type {
+  ActionDefinition,
+  ActionInfo,
   ActiveCue,
   AudioChannel,
   AudioCueCategory,
   AudioCueOptions,
   AudioModule,
   CueDirectionWord,
+  InputModule,
   PaceModule,
   A11yConfig,
   A11yInputConfig,

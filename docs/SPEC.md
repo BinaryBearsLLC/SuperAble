@@ -102,14 +102,14 @@ export interface A11yConfig {
 
 ### Default Presets Mapping
 
-| Preset             | Key Settings Applied                                                                                                  |
-| ------------------ | --------------------------------------------------------------------------------------------------------------------- |
-| `oneHand`          | Enables `holdToToggle` for sprint/crouch-style actions, enables `antiMashing`, offers one-handed key binding defaults |
-| `lowVision`        | Sets `uiScale: 1.5`, `readableFont: true`, `highContrastOutline: true`, increases `contrast`                          |
-| `photosensitivity` | Enables `antiFlashEnabled: true`, `reduceMotion: true`, moderates `brightness`                                        |
-| `noAudio`          | Enables `soundRadarEnabled: true`, `captionsEnabled: true`                                                            |
+| Preset             | Key Settings Applied                                                                                          |
+| ------------------ | ------------------------------------------------------------------------------------------------------------- |
+| `oneHand`          | Changes no stored value: while on, hold-to-toggle and anti-mashing are on for every action that supports them |
+| `lowVision`        | Sets `uiScale: 1.5`, `readableFont: true`, `highContrastOutline: true`, increases `contrast`                  |
+| `photosensitivity` | Enables `antiFlashEnabled: true`, `reduceMotion: true`, moderates `brightness`                                |
+| `noAudio`          | Enables `soundRadarEnabled: true`, `captionsEnabled: true`                                                    |
 
-**Availability:** a preset is available only once the SDK delivers what its description promises: `oneHand` from Milestone 3A, `photosensitivity` from Milestone 4. Until then the SDK keeps it off: `togglePreset()` and `updateConfig({ presets })` leave it off and log a console warning, and one saved as on by an older version is turned off when the settings load. `getPresets()` reports `available: false`, so the game shows it as "Coming soon" (disabled), never as a working option. `lowVision` is available, and its description only promises what works today (bigger text and captions, readable font); its `contrast` and `highContrastOutline` values take effect with Milestone 4.
+**Availability:** a preset is available only once the SDK delivers what its description promises: `photosensitivity` from Milestone 4. Until then the SDK keeps it off: `togglePreset()` and `updateConfig({ presets })` leave it off and log a console warning, and one saved as on by an older version is turned off when the settings load. `getPresets()` reports `available: false`, so the game shows it as "Coming soon" (disabled), never as a working option. `oneHand` is available since Milestone 3A; it works through the input module, so offer it only if the game uses `input.defineActions()` (the player's own choice for one action, in `input.holdToToggle` / `input.antiMashing`, always wins over the preset). `lowVision` is available, and its description only promises what works today (bigger text and captions, readable font); its `contrast` and `highContrastOutline` values take effect with Milestone 4.
 
 Disabling a preset restores the values it replaced, except settings the user changed while it was on (their newer choice wins). The values to restore are persisted with the config (in a `_presetBackups` field of the same `localStorage` entry), so this also works after a reload.
 
@@ -132,7 +132,7 @@ import { SuperAble } from "superable"; // ESM only; `three` (>=0.150) is a peer 
 
 The package exposes exactly one runtime export, `SuperAble`, plus these types:
 
-`SuperAbleOptions`, `A11yConfig`, `A11yPresetsConfig`, `A11yUiConfig`, `A11yPaceAudioConfig`, `A11yInputConfig`, `A11yVisualConfig`, `PresetId`, `PresetInfo`, `ColorblindMode`, `ConfigListener`, `DeepPartial`, `DeepReadonly`, `PaceModule`, `AudioModule`, `AudioChannel`, `AudioCueCategory`, `AudioCueOptions`, `ActiveCue`, `CueDirectionWord`.
+`SuperAbleOptions`, `A11yConfig`, `A11yPresetsConfig`, `A11yUiConfig`, `A11yPaceAudioConfig`, `A11yInputConfig`, `A11yVisualConfig`, `PresetId`, `PresetInfo`, `ColorblindMode`, `ConfigListener`, `DeepPartial`, `DeepReadonly`, `PaceModule`, `AudioModule`, `AudioChannel`, `AudioCueCategory`, `AudioCueOptions`, `ActiveCue`, `CueDirectionWord`, `InputModule`, `ActionDefinition`, `ActionInfo`.
 
 Everything else in the package is internal and may change without notice. Adding or removing an export is an API change: update this section and the guard test `sdk/test/unit/public-api.test.ts` together.
 
@@ -196,6 +196,8 @@ export class SuperAble {
   readonly pace: PaceModule;
   /** Volume channels and sound cues for captions and radar (Milestone 2). */
   readonly audio: AudioModule;
+  /** Game actions with remapping, hold-to-toggle and anti-mashing (Milestone 3A). */
+  readonly input: InputModule;
 
   constructor(options: SuperAbleOptions);
 
@@ -213,7 +215,6 @@ export class SuperAble {
   dispose(): void;
 
   // Planned, not implemented yet:
-  // readonly input: InputModule;   // Milestones 3A–3C
   // readonly visual: VisualModule; // Milestone 4
   // render(): void;                // Milestone 4: renders through the visual pipeline (standalone mode)
 }
@@ -321,41 +322,107 @@ export interface AudioModule {
 
 ---
 
-### Module APIs (Planned: Milestones 3–4, not implemented yet)
+### Input Module (Milestone 3A)
 
 #### Input Module (`a11y.input`)
 
+Integration: tell SuperAble the game's actions once (`defineActions`), then ask for actions instead of keys in the game loop. SuperAble listens to the keyboard (only from `defineActions` on; `dispose()` removes the listeners) and applies what the player chose: other keys, hold-to-toggle, anti-mashing. The game builds its own controls screen from `getActions()`.
+
+```ts
+a11y.input.defineActions({
+  left: { label: "Move left", defaultKeys: ["KeyA"], axis: { name: "moveX", value: -1 } },
+  right: { label: "Move right", defaultKeys: ["KeyD"], axis: { name: "moveX", value: 1 } },
+  sprint: { label: "Sprint", defaultKeys: ["ShiftLeft"], supportsToggle: true },
+  jump: { label: "Jump", defaultKeys: ["Space"] },
+  struggle: { label: "Break free", defaultKeys: ["KeyE"], supportsAntiMash: true },
+});
+
+// Game loop
+player.x += a11y.input.getAxis("moveX") * speed * dt;
+if (a11y.input.isActive("sprint")) speed = SPRINT;
+if (a11y.input.isTriggered("jump")) jump();
+
+// Menus, pause screen: nothing fires behind them
+a11y.input.setEnabled(false);
+```
+
+- **Keys** are `KeyboardEvent.code` values (a position on the keyboard, the same on every layout). An action's keys are the player's (`config.input.keyBindings[action]`) or else its `defaultKeys`.
+- **Hold-to-toggle** (actions with `supportsToggle`): one press turns the action on, the next turns it off; `isActive()` reports the switch. Show the switched-on state on screen (the demo shows "Sprint on").
+- **Anti-mashing** (actions with `supportsAntiMash`): while the key is held, `isTriggered()` keeps returning presses, `mashRate` per second (default 8), so holding replaces rapid pressing.
+- Both are on when the player chose so for that action (`config.input.holdToToggle[action]` / `antiMashing[action]`), or else while the `oneHand` preset is on. `getActions()` gives the result (`toggle`, `antiMash`): read it there, not from the config.
+- **`isTriggered()`** is true once per press, on the first call after it; read it once per frame. A press nobody read within 500 ms is dropped, so a key pressed while the game was not reading input never fires late.
+- **Keys that belong to the page:** a key typed in a text field (`input`, `textarea`, `select`, `contenteditable`), and Space or Enter on a button or link, never drive actions. Key releases always count, and everything is released when the window loses focus, so no key stays stuck.
+- **Remapping:** `captureKey()` waits for the player's next key (it reaches neither the game nor the page; Escape resolves `null`), `rebind(action, keys)` stores it. A key drives one action: other actions lose it and their ids are returned, so the game can tell the player. `resetBindings()` puts defaults back. `getKeyLabel(code)` names a key for display, following the player's layout where the browser knows it (Chrome, Edge); `subscribe()` listeners are called again once it is known.
+
 ```ts
 export interface ActionDefinition {
-  /** Human-readable label, for the game's remapping screen and One-Switch scanning. */
+  /** Name for the game's controls screen (English: translate it if your game does). */
   label: string;
-  /** Default keyboard/gamepad codes (e.g., ["KeyW", "ArrowUp"]). */
-  defaultKeys: string[];
-  /** Whether this action supports hold-to-toggle conversion. */
-  supportsToggle?: boolean;
-  /** Whether this action supports anti-mashing conversion. */
-  supportsAntiMash?: boolean;
-  /** Optional axis group metadata for movement/look actions. */
-  axis?: { name: string; value: -1 | 1 };
+  /** Default keys as KeyboardEvent.code values (e.g., ["KeyW", "ArrowUp"]). */
+  defaultKeys: ReadonlyArray<string>;
+  /** The game wants this key held: the player may make it a toggle. */
+  supportsToggle?: boolean | undefined;
+  /** The game wants this key pressed again and again: the player may hold it instead. */
+  supportsAntiMash?: boolean | undefined;
+  /** Presses per second made while held with anti-mashing on (1 to 30, default 8). */
+  mashRate?: number | undefined;
+  /** Makes the action one direction of an axis, read with getAxis(name). */
+  axis?: { readonly name: string; readonly value: -1 | 1 } | undefined;
+}
+
+/** An action as a game's controls screen should show it (frozen). */
+export interface ActionInfo {
+  readonly id: string;
+  readonly label: string;
+  /** Keys that drive the action now. */
+  readonly keys: ReadonlyArray<string>;
+  readonly defaultKeys: ReadonlyArray<string>;
+  readonly supportsToggle: boolean;
+  /** Hold-to-toggle is on (the player's choice, or the One hand preset). */
+  readonly toggle: boolean;
+  readonly supportsAntiMash: boolean;
+  /** Anti-mashing is on (the player's choice, or the One hand preset). */
+  readonly antiMash: boolean;
 }
 
 export interface InputModule {
-  /** Register the game's logical actions so SuperAble can remap, toggle, scan, or drive them. */
-  defineActions(actions: Record<string, ActionDefinition>): void;
+  /** Registers the game's actions; SuperAble starts listening to the keyboard. Calling it again replaces them. */
+  defineActions(actions: Readonly<Record<string, ActionDefinition>>): void;
 
-  /** Returns true while the logical action is active (handles remapping, toggle, gamepad, one-switch, webcam). */
+  /** True while the action is on: its key is held, or it was toggled on. */
   isActive(action: string): boolean;
 
-  /** Returns true on the single frame an action triggers (edge-triggered, supports anti-mashing). */
+  /** True once per press (the first call after it); with anti-mashing, holding keeps producing presses. */
   isTriggered(action: string): boolean;
 
-  /** Returns a filtered analog value in [-1, 1] with deadzone and sensitivity applied. */
-  getAxis(action: string): number;
+  /** Value of an axis in [-1, 1], from the actions that declare it. */
+  getAxis(axis: string): number;
 
-  /** Returns false while Eye-Gaze / No-Pointer-Lock mode is on. */
-  isPointerLockAllowed(): boolean;
+  /** `false` while the game takes no gameplay input (menus, pause): keys are released and ignored. */
+  setEnabled(enabled: boolean): void;
+
+  /** The actions in definition order, with current keys and options. */
+  getActions(): ReadonlyArray<ActionInfo>;
+
+  /** Gives an action new keys; returns the ids of the actions that lost one of them. */
+  rebind(action: string, keys: ReadonlyArray<string>): ReadonlyArray<string>;
+
+  /** Puts the default keys back for one action, or for all. */
+  resetBindings(action?: string): void;
+
+  /** Resolves with the next key pressed (KeyboardEvent.code), or null on Escape. */
+  captureKey(): Promise<string | null>;
+
+  /** A display name for a key, following the player's keyboard layout where known. */
+  getKeyLabel(code: string): string;
 }
 ```
+
+Planned for Milestones 3B–3C (not implemented yet): gamepad input with deadzone and sensitivity, One-Switch scanning, Eye-Gaze / No-Pointer-Lock mode (`isPointerLockAllowed()`), webcam head-tracking.
+
+---
+
+### Module APIs (Planned: Milestone 4, not implemented yet)
 
 #### Visual Module (`a11y.visual`)
 

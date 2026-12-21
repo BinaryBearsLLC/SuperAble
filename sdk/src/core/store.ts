@@ -303,19 +303,27 @@ export class ConfigStore {
     };
   }
 
-  private commit(next: A11yConfig, backups: DeepReadonly<PresetBackups>): void {
-    this.config = deepFreeze(next);
-    this.backups = deepFreeze(structuredClone(backups) as PresetBackups);
-    this.saveToStorage();
+  /**
+   * Calls the listeners with the current settings, for changes outside the config that a
+   * game's settings screen shows too (e.g. key names once the keyboard layout is known).
+   */
+  public notify(): void {
     const snapshot = this.config;
     for (const listener of [...this.listeners]) {
       try {
         listener(snapshot);
       } catch (error) {
-        // A failing host listener must not break the SDK UI or other listeners.
+        // A failing host listener must not break the SDK or other listeners.
         console.error("[SuperAble] A config listener threw an error:", error);
       }
     }
+  }
+
+  private commit(next: A11yConfig, backups: DeepReadonly<PresetBackups>): void {
+    this.config = deepFreeze(next);
+    this.backups = deepFreeze(structuredClone(backups) as PresetBackups);
+    this.saveToStorage();
+    this.notify();
   }
 
   private loadFromStorage(): { config: A11yConfig; backups: PresetBackups } {
