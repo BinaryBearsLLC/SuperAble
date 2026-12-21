@@ -1,9 +1,32 @@
 {
   "name": "superable",
   "version": "0.1.0-alpha",
-  "description": "Open-source, framework-agnostic accessibility SDK for Three.js games.",
+  "description": "Open-source, framework-agnostic accessibility SDK for Three.js / WebGL games.",
+  "keywords": [
+    "accessibility",
+    "a11y",
+    "threejs",
+    "three",
+    "webgl",
+    "game",
+    "games",
+    "game-accessibility",
+    "assistive-technology",
+    "colorblind"
+  ],
   "license": "MIT",
+  "author": "BinaryBears LLC",
+  "homepage": "https://github.com/BinaryBearsLLC/SuperAble#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/BinaryBearsLLC/SuperAble.git",
+    "directory": "sdk"
+  },
+  "bugs": {
+    "url": "https://github.com/BinaryBearsLLC/SuperAble/issues"
+  },
   "type": "module",
+  "sideEffects": false,
   "main": "./dist/index.js",
   "module": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -11,7 +34,8 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
-    }
+    },
+    "./package.json": "./package.json"
   },
   "files": [
     "dist"
@@ -21,7 +45,8 @@
     "dev": "tsup --watch",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "prepack": "node -e \"require('node:fs').copyFileSync('../LICENSE', 'LICENSE')\""
   },
   "peerDependencies": {
     "three": ">=0.150.0"

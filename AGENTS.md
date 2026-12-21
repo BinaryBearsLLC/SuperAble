@@ -42,12 +42,13 @@ Keep the repository strictly divided into two top-level code folders:
 ## Contributor & AI Agent Workflow
 
 1. **One Milestone at a Time:** Follow `ROADMAP.md` strictly in order. Do not jump ahead or implement features belonging to future milestones.
-2. **Follow the Spec:** Keep the public API and `A11yConfig` schema aligned with `docs/SPEC.md`. Update `docs/SPEC.md` if an intentional API change is approved.
+2. **Follow the Spec:** Keep the public API and `A11yConfig` schema aligned with `docs/SPEC.md`. Update `docs/SPEC.md` if an intentional API change is approved. The public surface is exactly what `sdk/src/index.ts` exports (`SuperAble` + types); `sdk/test/unit/public-api.test.ts` fails if it changes.
 3. **Verify Before Finishing:** Run `npm run check` from the repository root and fix every failure before wrapping up. It is the exact command CI runs on every push (`.github/workflows/ci.yml`):
    - `npm run format:check` — Prettier formatting (`npm run format` fixes it).
    - `npm run lint` — ESLint, including the golden rules above (`npm run lint:fix` fixes what it can).
    - `npm run typecheck` — `tsc --noEmit` on `sdk/` and `demo/` (builds the SDK types first).
    - `npm test` — SDK unit tests (Vitest, `sdk/test/unit`).
+   - `npm run lint:package` — Validates the packed SDK as consumers receive it (`publint`, `arethetypeswrong`).
    - `npm run test:e2e` — Builds `sdk/` and `demo/`, then runs browser tests in Chromium (Playwright: `sdk/test/browser`, `demo/e2e`).
    - `npm run dev` — Demo dev server; the SDK is rebuilt live on every change.
 4. **Test Every Behavior Change:** Add or update tests with every change. Pure logic → `sdk/test/unit`. Anything that depends on a real browser (CSS cascade, keyboard, focus, WebGL) → `sdk/test/browser`. Integration as a third-party game → `demo/e2e`.

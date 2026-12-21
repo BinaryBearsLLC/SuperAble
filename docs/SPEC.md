@@ -122,6 +122,43 @@ Disabling a preset restores the values it replaced, except settings the user cha
 
 ## 2. Public SDK API (`SuperAble`)
 
+### Package Entry & Public Exports
+
+```ts
+import { SuperAble } from "superable"; // ESM only; `three` (>=0.150) is a peer dependency
+```
+
+The package exposes exactly one runtime export, `SuperAble`, plus these types:
+
+`SuperAbleOptions`, `A11yConfig`, `A11yPresetsConfig`, `A11yUiConfig`, `A11yPaceAudioConfig`, `A11yInputConfig`, `A11yVisualConfig`, `PresetId`, `MenuPosition`, `ColorblindMode`, `ConfigListener`, `DeepPartial`, `DeepReadonly`.
+
+Everything else in the package is internal and may change without notice. Adding or removing an export is an API change: update this section and the guard test `sdk/test/unit/public-api.test.ts` together.
+
+```ts
+/** Patch accepted by updateConfig(): nested objects merge; map fields merge key by key. */
+export type DeepPartial<T> = {
+  [K in keyof T]?:
+    | (T[K] extends ReadonlyArray<infer E>
+        ? ReadonlyArray<E>
+        : T[K] extends object
+          ? DeepPartial<T[K]>
+          : T[K])
+    | undefined;
+};
+
+/** Deeply read-only view; config snapshots are also frozen at runtime. */
+export type DeepReadonly<T> =
+  T extends ReadonlyArray<infer E>
+    ? ReadonlyArray<DeepReadonly<E>>
+    : T extends object
+      ? { readonly [K in keyof T]: DeepReadonly<T[K]> }
+      : T;
+
+export type ConfigListener = (config: DeepReadonly<A11yConfig>) => void;
+```
+
+`A11yConfig` is exported with one named type per section (`A11yPresetsConfig`, `A11yUiConfig`, `A11yPaceAudioConfig`, `A11yInputConfig`, `A11yVisualConfig`), matching the inline shapes in section 1.
+
 ### Entry Point & Lifecycle
 
 ```ts
@@ -144,17 +181,12 @@ export interface SuperAbleOptions {
 }
 
 export class SuperAble {
+  /** SDK version (from the package's package.json). */
   readonly version: string;
   readonly renderer: WebGLRenderer;
   readonly scene: Scene;
   readonly camera: Camera;
   readonly container: HTMLElement | undefined;
-
-  // Sub-modules (added progressively across Milestones 2–4):
-  // readonly input: InputModule;
-  // readonly visual: VisualModule;
-  // readonly pace: PaceModule;
-  // readonly audio: AudioModule;
 
   constructor(options: SuperAbleOptions);
 
@@ -172,11 +204,15 @@ export class SuperAble {
   toggleMenu(): void;
   isMenuOpen(): boolean;
 
-  /** Renders the scene through SuperAble's visual accessibility pipeline (standalone mode). Milestone 4. */
-  render(): void;
-
-  /** Removes DOM overlays, detaches listeners, and releases GPU/Web Audio resources. */
+  /** Removes the overlay and every listener the SDK added (from Milestone 2: also GPU/Web Audio resources). */
   dispose(): void;
+
+  // Planned, not implemented yet:
+  // readonly pace: PaceModule;     // Milestone 2
+  // readonly audio: AudioModule;   // Milestone 2
+  // readonly input: InputModule;   // Milestones 3A–3C
+  // readonly visual: VisualModule; // Milestone 4
+  // render(): void;                // Milestone 4: renders through the visual pipeline (standalone mode)
 }
 ```
 
@@ -186,7 +222,7 @@ export class SuperAble {
 
 ---
 
-### Module APIs (Target Surface for Milestones 1–4)
+### Module APIs (Planned: Milestones 2–4, not implemented yet)
 
 #### Input Module (`a11y.input`)
 

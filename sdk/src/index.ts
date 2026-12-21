@@ -1,5 +1,6 @@
 import type { Camera, Scene, WebGLRenderer } from "three";
-import { STORAGE_KEY, createDefaultConfig } from "./core/defaults.js";
+import { version as PACKAGE_VERSION } from "../package.json";
+import { STORAGE_KEY } from "./core/defaults.js";
 import { ConfigStore } from "./core/store.js";
 import type {
   A11yConfig,
@@ -38,8 +39,13 @@ export interface SuperAbleOptions {
 const ACTIVE_INSTANCE = Symbol.for("superable.activeInstance");
 type InstanceRegistry = { [ACTIVE_INSTANCE]?: SuperAble };
 
+/**
+ * Public API of the SDK. This class and the exported types below are the whole public
+ * surface: everything else in the package is internal and may change without notice.
+ */
 export class SuperAble {
-  public readonly version = "0.1.0-alpha";
+  /** SDK version, read from package.json at build time. */
+  public readonly version: string = PACKAGE_VERSION;
   public readonly renderer: WebGLRenderer;
   public readonly scene: Scene;
   public readonly camera: Camera;
@@ -152,7 +158,6 @@ export class SuperAble {
   }
 }
 
-export { ConfigStore, STORAGE_KEY, createDefaultConfig };
 export type {
   A11yConfig,
   A11yInputConfig,

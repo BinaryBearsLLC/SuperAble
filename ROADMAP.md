@@ -30,7 +30,8 @@ No new accessibility features: make what exists reliable and easy to integrate.
 
 - [x] Bug fixes: no stuck/leaking keys while the menu is open, `Alt+A` menu shortcut, focus restore, overlay immune to host page CSS, presets restore replaced values, cheap frozen config snapshots, silent by default (`debug`), single active instance.
 - [x] Phase 1 — Foundations: clean-clone `typecheck`/`dev` work without manual steps; SDK rebuilt live in `npm run dev`; Vitest unit tests + Playwright browser tests; ESLint (enforcing the golden rules) + Prettier; GitHub Actions CI running `npm run check`.
-- [ ] Phase 2 — API contract: decide the public surface, align `docs/SPEC.md` and `README.md` with the real API, package metadata (README/LICENSE in the package, `sideEffects`, single version source).
+- [x] Phase 2 — API contract: public surface reduced to `SuperAble` + types (guarded by a test), `docs/SPEC.md` aligned with the real API, package metadata (author BinaryBears LLC, repository, keywords, `sideEffects: false`, LICENSE in the package, version read from `package.json`), package validated by `publint` + `arethetypeswrong` in `npm run check`.
+  - README rewrite deferred until the project is publicly announced (also the npm package README).
 - [ ] Phase 3 — Demo: live settings readout (display only, no accessibility logic), in-demo guide to the hostile scenarios.
 
 ---

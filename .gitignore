@@ -10,3 +10,6 @@ playwright-report/
 test-results/
 blob-report/
 coverage/
+# Copied from the root LICENSE when the SDK is packed (prepack).
+sdk/LICENSE
+*.tgz
