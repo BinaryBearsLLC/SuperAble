@@ -166,12 +166,19 @@ function playDirectionalBeep(): void {
   const gain = audioCtx.createGain();
 
   const pan = Math.random() < 0.5 ? -1 : 1;
+  // Tell SuperAble where the sound comes from: 8 m to the player's left or right.
+  const source = playerPosition
+    .clone()
+    .addScaledVector(right.set(Math.cos(yaw), 0, -Math.sin(yaw)), pan * 8);
+  a11y.audio.emitCue({ label: "Beep", position: source, category: "danger" });
+  const volume = Math.max(0.0001, 0.25 * a11y.audio.getGain("sfx"));
+
   osc.type = "sine";
   osc.frequency.setValueAtTime(pan < 0 ? 620 : 840, now);
   panner.pan.setValueAtTime(pan, now);
 
   gain.gain.setValueAtTime(0.0001, now);
-  gain.gain.exponentialRampToValueAtTime(0.25, now + 0.015);
+  gain.gain.exponentialRampToValueAtTime(volume, now + 0.015);
   gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.22);
 
   osc.connect(panner);
@@ -192,6 +199,7 @@ let flashShakeTimer = 0;
 let flashRemaining = 0;
 let shakeRemaining = 0;
 let beepTimer = 0;
+let gameTime = 0;
 
 function flashNow(): void {
   flashRemaining = FLASH_DURATION;
@@ -214,8 +222,10 @@ const moveDir = new THREE.Vector3();
 function animate(): void {
   requestAnimationFrame(animate);
 
-  const delta = Math.min(clock.getDelta(), 0.05);
-  const elapsed = clock.elapsedTime;
+  const rawDelta = Math.min(clock.getDelta(), 0.05);
+  // Game time: slowed down or stopped by the player's speed and pause settings.
+  const delta = a11y.pace.getDelta(rawDelta);
+  gameTime += delta;
 
   // Update player horizontal movement
   forward.set(-Math.sin(yaw), 0, -Math.cos(yaw));
@@ -252,8 +262,8 @@ function animate(): void {
   }
 
   // Move red enemy cube along a patrolling path across the green floor
-  enemy.position.x = Math.sin(elapsed * 0.9) * 11;
-  enemy.position.z = -6 + Math.sin(elapsed * 1.8) * 5;
+  enemy.position.x = Math.sin(gameTime * 0.9) * 11;
+  enemy.position.z = -6 + Math.sin(gameTime * 1.8) * 5;
   enemy.rotation.y += delta * 1.4;
 
   // Periodic white screen flash + camera shake (every 5 seconds)
@@ -263,8 +273,9 @@ function animate(): void {
     flashNow();
   }
 
+  // Effects fade in real time, so pausing never freezes a flash or a shake on screen.
   if (flashRemaining > 0) {
-    flashRemaining = Math.max(0, flashRemaining - delta);
+    flashRemaining = Math.max(0, flashRemaining - rawDelta);
     const flashOpacity = (flashRemaining / FLASH_DURATION) * 0.9;
     if (flashOverlayEl) {
       flashOverlayEl.style.opacity = flashOpacity.toFixed(3);
@@ -277,7 +288,7 @@ function animate(): void {
   let shakeY = 0;
   let shakeRoll = 0;
   if (shakeRemaining > 0) {
-    shakeRemaining = Math.max(0, shakeRemaining - delta);
+    shakeRemaining = Math.max(0, shakeRemaining - rawDelta);
     const intensity = (shakeRemaining / SHAKE_DURATION) * 0.35;
     shakeX = (Math.random() - 0.5) * 2 * intensity;
     shakeY = (Math.random() - 0.5) * 2 * intensity;

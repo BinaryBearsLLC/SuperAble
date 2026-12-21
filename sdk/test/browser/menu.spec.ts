@@ -138,9 +138,10 @@ test("menu controls change settings and big targets stay usable", async ({ page 
   await expect(preset).toBeChecked();
 
   // Menu size is a native radio group: arrow keys move the choice.
-  await page.getByRole("radio", { name: "100%" }).focus();
+  const sizes = page.getByRole("radiogroup", { name: "Menu size" });
+  await sizes.getByRole("radio", { name: "100%" }).focus();
   await page.keyboard.press("ArrowRight");
-  await expect(page.getByRole("radio", { name: "125%" })).toBeChecked();
+  await expect(sizes.getByRole("radio", { name: "125%" })).toBeChecked();
 
   const font = page.getByRole("switch", { name: "Readable font" });
   await font.click();

@@ -10,9 +10,15 @@ export const INTEGRATION_SNIPPET = `import { SuperAble } from "superable";
 
 const a11y = new SuperAble({ renderer, scene, camera });
 
+// Game loop: slow motion and pause chosen by the player.
+const dt = a11y.pace.getDelta(clock.getDelta());
+
+// When a sound plays: captions, sound radar and the player's volume.
+a11y.audio.emitCue({ label: "Beep", position: source.position, category: "danger" });
+gainNode.gain.value = a11y.audio.getGain("sfx");
+
 // Optional: read the player's choices, now and whenever they change.
-const config = a11y.getConfig();
-a11y.subscribe((next) => updateMyUi(next));`;
+a11y.subscribe((config) => updateMyUi(config));`;
 
 const PRESET_LABELS: Record<PresetId, string> = {
   oneHand: "One hand",
@@ -69,7 +75,9 @@ function renderProblems(actions: BenchActions): void {
     fix.append(
       make("span", "problem-fix-label", "Fix: "),
       problem.fix,
-      make("span", "tag", `Milestone ${problem.milestone}`)
+      problem.ready
+        ? make("span", "tag tag-ready", "Ready to try")
+        : make("span", "tag", `Milestone ${problem.milestone}`)
     );
     body.appendChild(fix);
     item.appendChild(body);
@@ -106,13 +114,26 @@ function readoutGroup(title: string, rows: Array<[string, string, boolean?]>): H
 }
 
 function renderSettings(config: DeepReadonly<A11yConfig>): void {
+  const onOff = (on: boolean): [string, boolean] => [on ? "On" : "Off", on];
   const presets = (Object.keys(PRESET_LABELS) as PresetId[]).map(
-    (id): [string, string, boolean] => [
-      PRESET_LABELS[id],
-      config.presets[id] ? "On" : "Off",
-      config.presets[id],
-    ]
+    (id): [string, string, boolean] => [PRESET_LABELS[id], ...onOff(config.presets[id])]
   );
+  const level = (value: number, normal: number): [string, boolean] => [
+    `${Math.round(value * 100)}%`,
+    value !== normal,
+  ];
+  const { paceAudio } = config;
+  const sound: Array<[string, string, boolean]> = [
+    ["Captions", ...onOff(paceAudio.captionsEnabled)],
+    ["Sound radar", ...onOff(paceAudio.soundRadarEnabled)],
+    ["All sound", ...level(paceAudio.masterVolume, 1)],
+    ["Effects", ...level(paceAudio.sfxVolume, 1)],
+    ["Music", ...level(paceAudio.musicVolume, 1)],
+  ];
+  const game: Array<[string, string, boolean]> = [
+    ["Speed", ...level(paceAudio.gameSpeed, 1)],
+    ["Paused", paceAudio.paused ? "Yes" : "No", paceAudio.paused],
+  ];
   const display: Array<[string, string, boolean]> = [
     ["Menu size", `${Math.round(config.ui.uiScale * 100)}%`, config.ui.uiScale !== 1],
     ["Readable font", config.ui.readableFont ? "On" : "Off", config.ui.readableFont],
@@ -120,6 +141,8 @@ function renderSettings(config: DeepReadonly<A11yConfig>): void {
   ];
   byId("settings-readout").replaceChildren(
     readoutGroup("Presets", presets),
+    readoutGroup("Sound", sound),
+    readoutGroup("Game", game),
     readoutGroup("Display", display)
   );
   byId("raw-config").textContent = JSON.stringify(config, null, 2);

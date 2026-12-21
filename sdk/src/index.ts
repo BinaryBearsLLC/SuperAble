@@ -16,6 +16,17 @@ import type {
   MenuPosition,
   PresetId,
 } from "./core/types.js";
+import { CueOverlay } from "./pace-audio/CueOverlay.js";
+import { AudioCues } from "./pace-audio/audio.js";
+import { Pace } from "./pace-audio/pace.js";
+import { CUE_STYLES } from "./pace-audio/styles.js";
+import type {
+  AudioChannel,
+  AudioCueCategory,
+  AudioCueOptions,
+  AudioModule,
+  PaceModule,
+} from "./pace-audio/types.js";
 import { AccessibleMenu } from "./ui/AccessibleMenu.js";
 import { DEFAULT_MENU_SHORTCUT } from "./ui/shortcut.js";
 
@@ -50,9 +61,14 @@ export class SuperAble {
   public readonly scene: Scene;
   public readonly camera: Camera;
   public readonly container: HTMLElement | undefined;
+  /** Slow motion and global pause: scale your frame delta with `pace.getDelta()`. */
+  public readonly pace: PaceModule;
+  /** Volume channels, captions and sound radar: report sounds with `audio.emitCue()`. */
+  public readonly audio: AudioModule;
 
   private readonly store: ConfigStore;
   private readonly menu: AccessibleMenu | null;
+  private readonly cues: CueOverlay | null;
   private readonly debug: boolean;
   private disposed = false;
 
@@ -91,6 +107,11 @@ export class SuperAble {
             shortcut: menuShortcut,
           })
         : null;
+    this.cues = this.menu
+      ? new CueOverlay(this.menu.mountLayer("sa-cues", CUE_STYLES), camera, this.store)
+      : null;
+    this.pace = new Pace(this.store);
+    this.audio = new AudioCues(this.store, this.cues);
 
     this.log("SDK initialized");
   }
@@ -142,6 +163,7 @@ export class SuperAble {
       return;
     }
     this.disposed = true;
+    this.cues?.dispose();
     this.menu?.dispose();
 
     const registry = globalThis as InstanceRegistry;
@@ -159,6 +181,11 @@ export class SuperAble {
 }
 
 export type {
+  AudioChannel,
+  AudioCueCategory,
+  AudioCueOptions,
+  AudioModule,
+  PaceModule,
   A11yConfig,
   A11yInputConfig,
   A11yPaceAudioConfig,

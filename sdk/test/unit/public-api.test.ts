@@ -8,12 +8,18 @@ import type {
   A11yPresetsConfig,
   A11yUiConfig,
   A11yVisualConfig,
+  AudioChannel,
+  AudioCueCategory,
+  AudioCueOptions,
+  AudioModule,
   ColorblindMode,
   ConfigListener,
   DeepPartial,
   DeepReadonly,
   MenuPosition,
+  PaceModule,
   PresetId,
+  SuperAble,
   SuperAbleOptions,
 } from "../../src/index.js";
 
@@ -38,6 +44,11 @@ describe("public API", () => {
     expectTypeOf<keyof A11yPresetsConfig>().toEqualTypeOf<PresetId>();
     expectTypeOf<ConfigListener>().parameter(0).toEqualTypeOf<DeepReadonly<A11yConfig>>();
     expectTypeOf<{ ui: { uiScale: number } }>().toExtend<DeepPartial<A11yConfig>>();
+    expectTypeOf<SuperAble["pace"]>().toEqualTypeOf<PaceModule>();
+    expectTypeOf<SuperAble["audio"]>().toEqualTypeOf<AudioModule>();
+    expectTypeOf<AudioModule["getGain"]>().parameter(0).toEqualTypeOf<AudioChannel>();
+    expectTypeOf<AudioModule["emitCue"]>().parameter(0).toEqualTypeOf<AudioCueOptions>();
+    expectTypeOf<AudioCueOptions["category"]>().toEqualTypeOf<AudioCueCategory>();
   });
 
   it("reports the version from package.json", () => {

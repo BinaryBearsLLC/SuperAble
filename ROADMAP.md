@@ -38,9 +38,9 @@ No new accessibility features: make what exists reliable and easy to integrate.
 
 ## Milestone 2 — Pace & Audio Module (`sdk/src/pace-audio`)
 
-- [ ] `a11y.pace.getDelta(rawDelta)` slow-motion (`0.25x`–`1.0x`) and global pause (`isPaused()`, `togglePause()`).
-- [ ] 3 separate Web Audio volume controls (`master`, `sfx`, `music`) exposed via `getGain(channel)`.
-- [ ] HTML Overlay **Visual Sound Radar** (directional arrows/indicators for off-screen cues) + closed captions via `a11y.audio.emitCue()`.
+- [x] `a11y.pace.getDelta(rawDelta)` slow-motion (`0.25x`–`1.0x`) and global pause (`isPaused()`, `togglePause()`).
+- [x] 3 separate Web Audio volume controls (`master`, `sfx`, `music`) exposed via `getGain(channel)`.
+- [x] HTML Overlay **Visual Sound Radar** (directional arrows/indicators for off-screen cues) + closed captions via `a11y.audio.emitCue()`.
 - _Targets:_ deaf & hard-of-hearing players, auditory processing overload, slower motor/cognitive processing, fatigue.
 
 ---

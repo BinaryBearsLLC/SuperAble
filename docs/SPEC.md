@@ -44,7 +44,7 @@ export interface A11yConfig {
   paceAudio: {
     /** Simulation time scale (0.25 to 1.0). */
     gameSpeed: number;
-    /** Global pause state. */
+    /** Global pause state (never restored from storage: a reload always starts unpaused). */
     paused: boolean;
     /** Master gain multiplier (0.0 to 1.0). */
     masterVolume: number;
@@ -130,7 +130,7 @@ import { SuperAble } from "superable"; // ESM only; `three` (>=0.150) is a peer 
 
 The package exposes exactly one runtime export, `SuperAble`, plus these types:
 
-`SuperAbleOptions`, `A11yConfig`, `A11yPresetsConfig`, `A11yUiConfig`, `A11yPaceAudioConfig`, `A11yInputConfig`, `A11yVisualConfig`, `PresetId`, `MenuPosition`, `ColorblindMode`, `ConfigListener`, `DeepPartial`, `DeepReadonly`.
+`SuperAbleOptions`, `A11yConfig`, `A11yPresetsConfig`, `A11yUiConfig`, `A11yPaceAudioConfig`, `A11yInputConfig`, `A11yVisualConfig`, `PresetId`, `MenuPosition`, `ColorblindMode`, `ConfigListener`, `DeepPartial`, `DeepReadonly`, `PaceModule`, `AudioModule`, `AudioChannel`, `AudioCueCategory`, `AudioCueOptions`.
 
 Everything else in the package is internal and may change without notice. Adding or removing an export is an API change: update this section and the guard test `sdk/test/unit/public-api.test.ts` together.
 
@@ -187,6 +187,10 @@ export class SuperAble {
   readonly scene: Scene;
   readonly camera: Camera;
   readonly container: HTMLElement | undefined;
+  /** Slow motion and global pause (Milestone 2). */
+  readonly pace: PaceModule;
+  /** Volume channels, captions and sound radar (Milestone 2). */
+  readonly audio: AudioModule;
 
   constructor(options: SuperAbleOptions);
 
@@ -204,12 +208,10 @@ export class SuperAble {
   toggleMenu(): void;
   isMenuOpen(): boolean;
 
-  /** Removes the overlay and every listener the SDK added (from Milestone 2: also GPU/Web Audio resources). */
+  /** Removes the overlay (menu, captions, radar) and every listener the SDK added (from Milestone 4: also GPU resources). */
   dispose(): void;
 
   // Planned, not implemented yet:
-  // readonly pace: PaceModule;     // Milestone 2
-  // readonly audio: AudioModule;   // Milestone 2
   // readonly input: InputModule;   // Milestones 3A–3C
   // readonly visual: VisualModule; // Milestone 4
   // render(): void;                // Milestone 4: renders through the visual pipeline (standalone mode)
@@ -222,7 +224,54 @@ export class SuperAble {
 
 ---
 
-### Module APIs (Planned: Milestones 2–4, not implemented yet)
+### Pace & Audio Modules (Milestone 2)
+
+#### Pace Module (`a11y.pace`)
+
+Integration: run the game simulation on `a11y.pace.getDelta(rawDelta)` instead of the raw frame delta. The player picks the speed (25–100%) and can pause from the menu.
+
+```ts
+export interface PaceModule {
+  /** Scales raw frame delta by gameSpeed (0.25–1.0), returning 0 when paused. */
+  getDelta(rawDelta: number): number;
+
+  /** Returns true when global pause is active. */
+  isPaused(): boolean;
+
+  /** Toggles global pause state. */
+  togglePause(): boolean;
+}
+```
+
+#### Audio Module (`a11y.audio`)
+
+Integration: call `emitCue()` whenever the game plays a meaningful sound, and multiply the game's own gains by `getGain(channel)`. Cues are drawn only when the player turned on captions or the sound radar (the `noAudio` preset turns on both): a caption at the bottom centre with the sound's direction (`left`, `right`, `ahead`, `behind`, relative to the camera), and a marker on a ring around the screen centre pointing at the source. Captions last 4 s (at most 3 on screen), radar markers 3 s; the same label and category again replaces the previous one. Both live in the SDK's Shadow DOM, follow the menu size and readable-font settings, and are `aria-hidden` (visual equivalents of sounds).
+
+```ts
+export type AudioChannel = "master" | "sfx" | "music";
+export type AudioCueCategory = "danger" | "interaction" | "environment" | "dialogue";
+
+export interface AudioCueOptions {
+  /** Short caption text describing the sound (e.g., "Alarm beep"). */
+  label: string;
+  /** World-space position of the sound source for directional radar calculation. */
+  position: { readonly x: number; readonly y: number; readonly z: number };
+  /** Semantic category used for radar styling and filtering. */
+  category: AudioCueCategory;
+}
+
+export interface AudioModule {
+  /** Emit a spatial audio cue to drive the Visual Sound Radar and closed captions overlay. */
+  emitCue(cue: AudioCueOptions): void;
+
+  /** Returns the effective gain (0.0–1.0) for a given channel (combining master * channel). */
+  getGain(channel: AudioChannel): number;
+}
+```
+
+---
+
+### Module APIs (Planned: Milestones 3–4, not implemented yet)
 
 #### Input Module (`a11y.input`)
 
@@ -278,45 +327,6 @@ export interface VisualModule {
 
   /** Returns true when reduceMotion is active (via user config or OS prefers-reduced-motion). */
   shouldReduceMotion(): boolean;
-}
-```
-
-#### Pace Module (`a11y.pace`)
-
-```ts
-export interface PaceModule {
-  /** Scales raw frame delta by gameSpeed (0.25–1.0), returning 0 when paused. */
-  getDelta(rawDelta: number): number;
-
-  /** Returns true when global pause is active. */
-  isPaused(): boolean;
-
-  /** Toggles global pause state. */
-  togglePause(): boolean;
-}
-```
-
-#### Audio Module (`a11y.audio`)
-
-```ts
-export type AudioChannel = "master" | "sfx" | "music";
-export type AudioCueCategory = "danger" | "interaction" | "environment" | "dialogue";
-
-export interface AudioCueOptions {
-  /** Short caption text describing the sound (e.g., "Alarm beep"). */
-  label: string;
-  /** World-space position of the sound source for directional radar calculation. */
-  position: { x: number; y: number; z: number };
-  /** Semantic category used for radar styling and filtering. */
-  category: AudioCueCategory;
-}
-
-export interface AudioModule {
-  /** Emit a spatial audio cue to drive the Visual Sound Radar and closed captions overlay. */
-  emitCue(cue: AudioCueOptions): void;
-
-  /** Returns the effective gain (0.0–1.0) for a given channel (combining master * channel). */
-  getGain(channel: AudioChannel): number;
 }
 ```
 

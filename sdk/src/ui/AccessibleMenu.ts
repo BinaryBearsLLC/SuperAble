@@ -1,6 +1,6 @@
 import { MENU_POSITIONS, PRESET_DEFINITIONS } from "../core/defaults.js";
 import type { ConfigStore } from "../core/store.js";
-import type { A11yConfig, DeepReadonly, MenuPosition, PresetId } from "../core/types.js";
+import type { A11yConfig, DeepPartial, DeepReadonly } from "../core/types.js";
 import { matchesShortcut, parseShortcut } from "./shortcut.js";
 import type { KeyShortcut } from "./shortcut.js";
 import { MENU_STYLES } from "./styles.js";
@@ -77,7 +77,13 @@ function radio(
 }
 
 /** Menu size choices, as `uiScale` values. */
-const MENU_SIZES = [1, 1.25, 1.5, 1.75, 2] as const;
+const MENU_SIZES = [1, 1.25, 1.5, 1.75, 2];
+/** Game speed choices, as `gameSpeed` values. */
+const GAME_SPEEDS = [0.25, 0.5, 0.75, 1];
+
+type Config = DeepReadonly<A11yConfig>;
+
+const percent = (value: number): string => `${Math.round(value * 100)}%`;
 
 export class AccessibleMenu {
   private readonly store: ConfigStore;
@@ -88,11 +94,11 @@ export class AccessibleMenu {
   private readonly backdropEl: HTMLDivElement;
   private readonly panelEl: HTMLElement;
   private readonly closeBtn: HTMLButtonElement;
-  private readonly readableSwitch: HTMLButtonElement;
   private readonly statusEl: HTMLParagraphElement;
-  private readonly presetSwitches = new Map<PresetId, HTMLButtonElement>();
-  private readonly sizeInputs = new Map<number, HTMLInputElement>();
-  private readonly positionInputs = new Map<MenuPosition, HTMLInputElement>();
+  /** Every control and how to read its current value from the config. */
+  private readonly switches: Array<[HTMLButtonElement, (config: Config) => boolean]> = [];
+  private readonly radios: Array<[HTMLInputElement, (config: Config) => boolean]> = [];
+  private readonly sliders: Array<[HTMLInputElement, HTMLElement, (config: Config) => number]> = [];
   private readonly unsubscribe: () => void;
   private readonly shortcut: KeyShortcut | null;
 
@@ -253,44 +259,94 @@ export class AccessibleMenu {
     const presets = this.section("sa-presets-title", "Presets", "Combine as many as you need.");
     const presetGroup = el("div", "sa-group");
     for (const preset of PRESET_DEFINITIONS) {
-      const toggle = this.switchRow(`sa-preset-${preset.id}`, preset.label, preset.description);
-      toggle.addEventListener("click", () => {
-        this.store.togglePreset(preset.id, !this.store.get().presets[preset.id]);
-      });
-      this.presetSwitches.set(preset.id, toggle);
-      presetGroup.appendChild(toggle);
+      presetGroup.appendChild(
+        this.switchRow(
+          `sa-preset-${preset.id}`,
+          preset.label,
+          preset.description,
+          (config) => config.presets[preset.id],
+          () => {
+            this.store.togglePreset(preset.id);
+          }
+        )
+      );
     }
     presets.appendChild(presetGroup);
+
+    // Sound: what the game's audio cues look like, and how loud each channel is
+    const sound = this.section("sa-sound-title", "Sound");
+    const soundGroup = el("div", "sa-group");
+    soundGroup.append(
+      this.switchRow(
+        "sa-captions",
+        "Captions",
+        "Shows sounds as text at the bottom of the screen.",
+        (config) => config.paceAudio.captionsEnabled,
+        () => {
+          this.flip(({ paceAudio }) => ({
+            paceAudio: { captionsEnabled: !paceAudio.captionsEnabled },
+          }));
+        }
+      ),
+      this.switchRow(
+        "sa-radar",
+        "Sound radar",
+        "Markers around the middle of the screen point to each sound.",
+        (config) => config.paceAudio.soundRadarEnabled,
+        () => {
+          this.flip(({ paceAudio }) => ({
+            paceAudio: { soundRadarEnabled: !paceAudio.soundRadarEnabled },
+          }));
+        }
+      ),
+      this.sliderRow(
+        "sa-volume-master",
+        "All sound",
+        (config) => config.paceAudio.masterVolume,
+        (masterVolume) => ({ paceAudio: { masterVolume } })
+      ),
+      this.sliderRow(
+        "sa-volume-sfx",
+        "Effects",
+        (config) => config.paceAudio.sfxVolume,
+        (sfxVolume) => ({ paceAudio: { sfxVolume } })
+      ),
+      this.sliderRow(
+        "sa-volume-music",
+        "Music",
+        (config) => config.paceAudio.musicVolume,
+        (musicVolume) => ({ paceAudio: { musicVolume } })
+      )
+    );
+    sound.appendChild(soundGroup);
+
+    // Game: slow motion and pause
+    const game = this.section("sa-game-title", "Game");
+    const gameGroup = el("div", "sa-group");
+    gameGroup.append(
+      this.segmentsRow(
+        "sa-speed",
+        "Speed",
+        "Slows the whole game so you have more time to react.",
+        GAME_SPEEDS,
+        (config) => config.paceAudio.gameSpeed,
+        (gameSpeed) => ({ paceAudio: { gameSpeed } })
+      ),
+      this.switchRow(
+        "sa-pause",
+        "Pause game",
+        "Stops the game until you turn this off.",
+        (config) => config.paceAudio.paused,
+        () => {
+          this.flip(({ paceAudio }) => ({ paceAudio: { paused: !paceAudio.paused } }));
+        }
+      )
+    );
+    game.appendChild(gameGroup);
 
     // Display: how the menu itself looks
     const display = this.section("sa-display-title", "Display");
     const displayGroup = el("div", "sa-group");
-
-    const sizeField = el("div", "sa-field");
-    const sizeLabel = el("div", "sa-field-name", "Menu size");
-    sizeLabel.id = "sa-size-label";
-    const sizes = el("div", "sa-segments");
-    sizes.setAttribute("role", "radiogroup");
-    sizes.setAttribute("aria-labelledby", sizeLabel.id);
-    for (const size of MENU_SIZES) {
-      const { option, input } = radio("sa-size", String(size), "sa-segment");
-      option.appendChild(el("span", "sa-segment-face", `${Math.round(size * 100)}%`));
-      input.addEventListener("change", () => {
-        this.store.update({ ui: { uiScale: size } });
-      });
-      this.sizeInputs.set(size, input);
-      sizes.appendChild(option);
-    }
-    sizeField.append(sizeLabel, sizes);
-
-    this.readableSwitch = this.switchRow(
-      "sa-font",
-      "Readable font",
-      "Wider spacing and letters that are easier to tell apart."
-    );
-    this.readableSwitch.addEventListener("click", () => {
-      this.store.update({ ui: { readableFont: !this.store.get().ui.readableFont } });
-    });
 
     const positionField = el("div", "sa-field sa-field-inline");
     const positionText = el("div", "sa-field-text");
@@ -311,15 +367,34 @@ export class AccessibleMenu {
       input.addEventListener("change", () => {
         this.store.update({ ui: { menuPosition: pos.value } });
       });
-      this.positionInputs.set(pos.value, input);
+      this.radios.push([input, (config) => config.ui.menuPosition === pos.value]);
       corners.appendChild(option);
     }
     positionField.append(positionText, corners);
 
-    displayGroup.append(sizeField, this.readableSwitch, positionField);
+    displayGroup.append(
+      this.segmentsRow(
+        "sa-size",
+        "Menu size",
+        null,
+        MENU_SIZES,
+        (config) => config.ui.uiScale,
+        (uiScale) => ({ ui: { uiScale } })
+      ),
+      this.switchRow(
+        "sa-font",
+        "Readable font",
+        "Wider spacing and letters that are easier to tell apart.",
+        (config) => config.ui.readableFont,
+        () => {
+          this.flip(({ ui }) => ({ ui: { readableFont: !ui.readableFont } }));
+        }
+      ),
+      positionField
+    );
     display.appendChild(displayGroup);
 
-    body.append(presets, display);
+    body.append(presets, sound, game, display);
 
     // Footer: reset, version, and a screen-reader-only status line
     const footer = el("footer", "sa-footer");
@@ -421,18 +496,29 @@ export class AccessibleMenu {
     for (const pos of MENU_POSITIONS) {
       this.rootEl.classList.toggle(`pos-${pos.value}`, config.ui.menuPosition === pos.value);
     }
-    for (const [value, input] of this.positionInputs) {
-      input.checked = config.ui.menuPosition === value;
+    for (const [toggle, read] of this.switches) {
+      toggle.setAttribute("aria-checked", String(read(config)));
     }
-    // A size set through the API between two choices leaves none selected.
-    for (const [size, input] of this.sizeInputs) {
-      input.checked = Math.abs(config.ui.uiScale - size) < 0.001;
+    for (const [input, read] of this.radios) {
+      input.checked = read(config);
     }
+    for (const [input, value, read] of this.sliders) {
+      const current = read(config);
+      input.value = String(current);
+      input.setAttribute("aria-valuetext", percent(current));
+      input.style.setProperty("--sa-fill", percent(current));
+      value.textContent = percent(current);
+    }
+  }
 
-    this.readableSwitch.setAttribute("aria-checked", String(config.ui.readableFont));
-    for (const [id, toggle] of this.presetSwitches) {
-      toggle.setAttribute("aria-checked", String(config.presets[id]));
-    }
+  /** Mounts a full-screen layer under the menu (same scale and font settings), with its CSS. */
+  public mountLayer(className: string, css: string): HTMLDivElement {
+    const style = document.createElement("style");
+    style.textContent = css;
+    this.shadow.insertBefore(style, this.rootEl);
+    const layer = el("div", className);
+    this.rootEl.prepend(layer);
+    return layer;
   }
 
   private section(id: string, title: string, hint?: string): HTMLElement {
@@ -449,23 +535,102 @@ export class AccessibleMenu {
     return section;
   }
 
+  /** Applies a patch computed from the current config (for on/off flips). */
+  private flip(patch: (config: Config) => DeepPartial<A11yConfig>): void {
+    this.store.update(patch(this.store.get()));
+  }
+
+  private fieldText(id: string, label: string, hint: string | null): HTMLElement {
+    const text = el("span", "sa-field-text");
+    const name = el("span", "sa-field-name", label);
+    name.id = id;
+    text.appendChild(name);
+    if (hint) {
+      const description = el("span", "sa-field-hint", hint);
+      description.id = `${id}-hint`;
+      text.appendChild(description);
+    }
+    return text;
+  }
+
   /** A whole row that is one big on/off switch: name, one-line explanation, switch. */
-  private switchRow(id: string, label: string, hint: string): HTMLButtonElement {
+  private switchRow(
+    id: string,
+    label: string,
+    hint: string,
+    read: (config: Config) => boolean,
+    onToggle: () => void
+  ): HTMLButtonElement {
     const row = button("sa-switch-row");
     row.setAttribute("role", "switch");
     row.setAttribute("aria-checked", "false");
     row.setAttribute("aria-labelledby", id);
     row.setAttribute("aria-describedby", `${id}-hint`);
-    const text = el("span", "sa-field-text");
-    const name = el("span", "sa-field-name", label);
-    name.id = id;
-    const description = el("span", "sa-field-hint", hint);
-    description.id = `${id}-hint`;
-    text.append(name, description);
     const track = el("span", "sa-switch");
     track.setAttribute("aria-hidden", "true");
-    row.append(text, track);
+    row.append(this.fieldText(id, label, hint), track);
+    row.addEventListener("click", onToggle);
+    this.switches.push([row, read]);
     return row;
+  }
+
+  /** A row of equal choices (native radios), e.g. 25% / 50% / 75% / 100%. */
+  private segmentsRow(
+    id: string,
+    label: string,
+    hint: string | null,
+    values: readonly number[],
+    read: (config: Config) => number,
+    patch: (value: number) => DeepPartial<A11yConfig>
+  ): HTMLElement {
+    const field = el("div", "sa-field");
+    const group = el("div", "sa-segments");
+    group.setAttribute("role", "radiogroup");
+    group.setAttribute("aria-labelledby", id);
+    if (hint) {
+      group.setAttribute("aria-describedby", `${id}-hint`);
+    }
+    for (const value of values) {
+      const { option, input } = radio(id, String(value), "sa-segment");
+      option.appendChild(el("span", "sa-segment-face", percent(value)));
+      input.addEventListener("change", () => {
+        this.store.update(patch(value));
+      });
+      // A value set through the API between two choices leaves none selected.
+      this.radios.push([input, (config) => Math.abs(read(config) - value) < 0.001]);
+      group.appendChild(option);
+    }
+    field.append(this.fieldText(id, label, hint), group);
+    return field;
+  }
+
+  /** A labelled 0–100% slider (native range: arrow keys come from the browser). */
+  private sliderRow(
+    id: string,
+    label: string,
+    read: (config: Config) => number,
+    patch: (value: number) => DeepPartial<A11yConfig>
+  ): HTMLElement {
+    const field = el("div", "sa-field sa-field-slider");
+    const head = el("div", "sa-field-head");
+    const name = el("label", "sa-field-name", label);
+    name.htmlFor = id;
+    const value = el("span", "sa-field-value", "100%");
+    // Visual only: the slider's aria-valuetext already speaks the value.
+    value.setAttribute("aria-hidden", "true");
+    head.append(name, value);
+    const input = el("input", "sa-range");
+    input.id = id;
+    input.type = "range";
+    input.min = "0";
+    input.max = "1";
+    input.step = "0.05";
+    input.addEventListener("input", () => {
+      this.store.update(patch(Number.parseFloat(input.value)));
+    });
+    this.sliders.push([input, value, read]);
+    field.append(head, input);
+    return field;
   }
 
   private isFromMenu(event: Event): boolean {

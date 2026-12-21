@@ -322,6 +322,8 @@ export class ConfigStore {
       }
       const parsed: unknown = JSON.parse(raw);
       const config = sanitizeConfig(parsed, defaults);
+      // A pause belongs to one play session: the game never starts frozen after a reload.
+      config.paceAudio.paused = false;
       const backups = sanitizeBackups(
         isPlainObject(parsed) ? parsed[BACKUPS_FIELD] : undefined,
         config

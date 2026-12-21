@@ -7,6 +7,8 @@ export interface Problem {
   fix: string;
   /** Roadmap milestone that ships the fix. */
   milestone: string;
+  /** The fix is in this build: try it from the Accessibility menu. */
+  ready?: boolean;
   /** Optional button that triggers the problem on demand. */
   trigger?: "flash" | "beep";
 }
@@ -36,7 +38,15 @@ export const PROBLEMS: ReadonlyArray<Problem> = [
     impact: "Deaf and hard-of-hearing players miss the direction cue.",
     fix: "Captions and sound radar (No sound preset)",
     milestone: "2",
+    ready: true,
     trigger: "beep",
+  },
+  {
+    title: "Fast-moving enemy",
+    impact: "Hard to follow with slower reactions or limited motor control.",
+    fix: "Game speed and pause (Game section of the menu)",
+    milestone: "2",
+    ready: true,
   },
   {
     title: "Hold Shift to sprint",

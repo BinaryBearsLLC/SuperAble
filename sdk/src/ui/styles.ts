@@ -385,6 +385,72 @@ p {
   flex: 1 1 calc(150 * var(--sa-u));
 }
 
+/* Volume sliders: label and value on one line, a thick track with a big thumb below. */
+.sa-field-slider {
+  gap: calc(8 * var(--sa-u));
+}
+
+.sa-field-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: calc(12 * var(--sa-u));
+}
+
+.sa-field-value {
+  color: var(--sa-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.sa-range {
+  width: 100%;
+  height: calc(32 * var(--sa-u));
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+  appearance: none;
+}
+
+.sa-range::-webkit-slider-runnable-track {
+  height: calc(8 * var(--sa-u));
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    var(--sa-signal) var(--sa-fill, 0%),
+    var(--sa-line) var(--sa-fill, 0%)
+  );
+}
+
+.sa-range::-moz-range-track {
+  height: calc(8 * var(--sa-u));
+  border-radius: 999px;
+  background: var(--sa-line);
+}
+
+.sa-range::-moz-range-progress {
+  height: calc(8 * var(--sa-u));
+  border-radius: 999px;
+  background: var(--sa-signal);
+}
+
+.sa-range::-webkit-slider-thumb {
+  width: calc(26 * var(--sa-u));
+  height: calc(26 * var(--sa-u));
+  margin-top: calc(-9 * var(--sa-u));
+  border: calc(3 * var(--sa-u)) solid var(--sa-bg);
+  border-radius: 50%;
+  background: var(--sa-signal);
+  appearance: none;
+}
+
+.sa-range::-moz-range-thumb {
+  width: calc(20 * var(--sa-u));
+  height: calc(20 * var(--sa-u));
+  border: calc(3 * var(--sa-u)) solid var(--sa-bg);
+  border-radius: 50%;
+  background: var(--sa-signal);
+}
+
 /* Dividers between the rows of a group (after the row rules, so they win). */
 .sa-group > :not(:first-child) {
   border-top: 1px solid var(--sa-line);
@@ -531,6 +597,12 @@ p {
 .sa-switch-row:focus-visible {
   outline: calc(3 * var(--sa-u)) solid #ffffff;
   outline-offset: calc(-3 * var(--sa-u));
+}
+
+.sa-range:focus-visible {
+  outline: calc(3 * var(--sa-u)) solid #ffffff;
+  outline-offset: calc(2 * var(--sa-u));
+  border-radius: calc(8 * var(--sa-u));
 }
 
 .sa-native:focus-visible + .sa-corner-mark {

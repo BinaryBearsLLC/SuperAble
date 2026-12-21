@@ -372,6 +372,12 @@ body.is-playing .pause {
   white-space: nowrap;
 }
 
+.tag-ready {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: #ffffff;
+}
+
 /* Player settings */
 
 #settings-readout {
