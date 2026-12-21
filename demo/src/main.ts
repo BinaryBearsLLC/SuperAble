@@ -11,12 +11,7 @@ const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x87b4d4);
 scene.fog = new THREE.Fog(0x87b4d4, 25, 85);
 
-const camera = new THREE.PerspectiveCamera(
-  75,
-  window.innerWidth / window.innerHeight,
-  0.1,
-  150
-);
+const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 150);
 camera.rotation.order = "YXZ";
 
 // --- SuperAble SDK Integration ---
@@ -107,7 +102,8 @@ const flashOverlayEl = document.getElementById("flash-overlay");
 
 function requestPointerLock(): void {
   ensureAudioContext();
-  renderer.domElement.requestPointerLock();
+  // Rejects when the lock is refused (e.g. clicking again right after Esc): nothing to do.
+  void Promise.resolve(renderer.domElement.requestPointerLock()).catch(() => undefined);
 }
 
 promptEl?.addEventListener("click", requestPointerLock);
@@ -216,14 +212,8 @@ function animate(): void {
     const isSprinting = keys.has("ShiftLeft") || keys.has("ShiftRight");
     const speed = isSprinting ? SPRINT_SPEED : WALK_SPEED;
     playerPosition.addScaledVector(moveDir, speed * delta);
-    playerPosition.x = Math.max(
-      -ARENA_HALF_SIZE,
-      Math.min(ARENA_HALF_SIZE, playerPosition.x)
-    );
-    playerPosition.z = Math.max(
-      -ARENA_HALF_SIZE,
-      Math.min(ARENA_HALF_SIZE, playerPosition.z)
-    );
+    playerPosition.x = Math.max(-ARENA_HALF_SIZE, Math.min(ARENA_HALF_SIZE, playerPosition.x));
+    playerPosition.z = Math.max(-ARENA_HALF_SIZE, Math.min(ARENA_HALF_SIZE, playerPosition.z));
   }
 
   // Update jump & gravity
@@ -283,11 +273,7 @@ function animate(): void {
   }
 
   // Apply camera transform
-  camera.position.set(
-    playerPosition.x + shakeX,
-    playerPosition.y + shakeY,
-    playerPosition.z
-  );
+  camera.position.set(playerPosition.x + shakeX, playerPosition.y + shakeY, playerPosition.z);
   camera.rotation.set(pitch, yaw, shakeRoll);
 
   renderer.render(scene, camera);

@@ -2,20 +2,36 @@
   "name": "superable-monorepo",
   "private": true,
   "license": "MIT",
+  "type": "module",
   "workspaces": [
     "sdk",
     "demo"
   ],
   "scripts": {
-    "build": "npm run build --workspace=sdk && npm run build --workspace=demo",
+    "dev": "npm run build:sdk && concurrently --kill-others --names sdk,demo --prefix-colors cyan,magenta \"npm run dev --workspace=sdk\" \"npm run dev --workspace=demo\"",
+    "build": "npm run build:sdk && npm run build:demo",
     "build:sdk": "npm run build --workspace=sdk",
     "build:demo": "npm run build --workspace=demo",
-    "typecheck": "npm run typecheck --workspace=sdk && npm run typecheck --workspace=demo",
+    "typecheck": "npm run typecheck:sdk && npm run typecheck:demo",
     "typecheck:sdk": "npm run typecheck --workspace=sdk",
-    "typecheck:demo": "npm run typecheck --workspace=demo",
-    "dev": "npm run dev --workspace=demo"
+    "typecheck:demo": "npm run build:sdk && npm run typecheck --workspace=demo",
+    "lint": "npm run build:sdk && eslint .",
+    "lint:fix": "npm run build:sdk && eslint . --fix",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "npm run test --workspace=sdk",
+    "test:watch": "npm run test:watch --workspace=sdk",
+    "test:e2e": "npm run build && playwright test",
+    "check": "npm run format:check && npm run lint && npm run typecheck && npm run test && npm run test:e2e"
   },
   "devDependencies": {
-    "typescript": "^5.7.3"
+    "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.63.0",
+    "concurrently": "^10.1.0",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.0",
+    "prettier": "^3.10.3",
+    "typescript": "^5.7.3",
+    "typescript-eslint": "^8.76.0"
   }
 }

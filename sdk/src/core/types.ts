@@ -1,20 +1,8 @@
-export type PresetId =
-  | "oneHand"
-  | "lowVision"
-  | "photosensitivity"
-  | "noAudio";
+export type PresetId = "oneHand" | "lowVision" | "photosensitivity" | "noAudio";
 
-export type MenuPosition =
-  | "top-left"
-  | "top-right"
-  | "bottom-left"
-  | "bottom-right";
+export type MenuPosition = "top-left" | "top-right" | "bottom-left" | "bottom-right";
 
-export type ColorblindMode =
-  | "none"
-  | "protanopia"
-  | "deuteranopia"
-  | "tritanopia";
+export type ColorblindMode = "none" | "protanopia" | "deuteranopia" | "tritanopia";
 
 export interface A11yPresetsConfig {
   oneHand: boolean;
@@ -101,18 +89,21 @@ export interface A11yConfig {
  * key set to `undefined` is removed from the map.
  */
 export type DeepPartial<T> = {
-  [K in keyof T]?: T[K] extends ReadonlyArray<infer E>
-    ? ReadonlyArray<E>
-    : T[K] extends object
-      ? DeepPartial<T[K]>
-      : T[K];
+  [K in keyof T]?:
+    | (T[K] extends ReadonlyArray<infer E>
+        ? ReadonlyArray<E>
+        : T[K] extends object
+          ? DeepPartial<T[K]>
+          : T[K])
+    | undefined;
 };
 
 /** Deeply read-only view. Config snapshots returned by the SDK are frozen at runtime. */
-export type DeepReadonly<T> = T extends ReadonlyArray<infer E>
-  ? ReadonlyArray<DeepReadonly<E>>
-  : T extends object
-    ? { readonly [K in keyof T]: DeepReadonly<T[K]> }
-    : T;
+export type DeepReadonly<T> =
+  T extends ReadonlyArray<infer E>
+    ? ReadonlyArray<DeepReadonly<E>>
+    : T extends object
+      ? { readonly [K in keyof T]: DeepReadonly<T[K]> }
+      : T;
 
 export type ConfigListener = (config: DeepReadonly<A11yConfig>) => void;

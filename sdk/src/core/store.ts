@@ -100,7 +100,7 @@ function sanitizeBackups(raw: unknown, config: DeepReadonly<A11yConfig>): Preset
         entry.path.every((part) => typeof part === "string") &&
         allowedPaths.has(entry.path.join("."))
       ) {
-        valid.push({ path: entry.path as string[], before: entry.before, applied: entry.applied });
+        valid.push({ path: entry.path, before: entry.before, applied: entry.applied });
       }
     }
     result[id] = valid;
@@ -202,9 +202,7 @@ function sanitizeConfig(raw: unknown, base: DeepReadonly<A11yConfig>): A11yConfi
       next.input.eyeGazeMode = inp.eyeGazeMode;
     }
     if (typeof inp.dwellTimeMs === "number") {
-      next.input.dwellTimeMs = Math.round(
-        clamp(inp.dwellTimeMs, 300, 800, next.input.dwellTimeMs)
-      );
+      next.input.dwellTimeMs = Math.round(clamp(inp.dwellTimeMs, 300, 800, next.input.dwellTimeMs));
     }
     if (typeof inp.webcamHeadTrackingEnabled === "boolean") {
       next.input.webcamHeadTrackingEnabled = inp.webcamHeadTrackingEnabled;

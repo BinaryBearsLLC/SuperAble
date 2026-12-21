@@ -41,12 +41,15 @@ See [`docs/SPEC.md`](./docs/SPEC.md) for the complete target API (`input`, `visu
 
 ## Local Development
 
+Requires Node.js 22 (see `.nvmrc`).
+
 ```bash
 npm install
-npm run build      # Builds sdk/ (tsup ESM + .d.ts) then demo/ (Vite)
-npm run typecheck  # Typechecks both sdk/ and demo/
-npm run dev        # Launches the hostile 3D test demo in Vite
+npm run dev        # Hostile demo at http://localhost:5173 — the SDK is rebuilt live on every change
+npm run check      # Everything CI runs: format, lint, typecheck, unit + browser tests, build
 ```
+
+Individual steps: `npm run format` / `format:check`, `npm run lint` / `lint:fix`, `npm run typecheck`, `npm test` (Vitest unit tests), `npm run test:e2e` (Playwright browser tests; run `npx playwright install chromium` once), `npm run build`.
 
 ---
 
@@ -56,15 +59,15 @@ SuperAble relies on open W3C Web standards (`Web Gamepad API`, Pointer/Mouse eve
 
 We are transparent about what is designed around standard Web APIs versus what has been verified on physical hardware — **hardware testers and community reports are warmly welcome!**
 
-| Assistive Device | Browser Integration Path | Status |
-| --- | --- | --- |
-| **Xbox Adaptive Controller + Logitech Adaptive Gaming Kit** | Standard `Web Gamepad API` (custom deadzone, sensitivity, remapping, One-Switch) | Architecturally compatible (Web API) — *Physically tested: testers welcome* |
-| **Tobii Dynavox PCEye / TD Control** | OS pointer emulation + Eye-Gaze Mode (no Pointer Lock, edge camera look, Dwell-to-Click 300–800ms) | Architecturally compatible (Web API) — *Physically tested: testers welcome* |
-| **QuadStick FPS** | Standard `Web Gamepad API` / HID joystick & buttons (deadzone, sensitivity, remapping) | Architecturally compatible (Web API) — *Physically tested: testers welcome* |
-| **8BitDo Lite SE** | Standard `Web Gamepad API` (low-force buttons, deadzone & sensitivity curves) | Architecturally compatible (Web API) — *Physically tested: testers welcome* |
-| **PlayStation Access Controller** | Standard `Web Gamepad API` (remappable buttons, deadzone, One-Switch) | Architecturally compatible (Web API) — *Physically tested: testers welcome* |
-| **GlassOuse (Head-Mouse & Bite/Puff Switches)** | OS pointer + click / single-switch input (Eye-Gaze Mode, Dwell-to-Click, One-Switch) | Architecturally compatible (Web API) — *Physically tested: testers welcome* |
-| **Standard Webcam (Head-Tracking)** | WebRTC `getUserMedia` + lazy-loaded `@mediapipe/tasks-vision` Face Landmarker (Milestone 3C) | Architecturally compatible (Web API) — *Physically tested: testers welcome* |
+| Assistive Device                                            | Browser Integration Path                                                                           | Status                                                                      |
+| ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| **Xbox Adaptive Controller + Logitech Adaptive Gaming Kit** | Standard `Web Gamepad API` (custom deadzone, sensitivity, remapping, One-Switch)                   | Architecturally compatible (Web API) — _Physically tested: testers welcome_ |
+| **Tobii Dynavox PCEye / TD Control**                        | OS pointer emulation + Eye-Gaze Mode (no Pointer Lock, edge camera look, Dwell-to-Click 300–800ms) | Architecturally compatible (Web API) — _Physically tested: testers welcome_ |
+| **QuadStick FPS**                                           | Standard `Web Gamepad API` / HID joystick & buttons (deadzone, sensitivity, remapping)             | Architecturally compatible (Web API) — _Physically tested: testers welcome_ |
+| **8BitDo Lite SE**                                          | Standard `Web Gamepad API` (low-force buttons, deadzone & sensitivity curves)                      | Architecturally compatible (Web API) — _Physically tested: testers welcome_ |
+| **PlayStation Access Controller**                           | Standard `Web Gamepad API` (remappable buttons, deadzone, One-Switch)                              | Architecturally compatible (Web API) — _Physically tested: testers welcome_ |
+| **GlassOuse (Head-Mouse & Bite/Puff Switches)**             | OS pointer + click / single-switch input (Eye-Gaze Mode, Dwell-to-Click, One-Switch)               | Architecturally compatible (Web API) — _Physically tested: testers welcome_ |
+| **Standard Webcam (Head-Tracking)**                         | WebRTC `getUserMedia` + lazy-loaded `@mediapipe/tasks-vision` Face Landmarker (Milestone 3C)       | Architecturally compatible (Web API) — _Physically tested: testers welcome_ |
 
 ---
 

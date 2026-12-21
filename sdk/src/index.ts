@@ -15,7 +15,8 @@ import type {
   MenuPosition,
   PresetId,
 } from "./core/types.js";
-import { AccessibleMenu, DEFAULT_MENU_SHORTCUT } from "./ui/AccessibleMenu.js";
+import { AccessibleMenu } from "./ui/AccessibleMenu.js";
+import { DEFAULT_MENU_SHORTCUT } from "./ui/shortcut.js";
 
 export interface SuperAbleOptions {
   renderer: WebGLRenderer;

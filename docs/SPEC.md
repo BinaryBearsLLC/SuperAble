@@ -15,23 +15,11 @@ superable_config_v1
 ### TypeScript Definition
 
 ```ts
-export type PresetId =
-  | "oneHand"
-  | "lowVision"
-  | "photosensitivity"
-  | "noAudio";
+export type PresetId = "oneHand" | "lowVision" | "photosensitivity" | "noAudio";
 
-export type MenuPosition =
-  | "top-left"
-  | "top-right"
-  | "bottom-left"
-  | "bottom-right";
+export type MenuPosition = "top-left" | "top-right" | "bottom-left" | "bottom-right";
 
-export type ColorblindMode =
-  | "none"
-  | "protanopia"
-  | "deuteranopia"
-  | "tritanopia";
+export type ColorblindMode = "none" | "protanopia" | "deuteranopia" | "tritanopia";
 
 export interface A11yConfig {
   /** Active quick-access presets (applying a preset updates the underlying settings below). */
@@ -114,12 +102,12 @@ export interface A11yConfig {
 
 ### Default Presets Mapping
 
-| Preset | Key Settings Applied |
-| --- | --- |
-| `oneHand` | Enables `holdToToggle` for sprint/crouch-style actions, enables `antiMashing`, offers one-handed key binding defaults |
-| `lowVision` | Sets `uiScale: 1.5`, `readableFont: true`, `highContrastOutline: true`, increases `contrast` |
-| `photosensitivity` | Enables `antiFlashEnabled: true`, `reduceMotion: true`, moderates `brightness` |
-| `noAudio` | Enables `soundRadarEnabled: true`, `captionsEnabled: true` |
+| Preset             | Key Settings Applied                                                                                                  |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------- |
+| `oneHand`          | Enables `holdToToggle` for sprint/crouch-style actions, enables `antiMashing`, offers one-handed key binding defaults |
+| `lowVision`        | Sets `uiScale: 1.5`, `readableFont: true`, `highContrastOutline: true`, increases `contrast`                          |
+| `photosensitivity` | Enables `antiFlashEnabled: true`, `reduceMotion: true`, moderates `brightness`                                        |
+| `noAudio`          | Enables `soundRadarEnabled: true`, `captionsEnabled: true`                                                            |
 
 Disabling a preset restores the values it replaced, except settings the user changed while it was on (their newer choice wins). The values to restore are persisted with the config (in a `_presetBackups` field of the same `localStorage` entry), so this also works after a reload.
 
