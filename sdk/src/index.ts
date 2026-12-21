@@ -17,7 +17,13 @@ import type {
   PresetInfo,
 } from "./core/types.js";
 import { InputAdapter } from "./input/input.js";
-import type { ActionDefinition, ActionInfo, InputModule } from "./input/types.js";
+import type {
+  ActionDefinition,
+  ActionInfo,
+  DwellState,
+  InputModule,
+  OnScreenActions,
+} from "./input/types.js";
 import { AudioCues } from "./pace-audio/audio.js";
 import { Pace } from "./pace-audio/pace.js";
 import type {
@@ -66,7 +72,10 @@ export class SuperAble {
   public readonly pace: PaceModule;
   /** Volume channels, captions and sound radar: report sounds with `audio.emitCue()`. */
   public readonly audio: AudioModule;
-  /** Game actions with remapping, hold-to-toggle and anti-mashing: `input.defineActions()`. */
+  /**
+   * Game actions on keyboard and gamepad, with remapping, hold-to-toggle, anti-mashing,
+   * one-switch scanning and eye-gaze mode: `input.defineActions()`.
+   */
   public readonly input: InputModule;
 
   private readonly store: ConfigStore;
@@ -96,7 +105,11 @@ export class SuperAble {
     this.pace = new Pace(this.store);
     this.cues = new AudioCues(this.store, camera);
     this.audio = this.cues;
-    this.inputAdapter = new InputAdapter(this.store);
+    // Eye-gaze mode measures the pointer against the game canvas.
+    this.inputAdapter = new InputAdapter(this.store, () => {
+      const canvas: unknown = (renderer as { domElement?: unknown } | null)?.domElement;
+      return typeof Element !== "undefined" && canvas instanceof Element ? canvas : null;
+    });
     this.input = this.inputAdapter;
 
     this.log("SDK initialized");
@@ -167,7 +180,9 @@ export type {
   AudioCueOptions,
   AudioModule,
   CueDirectionWord,
+  DwellState,
   InputModule,
+  OnScreenActions,
   PaceModule,
   A11yConfig,
   A11yInputConfig,

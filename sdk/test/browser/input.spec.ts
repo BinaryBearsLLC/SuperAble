@@ -1,0 +1,177 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { expect, test } from "@playwright/test";
+
+/**
+ * Real-browser checks of the input module on a fixture "game" page: eye-gaze mode with a real
+ * pointer and real controls (label activation, focus, layout), and gamepads through the
+ * browser's own `navigator.getGamepads`.
+ */
+
+const SDK_BUNDLE = fileURLToPath(new URL("../../dist/index.js", import.meta.url));
+const ORIGIN = "http://superable.test";
+
+const FIXTURE = `<!doctype html>
+<html>
+  <body style="margin: 0">
+    <canvas id="game" style="display: block; width: 1000px; height: 500px"></canvas>
+    <button id="fire" style="position: fixed; left: 900px; top: 400px; width: 90px; height: 90px">
+      Fire
+    </button>
+    <label id="option" style="position: fixed; left: 20px; top: 520px; display: block; width: 300px; height: 60px">
+      <span>Captions</span>
+      <input id="box" type="checkbox" />
+    </label>
+    <input id="name" type="text" style="position: fixed; left: 400px; top: 520px; width: 200px; height: 60px" />
+    <script type="module">
+      import { SuperAble } from "/superable.js";
+      window.clicks = 0;
+      document.getElementById("fire").addEventListener("click", () => { window.clicks += 1; });
+      const pad = {
+        connected: true,
+        mapping: "standard",
+        axes: [0, 0, 0, 0],
+        buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })),
+      };
+      window.pad = pad;
+      navigator.getGamepads = () => [pad];
+      window.sdk = new SuperAble({
+        renderer: { domElement: document.getElementById("game") },
+        scene: {},
+        camera: {},
+      });
+    </script>
+  </body>
+</html>`;
+
+interface FixtureInput {
+  defineActions(actions: unknown): void;
+  isActive(action: string): boolean;
+  isTriggered(action: string): boolean;
+  getAxis(axis: string): number;
+  getEdgeLook(): { x: number; y: number };
+  getDwell(): { target: Element; progress: number } | null;
+  isPointerLockAllowed(): boolean;
+}
+
+interface FixturePad {
+  axes: number[];
+  buttons: Array<{ pressed: boolean; value: number }>;
+}
+
+/** Runs in the page (page.evaluate serializes callbacks, so no outer variables). */
+type FixtureWindow = Window & {
+  sdk: { updateConfig(patch: unknown): void; input: FixtureInput };
+  pad: FixturePad;
+  clicks: number;
+};
+
+test.beforeEach(async ({ page }) => {
+  await page.route(`${ORIGIN}/**`, (route) => {
+    const { pathname } = new URL(route.request().url());
+    return pathname === "/superable.js"
+      ? route.fulfill({ contentType: "text/javascript", body: readFileSync(SDK_BUNDLE) })
+      : route.fulfill({ contentType: "text/html", body: FIXTURE });
+  });
+  await page.goto(`${ORIGIN}/`);
+  await page.waitForFunction(() => "sdk" in window);
+});
+
+test.describe("eye-gaze mode", () => {
+  test.beforeEach(async ({ page }) => {
+    await page.evaluate(() => {
+      (window as unknown as FixtureWindow).sdk.updateConfig({
+        input: { eyeGazeMode: true, dwellTimeMs: 300 },
+      });
+    });
+  });
+
+  const edgeLook = (): { x: number; y: number } =>
+    (window as unknown as FixtureWindow).sdk.input.getEdgeLook();
+
+  test("the pointer turns the camera from the edges of the canvas only", async ({ page }) => {
+    expect(
+      await page.evaluate(() =>
+        (window as unknown as FixtureWindow).sdk.input.isPointerLockAllowed()
+      )
+    ).toBe(false);
+
+    await page.mouse.move(500, 250);
+    expect(await page.evaluate(edgeLook)).toEqual({ x: 0, y: 0 });
+
+    // 50 px from the left edge of a 1000 px canvas: three quarters of full speed, to the left.
+    await page.mouse.move(50, 250);
+    expect((await page.evaluate(edgeLook)).x).toBeCloseTo(-0.75, 2);
+
+    await page.mouse.move(500, 10);
+    expect((await page.evaluate(edgeLook)).y).toBeGreaterThan(0.8);
+
+    // Over a button drawn on the canvas, the camera stays still.
+    await page.mouse.move(945, 445);
+    expect(await page.evaluate(edgeLook)).toEqual({ x: 0, y: 0 });
+  });
+
+  test("resting on a button clicks it once", async ({ page }) => {
+    await page.mouse.move(945, 445);
+    const dwell = await page.evaluate(() => {
+      const state = (window as unknown as FixtureWindow).sdk.input.getDwell();
+      return state ? { id: state.target.id, progress: state.progress } : null;
+    });
+    expect(dwell?.id).toBe("fire");
+    expect(dwell?.progress).toBeLessThan(1);
+
+    await expect
+      .poll(() => page.evaluate(() => (window as unknown as FixtureWindow).clicks))
+      .toBe(1);
+    // Small movements on the same button do not click again.
+    await page.mouse.move(940, 440);
+    await page.waitForTimeout(700);
+    expect(await page.evaluate(() => (window as unknown as FixtureWindow).clicks)).toBe(1);
+  });
+
+  test("resting on a label switches its option; a text field gets focus", async ({ page }) => {
+    await page.mouse.move(60, 545);
+    await expect(page.locator("#box")).toBeChecked();
+    // Moving from the text to the checkbox inside the same label is not a second visit.
+    const box = await page.locator("#box").boundingBox();
+    await page.mouse.move(box!.x + 3, box!.y + 3);
+    await page.waitForTimeout(700);
+    await expect(page.locator("#box")).toBeChecked();
+
+    await page.mouse.move(500, 550);
+    await expect(page.locator("#name")).toBeFocused();
+  });
+});
+
+test("a gamepad drives actions through the browser's Gamepad API", async ({ page }) => {
+  const read = await page.evaluate(async () => {
+    const { sdk, pad } = window as unknown as FixtureWindow;
+    const frame = (): Promise<void> =>
+      new Promise((resolve) => {
+        setTimeout(resolve, 30);
+      });
+    sdk.input.defineActions({
+      jump: { label: "Jump", defaultKeys: ["Space", "GamepadButton0"] },
+      right: {
+        label: "Move right",
+        defaultKeys: ["KeyD", "GamepadAxis0+"],
+        axis: { name: "moveX", value: 1 },
+      },
+    });
+    pad.buttons[0] = { pressed: true, value: 1 };
+    pad.axes[0] = 1;
+    await frame();
+    const down = {
+      jump: sdk.input.isTriggered("jump"),
+      again: sdk.input.isTriggered("jump"),
+      moveX: sdk.input.getAxis("moveX"),
+    };
+    pad.buttons[0] = { pressed: false, value: 0 };
+    pad.axes[0] = 0;
+    await frame();
+    return { down, up: { jump: sdk.input.isActive("jump"), moveX: sdk.input.getAxis("moveX") } };
+  });
+
+  expect(read.down).toEqual({ jump: true, again: false, moveX: 1 });
+  expect(read.up).toEqual({ jump: false, moveX: 0 });
+});

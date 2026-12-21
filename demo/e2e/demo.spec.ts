@@ -258,9 +258,9 @@ test.describe("demo panel", () => {
   test("lists every built-in problem with its fix", async ({ page }) => {
     await page.goto("/");
 
-    await expect(page.locator("#ready-list > li")).toHaveCount(4);
+    await expect(page.locator("#ready-list > li")).toHaveCount(6);
     const planned = page.locator("#planned-list > li");
-    await expect(planned).toHaveCount(4);
+    await expect(planned).toHaveCount(3);
     await expect(planned.first()).toContainText("White flash every 5 seconds");
     await expect(planned.first()).toContainText("Milestone 4");
   });
@@ -343,7 +343,7 @@ test("captions and markers go away when the player turns them off", async ({ pag
 test.describe("controls", () => {
   /** Starts playing: the mouse is locked and gameplay keys count. */
   async function play(page: Page): Promise<void> {
-    await page.getByRole("button", { name: "Play" }).click();
+    await page.locator("#play").click();
     await expect(page.locator("body")).toHaveClass(/is-playing/);
   }
 
@@ -399,13 +399,18 @@ test.describe("controls", () => {
     await page.goto("/");
     await openSettings(page);
     const sprintRow = page.locator(".key-field", { hasText: "Sprint" });
-    await expect(sprintRow.locator("kbd")).toHaveText(["Left Shift", "Right Shift"]);
+    await expect(sprintRow.locator("kbd")).toHaveText([
+      "Left Shift",
+      "Right Shift",
+      "Left stick press",
+    ]);
 
     await sprintRow.getByRole("button", { name: "Change the key for Sprint" }).click();
-    await expect(sprintRow.getByRole("button")).toHaveText("Press a key (Esc cancels)");
+    await expect(sprintRow.getByRole("button")).toHaveText("Press a key or button (Esc cancels)");
     await page.keyboard.press("KeyR");
 
-    await expect(sprintRow.locator("kbd")).toHaveText(["R"]);
+    // The new key replaces the keyboard keys; the gamepad input stays.
+    await expect(sprintRow.locator("kbd")).toHaveText(["R", "Left stick press"]);
     await expect(page.getByRole("status")).toHaveText("Sprint is now R");
     await expect(page.locator("#controls-hint")).toContainText("R sprint (hold)");
     await play(page);
@@ -417,6 +422,7 @@ test.describe("controls", () => {
     await openSettings(page);
     await expect(page.locator(".key-field", { hasText: "Sprint" }).locator("kbd")).toHaveText([
       "R",
+      "Left stick press",
     ]);
   });
 
@@ -429,7 +435,7 @@ test.describe("controls", () => {
     await change.click();
     await page.keyboard.press("Escape");
     await expect(page.getByRole("status")).toHaveText("Key not changed");
-    await expect(jumpRow.locator("kbd")).toHaveText(["Space"]);
+    await expect(jumpRow.locator("kbd")).toHaveText(["Space", "Gamepad bottom button"]);
 
     await change.click();
     await page.keyboard.press("KeyW");
@@ -437,7 +443,17 @@ test.describe("controls", () => {
     await expect(page.getByRole("status")).toHaveText(
       "Jump is now W. Move forward no longer uses that key."
     );
-    await expect(page.locator(".key-field", { hasText: "Move forward" })).toContainText("No key");
+    await expect(page.locator(".key-field", { hasText: "Move forward" }).locator("kbd")).toHaveText(
+      ["Left stick up"]
+    );
+  });
+
+  test("game keys go to the game, not to the Play button that started it", async ({ page }) => {
+    await page.goto("/");
+    await play(page);
+
+    // Space is Jump: with focus left on Play, it would press that button again instead.
+    await expect(page.locator("canvas")).toBeFocused();
   });
 
   test("keys do nothing behind the panel", async ({ page }) => {
@@ -451,5 +467,172 @@ test.describe("controls", () => {
     await play(page);
 
     await expect(page.locator("#hud-sprint")).toBeHidden();
+  });
+});
+
+test.describe("gamepad", () => {
+  interface FakePad {
+    connected: boolean;
+    mapping: string;
+    axes: number[];
+    buttons: Array<{ pressed: boolean; value: number }>;
+  }
+
+  /** A standard gamepad the test drives (the Gamepad API cannot be fed from outside). */
+  async function plugGamepad(page: Page): Promise<void> {
+    await page.addInitScript(() => {
+      const pad: FakePad = {
+        connected: true,
+        mapping: "standard",
+        axes: [0, 0, 0, 0],
+        buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })),
+      };
+      Object.assign(window, { testPad: pad });
+      navigator.getGamepads = () => [pad as unknown as Gamepad];
+    });
+  }
+
+  async function setButton(page: Page, index: number, pressed: boolean): Promise<void> {
+    await page.evaluate(
+      ([button, down]) => {
+        const pad = (window as unknown as { testPad: FakePad }).testPad;
+        pad.buttons[button as number] = { pressed: down as boolean, value: down ? 1 : 0 };
+      },
+      [index, pressed]
+    );
+  }
+
+  /** Long enough for the game to see the button down, then up. */
+  async function tapButton(page: Page, index: number): Promise<void> {
+    await setButton(page, index, true);
+    await page.waitForTimeout(150);
+    await setButton(page, index, false);
+    await page.waitForTimeout(150);
+  }
+
+  test("starts, plays and stops the game without keyboard or mouse", async ({ page }) => {
+    await plugGamepad(page);
+    await page.goto("/");
+    await expect(page.locator("canvas")).toBeVisible();
+
+    // Start plays.
+    await tapButton(page, 9);
+    await expect(page.locator("body")).toHaveClass(/is-playing/);
+
+    // Left stick press sprints while held.
+    await setButton(page, 10, true);
+    await expect(page.locator("#hud-sprint")).toBeVisible();
+    await setButton(page, 10, false);
+    await expect(page.locator("#hud-sprint")).toBeHidden();
+
+    // Start again goes back to the panel.
+    await tapButton(page, 9);
+    await expect(page.locator("body")).not.toHaveClass(/is-playing/);
+  });
+
+  test("a gamepad button can be given to an action", async ({ page }) => {
+    await plugGamepad(page);
+    await page.goto("/");
+    await openSettings(page);
+    const jumpRow = page.locator(".key-field", { hasText: "Jump" });
+
+    await jumpRow.getByRole("button", { name: "Change the key for Jump" }).click();
+    await setButton(page, 3, true);
+
+    await expect(page.getByRole("status")).toHaveText("Jump is now Gamepad top button");
+    // The gamepad input changed; the keyboard key stayed.
+    await expect(jumpRow.locator("kbd")).toHaveText(["Space", "Gamepad top button"]);
+  });
+});
+
+test.describe("one-switch scanning", () => {
+  /** Resolves in the frame an action lights up, so the switch is pressed early in its turn. */
+  async function waitUntilLit(page: Page, action: string): Promise<void> {
+    await page.waitForFunction(
+      (label) => document.querySelector("#action-bar .is-lit .action-name")?.textContent === label,
+      action,
+      { timeout: 15_000 }
+    );
+  }
+
+  test("one button starts the game, plays it and leaves it", async ({ page }) => {
+    test.slow();
+    await page.goto("/");
+    await openSettings(page);
+    await page.getByRole("switch", { name: "One-switch scanning" }).check();
+    await expect(page.locator("#action-bar .action-name")).toHaveText(["Play"]);
+    await waitUntilLit(page, "Play");
+
+    // A switch can be a mouse button: a click on the game does the lit action, Play.
+    await page.locator("canvas").click({ position: { x: 900, y: 300 } });
+    await expect(page.locator("body")).toHaveClass(/is-playing/);
+    await expect(page.locator("#action-bar .action-name")).toHaveText([
+      "Move forward",
+      "Move left",
+      "Move right",
+      "Jump",
+      "Push the enemy back",
+      "Back to the panel",
+    ]);
+
+    // Or a key: Space. Waiting for an action to light up, then one press does it (pushing
+    // needs no fast presses).
+    await waitUntilLit(page, "Push the enemy back");
+    await page.keyboard.press("Space");
+    await expect(page.locator("#action-bar .action-button.is-on")).toContainText("On");
+    // The bar fills one press per frame: slow on a machine that renders without a GPU.
+    await expect(page.locator("#hud-push")).toBeVisible({ timeout: 20_000 });
+
+    await waitUntilLit(page, "Back to the panel");
+    await page.keyboard.press("Space");
+    await expect(page.locator("body")).not.toHaveClass(/is-playing/);
+  });
+
+  test("no buttons on screen unless the player asks for them", async ({ page }) => {
+    await page.goto("/");
+    await expect(page.locator("canvas")).toBeVisible();
+
+    await expect(page.locator("#action-bar")).toBeHidden();
+    await expect(page.locator("#dwell")).toBeHidden();
+  });
+});
+
+test.describe("eye-gaze mode", () => {
+  test("plays with a free pointer: resting on a button clicks it", async ({ page }) => {
+    await page.goto("/");
+    await openSettings(page);
+    await page.getByRole("switch", { name: "Eye-gaze mode" }).check();
+    await expect(page.locator("body")).toHaveClass(/gaze-mode/);
+    await expect(page.locator("#controls-hint")).toContainText("screen edges");
+
+    // The pointer rests on Play: a frame shows the wait, then the game starts.
+    await page.locator("#play").scrollIntoViewIfNeeded();
+    const playBox = await page.locator("#play").boundingBox();
+    expect(playBox).not.toBeNull();
+    await page.mouse.move(playBox!.x + 20, playBox!.y + 20, { steps: 4 });
+    await expect(page.locator("#dwell")).toBeVisible();
+    await expect(page.locator("body")).toHaveClass(/is-playing/);
+    // The mouse is not locked: an eye tracker moves the system pointer.
+    expect(await page.evaluate(() => document.pointerLockElement)).toBeNull();
+
+    // The game's actions are on screen as big buttons: resting on one does it.
+    const back = page.locator("#action-bar").getByRole("button", { name: "Back to the panel" });
+    const backBox = await back.boundingBox();
+    expect(backBox).not.toBeNull();
+    expect(backBox!.height).toBeGreaterThanOrEqual(64);
+    await page.mouse.move(backBox!.x + 20, backBox!.y + 20, { steps: 4 });
+    await expect(page.locator("body")).not.toHaveClass(/is-playing/);
+  });
+
+  test("the problem list follows the mode", async ({ page }) => {
+    await page.goto("/");
+    const problem = page.locator("#ready-list > li", { hasText: "Mouse locked to look around" });
+    await expect(problem.locator(".state")).toHaveText("Off");
+
+    await openSettings(page);
+    await page.getByRole("switch", { name: "Eye-gaze mode" }).check();
+    await page.getByRole("tab", { name: "Problems" }).click();
+
+    await expect(problem.locator(".state")).toHaveText("On");
   });
 });

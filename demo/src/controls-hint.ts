@@ -29,7 +29,9 @@ export function mountControlsHint(a11y: SuperAble): void {
     const sprint = actions.get("sprint");
     const push = actions.get("push");
     hint.replaceChildren(
-      "Play locks the mouse. ",
+      a11y.input.isPointerLockAllowed()
+        ? "Play locks the mouse. "
+        : "Move the pointer to the screen edges to look around. ",
       ...["forward", "left", "back", "right"].flatMap((id) => keysOf(actions.get(id))),
       " move, ",
       ...keysOf(sprint),
@@ -39,7 +41,7 @@ export function mountControlsHint(a11y: SuperAble): void {
       ...keysOf(push),
       push?.antiMash ? " push the enemy back (hold), " : " push the enemy back (press fast), ",
       kbd("Esc"),
-      " comes back here."
+      " comes back here. A gamepad works too."
     );
     pushLabel.replaceChildren(
       ...keysOf(push),

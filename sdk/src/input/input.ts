@@ -1,12 +1,31 @@
 import type { ConfigStore } from "../core/store.js";
 import type { A11yConfig, DeepReadonly } from "../core/types.js";
+import { getGamepads, isGamepadCode, readGamepadValue, readPressed } from "./gamepad.js";
+import { GazePointer } from "./gaze.js";
 import { describeKey } from "./keys.js";
 import type { KeyboardLayout } from "./keys.js";
-import type { ActionDefinition, ActionInfo, InputModule } from "./types.js";
+import type {
+  ActionDefinition,
+  ActionInfo,
+  DwellState,
+  InputModule,
+  OnScreenActions,
+} from "./types.js";
 
 /** A press nobody read within this time is dropped, so it never fires late (ms). */
 const PRESS_TTL_MS = 500;
 const DEFAULT_MASH_RATE = 8;
+/** How long an action stays on after `activate()` when it is a press, not a hold (ms). */
+const TAP_MS = 150;
+/** Gamepads are read at most once per this time, whatever the number of questions (ms). */
+const POLL_EVERY_MS = 1;
+/** While waiting for a new key, gamepads are checked this often (ms). */
+const CAPTURE_POLL_MS = 50;
+/**
+ * One-switch scanning: what the player's single switch may send. Switch interfaces act as a
+ * keyboard (Space or Enter), a gamepad button or a mouse click (handled in `onPointerDown`).
+ */
+const SWITCH_KEYS: ReadonlyArray<string> = ["Space", "Enter", "GamepadButton0"];
 
 interface ActionState {
   readonly id: string;
@@ -17,10 +36,16 @@ interface ActionState {
   /** Time between the presses made while the key is held with anti-mashing on (ms). */
   readonly mashIntervalMs: number;
   readonly axis: { readonly name: string; readonly value: -1 | 1 } | undefined;
+  readonly context: string | null;
+  readonly onScreen: boolean;
   /** Keys of this action that are down right now. */
   readonly held: Set<string>;
   /** Hold-to-toggle: whether the action is switched on. */
   toggled: boolean;
+  /** Switched on by `activate()` (on-screen button, one-switch scanning). */
+  latched: boolean;
+  /** `activate()` on a press action keeps it on until this time. */
+  tapUntil: number;
   /** When the last unread press happened, or null. */
   pressedAt: number | null;
   /** Clock of the presses made by holding the key (anti-mashing). */
@@ -37,6 +62,11 @@ function isStringArray(value: unknown): value is ReadonlyArray<string> {
 
 function unique(keys: ReadonlyArray<string>): string[] {
   return [...new Set(keys.filter((key) => key !== ""))];
+}
+
+/** Keys are rebound device by device: the keyboard key and the gamepad button of an action. */
+function deviceOf(code: string): "gamepad" | "keyboard" {
+  return isGamepadCode(code) ? "gamepad" : "keyboard";
 }
 
 const FIELDS = 'input, textarea, select, [contenteditable=""], [contenteditable="true"]';
@@ -58,9 +88,11 @@ function belongsToControl(event: KeyboardEvent): boolean {
 }
 
 /**
- * Keyboard input as game actions, with the player's remapping, hold-to-toggle and
- * anti-mashing choices applied. It listens to the keyboard only once the game has defined
- * its actions, and draws nothing: the game builds its own controls screen from `getActions`.
+ * Keyboard and gamepad input as game actions, with the player's remapping, hold-to-toggle and
+ * anti-mashing choices applied, plus one-switch scanning and eye-gaze mode. It listens to the
+ * keyboard only once the game has defined its actions, reads gamepads only when the game asks
+ * for input, follows the pointer only in eye-gaze mode, and draws nothing: the game builds its
+ * own controls screen and on-screen buttons from `getActions` and `getOnScreenActions`.
  */
 export class InputAdapter implements InputModule {
   private readonly actions = new Map<string, ActionState>();
@@ -70,7 +102,18 @@ export class InputAdapter implements InputModule {
   private config: DeepReadonly<A11yConfig>;
   private readonly unsubscribe: () => void;
   private enabled = true;
+  private context: string | null = null;
   private listening = false;
+  /** Gamepad inputs that are pressed, as of the last reading. */
+  private padPressed = new Set<string>();
+  /** How far each bound gamepad input is pressed (0 to 1), as of the last reading. */
+  private readonly padValues = new Map<string, number>();
+  private polledAt = Number.NEGATIVE_INFINITY;
+  private captureTimer: ReturnType<typeof setInterval> | null = null;
+  private onScreen: ReadonlyArray<ActionInfo> | null = null;
+  /** One-switch scanning: when the first action was (or would have been) lit. */
+  private scanStartedAt = 0;
+  private readonly gaze: GazePointer;
   private layout: KeyboardLayout | null = null;
   private layoutRequested = false;
   private capture: ((code: string | null) => void) | null = null;
@@ -78,12 +121,23 @@ export class InputAdapter implements InputModule {
   private swallowKeyUp: string | null = null;
   private readonly warned = new Set<string>();
 
-  constructor(private readonly store: ConfigStore) {
+  private switchClicks = false;
+
+  constructor(
+    private readonly store: ConfigStore,
+    private readonly getArea: () => Element | null = () => null
+  ) {
     this.config = store.get();
+    this.gaze = new GazePointer(getArea, () => this.config.input.dwellTimeMs);
     this.unsubscribe = store.subscribe((config) => {
+      const scanning = this.config.input.oneSwitchEnabled;
       this.config = config;
+      if (config.input.oneSwitchEnabled && !scanning) {
+        this.scanStartedAt = now();
+      }
       this.applyConfig();
     });
+    this.applyConfig();
   }
 
   public defineActions(actions: Readonly<Record<string, ActionDefinition>>): void {
@@ -94,6 +148,7 @@ export class InputAdapter implements InputModule {
         this.actions.set(id, state);
       }
     }
+    this.scanStartedAt = now();
     this.applyConfig();
     if (this.actions.size > 0) {
       this.listen();
@@ -101,16 +156,15 @@ export class InputAdapter implements InputModule {
   }
 
   public isActive(action: string): boolean {
+    this.poll();
     const state = this.find(action);
-    if (!state) {
-      return false;
-    }
-    return this.usesToggle(state) ? state.toggled : state.held.size > 0;
+    return state !== undefined && this.isOn(state, now());
   }
 
   public isTriggered(action: string): boolean {
+    this.poll();
     const state = this.find(action);
-    if (!state) {
+    if (!state || !this.isUsable(state)) {
       return false;
     }
     const time = now();
@@ -121,7 +175,11 @@ export class InputAdapter implements InputModule {
         return true;
       }
     }
-    if (this.usesAntiMash(state) && state.held.size > 0) {
+    // A latched action cannot be mashed by its player: it repeats whatever the setting says.
+    const repeats =
+      (this.usesAntiMash(state) && state.held.size > 0) ||
+      (state.supportsAntiMash && state.latched);
+    if (repeats) {
       if (time - state.repeatAt >= state.mashIntervalMs) {
         // Keep the rhythm, but never pile up presses after a long gap.
         state.repeatAt = Math.max(state.repeatAt + state.mashIntervalMs, time - PRESS_TTL_MS);
@@ -132,14 +190,14 @@ export class InputAdapter implements InputModule {
   }
 
   public getAxis(axis: string): number {
+    this.poll();
+    const time = now();
     let value = 0;
     let known = false;
     for (const state of this.actions.values()) {
       if (state.axis?.name === axis) {
         known = true;
-        if (this.isActive(state.id)) {
-          value += state.axis.value;
-        }
+        value += state.axis.value * this.amountOf(state, time);
       }
     }
     if (!known) {
@@ -149,10 +207,27 @@ export class InputAdapter implements InputModule {
   }
 
   public setEnabled(enabled: boolean): void {
+    if (enabled === this.enabled) {
+      return;
+    }
     this.enabled = enabled;
+    this.onScreen = null;
+    this.scanStartedAt = now();
     if (!enabled) {
       this.releaseAll();
     }
+  }
+
+  public setContext(context: string | null): void {
+    const next = typeof context === "string" ? context : null;
+    if (next === this.context) {
+      return;
+    }
+    this.context = next;
+    this.onScreen = null;
+    this.scanStartedAt = now();
+    // What was held or switched on belongs to the part of the game the player just left.
+    this.releaseAll();
   }
 
   public getActions(): ReadonlyArray<ActionInfo> {
@@ -167,6 +242,8 @@ export class InputAdapter implements InputModule {
           toggle: this.usesToggle(state),
           supportsAntiMash: state.supportsAntiMash,
           antiMash: this.usesAntiMash(state),
+          context: state.context,
+          onScreen: state.onScreen,
         })
       )
     );
@@ -179,10 +256,18 @@ export class InputAdapter implements InputModule {
       return [];
     }
     const wanted = unique(keys);
-    const patch: Record<string, string[]> = { [state.id]: wanted };
+    // Keys of the devices that are not named stay: a new keyboard key keeps the gamepad button.
+    const devices = new Set(wanted.map(deviceOf));
+    const kept =
+      wanted.length === 0 ? [] : this.keysOf(state).filter((key) => !devices.has(deviceOf(key)));
+    const all = unique([...kept, ...wanted]);
+    const patch: Record<string, string[]> = {
+      [state.id]: [...all.filter((key) => !isGamepadCode(key)), ...all.filter(isGamepadCode)],
+    };
     const losers: string[] = [];
     for (const other of this.actions.values()) {
-      if (other === state) {
+      // The same key may serve two actions that never work at the same time (menu and game).
+      if (other === state || !this.overlaps(state, other)) {
         continue;
       }
       const current = this.keysOf(other);
@@ -208,21 +293,88 @@ export class InputAdapter implements InputModule {
   public captureKey(): Promise<string | null> {
     this.capture?.(null);
     this.listen();
-    return new Promise((resolve) => {
+    const result = new Promise<string | null>((resolve) => {
       this.capture = (code) => {
         this.capture = null;
+        if (this.captureTimer !== null) {
+          clearInterval(this.captureTimer);
+          this.captureTimer = null;
+        }
         resolve(code);
       };
     });
+    // Gamepad inputs already pressed are not new presses; then keep looking for one.
+    this.poll(true, true);
+    this.captureTimer = setInterval(() => {
+      this.poll(true);
+    }, CAPTURE_POLL_MS);
+    return result;
   }
 
   public getKeyLabel(code: string): string {
     return describeKey(code, this.layout);
   }
 
+  public activate(action: string): void {
+    const state = this.find(action);
+    if (!state || !this.isUsable(state)) {
+      return;
+    }
+    const time = now();
+    const isHeld = state.axis !== undefined || state.supportsToggle || state.supportsAntiMash;
+    if (!isHeld) {
+      state.pressedAt = time;
+      state.tapUntil = time + TAP_MS;
+      return;
+    }
+    state.latched = !state.latched;
+    if (!state.latched) {
+      return;
+    }
+    state.pressedAt = time;
+    state.repeatAt = time;
+    // One direction at a time: going left lets go of going right.
+    for (const other of this.actions.values()) {
+      if (other !== state && state.axis && other.axis?.name === state.axis.name) {
+        other.latched = false;
+      }
+    }
+  }
+
+  public getOnScreenActions(): OnScreenActions | null {
+    const { oneSwitchEnabled, eyeGazeMode } = this.config.input;
+    if (!this.enabled || (!oneSwitchEnabled && !eyeGazeMode)) {
+      return null;
+    }
+    this.poll();
+    const actions = this.getOnScreenList();
+    if (actions.length === 0) {
+      return null;
+    }
+    if (!oneSwitchEnabled) {
+      return { actions, scanIndex: -1, scanProgress: 0 };
+    }
+    const { index, progress } = this.scanAt(now(), actions.length);
+    return { actions, scanIndex: index, scanProgress: progress };
+  }
+
+  public isPointerLockAllowed(): boolean {
+    return !this.config.input.eyeGazeMode;
+  }
+
+  public getEdgeLook(): { readonly x: number; readonly y: number } {
+    return this.gaze.getEdgeLook(this.config.input.sensitivity);
+  }
+
+  public getDwell(): DwellState | null {
+    return this.gaze.getDwell();
+  }
+
   public dispose(): void {
     this.unsubscribe();
     this.capture?.(null);
+    this.gaze.stop();
+    this.listenForSwitchClicks(false);
     if (this.listening) {
       window.removeEventListener("keydown", this.onKeyDown, true);
       window.removeEventListener("keyup", this.onKeyUp, true);
@@ -232,6 +384,7 @@ export class InputAdapter implements InputModule {
     this.actions.clear();
     this.keyMap.clear();
     this.infos = null;
+    this.onScreen = null;
   }
 
   private createState(id: string, definition: ActionDefinition): ActionState | null {
@@ -263,8 +416,15 @@ export class InputAdapter implements InputModule {
         axis && typeof axis.name === "string" && (axis.value === 1 || axis.value === -1)
           ? Object.freeze({ name: axis.name, value: axis.value })
           : undefined,
+      context:
+        typeof definition.context === "string" && definition.context !== ""
+          ? definition.context
+          : null,
+      onScreen: definition.onScreen !== false,
       held: new Set(),
       toggled: false,
+      latched: false,
+      tapUntil: 0,
       pressedAt: null,
       repeatAt: 0,
     };
@@ -304,9 +464,184 @@ export class InputAdapter implements InputModule {
     );
   }
 
+  /** The action can be used now: input is on and the action belongs to the current context. */
+  private isUsable(state: ActionState): boolean {
+    return (
+      this.enabled &&
+      (state.context === null || this.context === null || state.context === this.context)
+    );
+  }
+
+  /** Two actions can work at the same time (they would fight over a shared key). */
+  private overlaps(a: ActionState, b: ActionState): boolean {
+    return a.context === null || b.context === null || a.context === b.context;
+  }
+
+  private isOn(state: ActionState, time: number): boolean {
+    if (!this.isUsable(state)) {
+      return false;
+    }
+    const pressed = this.usesToggle(state) ? state.toggled : state.held.size > 0;
+    return pressed || state.latched || time < state.tapUntil;
+  }
+
+  /** How far the action is pressed, from 0 to 1: a stick pushed halfway gives about 0.5. */
+  private amountOf(state: ActionState, time: number): number {
+    if (!this.isUsable(state)) {
+      return 0;
+    }
+    if (state.latched || time < state.tapUntil) {
+      return 1;
+    }
+    if (this.usesToggle(state)) {
+      return state.toggled ? 1 : 0;
+    }
+    let amount = 0;
+    for (const key of this.keysOf(state)) {
+      const pushed = this.padValues.get(key);
+      if (pushed !== undefined) {
+        // A stick or trigger says how far it is pushed, also before it counts as pressed.
+        amount = Math.max(amount, pushed);
+      } else if (state.held.has(key)) {
+        return 1;
+      }
+    }
+    return amount;
+  }
+
+  private getOnScreenList(): ReadonlyArray<ActionInfo> {
+    this.onScreen ??= Object.freeze(
+      this.getActions().filter((info) => {
+        const state = this.actions.get(info.id);
+        return info.onScreen && state !== undefined && this.isUsable(state);
+      })
+    );
+    return this.onScreen;
+  }
+
+  /** One-switch scanning is running: the switch picks actions instead of pressing its key. */
+  private isScanning(): boolean {
+    return this.enabled && this.config.input.oneSwitchEnabled && this.getOnScreenList().length > 0;
+  }
+
+  /** Which on-screen action is lit at `time`, and for how long it has been (0 to 1). */
+  private scanAt(time: number, count: number): { index: number; progress: number } {
+    const steps = Math.max(0, time - this.scanStartedAt) / this.config.input.oneSwitchIntervalMs;
+    return { index: Math.floor(steps) % count, progress: steps - Math.floor(steps) };
+  }
+
+  /** The switch was pressed: does the lit action, which stays lit for one more turn. */
+  private pickScanned(time: number): void {
+    const actions = this.getOnScreenList();
+    const { index } = this.scanAt(time, actions.length);
+    const picked = actions[index];
+    if (picked) {
+      this.scanStartedAt = time - index * this.config.input.oneSwitchIntervalMs;
+      this.activate(picked.id);
+    }
+  }
+
+  /** A key or gamepad input went down. */
+  private press(code: string, time: number): void {
+    if (!this.enabled) {
+      return;
+    }
+    if (SWITCH_KEYS.includes(code) && this.isScanning()) {
+      this.pickScanned(time);
+      return;
+    }
+    for (const state of this.keyMap.get(code) ?? []) {
+      if (!this.isUsable(state)) {
+        continue;
+      }
+      const wasUp = state.held.size === 0;
+      state.held.add(code);
+      if (wasUp) {
+        state.pressedAt = time;
+        state.repeatAt = time;
+        if (this.usesToggle(state)) {
+          state.toggled = !state.toggled;
+        }
+      }
+    }
+  }
+
+  private release(code: string): void {
+    for (const state of this.actions.values()) {
+      state.held.delete(code);
+    }
+  }
+
+  /** True when a gamepad may matter now: a bound input, the single switch, or a new key wanted. */
+  private needsGamepads(): boolean {
+    if (this.capture !== null || this.config.input.oneSwitchEnabled) {
+      return true;
+    }
+    for (const code of this.keyMap.keys()) {
+      if (isGamepadCode(code)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Reads the gamepads (the Gamepad API has no events for buttons and sticks). Called when
+   * the game asks for input, so nothing runs while nobody asks. `quiet` only takes note of
+   * what is pressed, without pressing anything.
+   */
+  private poll(force = false, quiet = false): void {
+    const time = now();
+    if (!force && time - this.polledAt < POLL_EVERY_MS) {
+      return;
+    }
+    this.polledAt = time;
+    if (!this.needsGamepads()) {
+      return;
+    }
+    const pads = getGamepads();
+    const { deadzone, sensitivity } = this.config.input;
+    const pressed = readPressed(pads, deadzone, this.padPressed);
+    const before = this.padPressed;
+    this.padPressed = pressed;
+
+    this.padValues.clear();
+    for (const code of this.keyMap.keys()) {
+      if (isGamepadCode(code)) {
+        const value = readGamepadValue(code, pads, deadzone);
+        // Sensitivity is for sticks: above 1, a small push is enough for full speed.
+        const isStick = code.startsWith("GamepadAxis");
+        this.padValues.set(code, isStick ? Math.min(1, value * sensitivity) : value);
+      }
+    }
+    for (const code of before) {
+      if (!pressed.has(code)) {
+        this.release(code);
+      }
+    }
+    for (const code of pressed) {
+      if (before.has(code) || quiet) {
+        continue;
+      }
+      if (this.capture) {
+        // The new key for an action: it does nothing else.
+        this.capture(code);
+        return;
+      }
+      this.press(code, time);
+    }
+  }
+
   /** Rebuilds what depends on the settings: key map, toggles that were turned off. */
   private applyConfig(): void {
     this.infos = null;
+    this.onScreen = null;
+    if (this.config.input.eyeGazeMode) {
+      this.gaze.start();
+    } else {
+      this.gaze.stop();
+    }
+    this.listenForSwitchClicks(this.config.input.oneSwitchEnabled);
     this.keyMap = new Map();
     for (const state of this.actions.values()) {
       const keys = this.keysOf(state);
@@ -333,6 +668,8 @@ export class InputAdapter implements InputModule {
     for (const state of this.actions.values()) {
       state.held.clear();
       state.pressedAt = null;
+      state.latched = false;
+      state.tapUntil = 0;
     }
   }
 
@@ -384,21 +721,10 @@ export class InputAdapter implements InputModule {
       }
       return;
     }
-    if (!this.enabled || event.repeat || belongsToControl(event)) {
+    if (event.repeat || belongsToControl(event)) {
       return;
     }
-    const time = now();
-    for (const state of this.keyMap.get(event.code) ?? []) {
-      const wasUp = state.held.size === 0;
-      state.held.add(event.code);
-      if (wasUp) {
-        state.pressedAt = time;
-        state.repeatAt = time;
-        if (this.usesToggle(state)) {
-          state.toggled = !state.toggled;
-        }
-      }
-    }
+    this.press(event.code, now());
   };
 
   private readonly onKeyUp = (event: KeyboardEvent): void => {
@@ -408,8 +734,27 @@ export class InputAdapter implements InputModule {
       event.stopPropagation();
     }
     // Always processed, whatever has focus, so no key ever stays stuck down.
-    for (const state of this.actions.values()) {
-      state.held.delete(event.code);
+    this.release(event.code);
+  };
+
+  /** A switch that acts as a mouse button: a click on the game canvas is a switch press. */
+  private listenForSwitchClicks(on: boolean): void {
+    if (on === this.switchClicks || typeof window === "undefined") {
+      return;
+    }
+    this.switchClicks = on;
+    if (on) {
+      window.addEventListener("pointerdown", this.onPointerDown, true);
+    } else {
+      window.removeEventListener("pointerdown", this.onPointerDown, true);
+    }
+  }
+
+  private readonly onPointerDown = (event: PointerEvent): void => {
+    const target = event.composedPath()[0] ?? event.target;
+    // Only the game canvas: a click on one of the game's buttons is for that button.
+    if (event.button === 0 && target !== null && target === this.getArea() && this.isScanning()) {
+      this.pickScanned(now());
     }
   };
 

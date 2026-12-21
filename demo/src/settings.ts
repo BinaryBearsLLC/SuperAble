@@ -9,10 +9,16 @@ import type { A11yConfig, ActionInfo, DeepPartial, DeepReadonly, SuperAble } fro
 
 type Config = DeepReadonly<A11yConfig>;
 
+// The steps this game offers; SuperAble keeps every value inside its allowed range.
 const SPEEDS = [0.25, 0.5, 0.75, 1];
 const TEXT_SIZES = [1, 1.25, 1.5, 1.75, 2];
+const DEAD_ZONES = [0, 0.15, 0.3, 0.45, 0.6];
+const SENSITIVITIES = [0.5, 0.75, 1, 1.5, 2];
+const SCAN_TIMES_MS = [3000, 2000, 1200, 800, 500];
+const DWELL_TIMES_MS = [800, 500, 300];
 
 const percent = (value: number): string => `${Math.round(value * 100)}%`;
+const seconds = (ms: number): string => `${ms / 1000} s`;
 
 let uid = 0;
 const nextId = (prefix: string): string => `${prefix}-${++uid}`;
@@ -93,6 +99,54 @@ export class SettingsScreen {
         ),
       ]),
       ...this.controls(),
+      this.group("Gamepad and pointer", [
+        this.choices(
+          "Stick dead zone",
+          "How far a stick must move before it counts. Raise it if your hand shakes.",
+          DEAD_ZONES,
+          (config) => config.input.deadzone,
+          (deadzone) => ({ input: { deadzone } })
+        ),
+        this.choices(
+          "Sensitivity",
+          "How much a small move of the stick, the mouse or the pointer does.",
+          SENSITIVITIES,
+          (config) => config.input.sensitivity,
+          (sensitivity) => ({ input: { sensitivity } })
+        ),
+      ]),
+      this.group("One button", [
+        this.switchField(
+          "One-switch scanning",
+          "Play with one button. Actions light up one by one: press your button to do the lit one (Space, Enter, the gamepad's bottom button or a click on the game).",
+          (config) => config.input.oneSwitchEnabled,
+          (oneSwitchEnabled) => ({ input: { oneSwitchEnabled } })
+        ),
+        this.choices(
+          "Scan time",
+          "How long each action stays lit.",
+          SCAN_TIMES_MS,
+          (config) => config.input.oneSwitchIntervalMs,
+          (oneSwitchIntervalMs) => ({ input: { oneSwitchIntervalMs } }),
+          seconds
+        ),
+      ]),
+      this.group("Eye tracker or head mouse", [
+        this.switchField(
+          "Eye-gaze mode",
+          "The pointer stays free. Move it to the screen edges to look around; rest it on a button to click it.",
+          (config) => config.input.eyeGazeMode,
+          (eyeGazeMode) => ({ input: { eyeGazeMode } })
+        ),
+        this.choices(
+          "Dwell time",
+          "How long the pointer rests on a button before it clicks.",
+          DWELL_TIMES_MS,
+          (config) => config.input.dwellTimeMs,
+          (dwellTimeMs) => ({ input: { dwellTimeMs } }),
+          seconds
+        ),
+      ]),
       this.group("Text", [
         this.choices(
           "Text size",
@@ -211,7 +265,8 @@ export class SettingsScreen {
     hint: string,
     values: number[],
     read: (config: Config) => number,
-    patch: (value: number) => DeepPartial<A11yConfig>
+    patch: (value: number) => DeepPartial<A11yConfig>,
+    format: (value: number) => string = percent
   ): HTMLElement {
     const fieldset = make("fieldset", "choice-field");
     const hintId = nextId("hint");
@@ -230,7 +285,7 @@ export class SettingsScreen {
       input.addEventListener("change", () => {
         this.a11y.updateConfig(patch(value));
       });
-      option.append(input, make("span", "", percent(value)));
+      option.append(input, make("span", "", format(value)));
       options.appendChild(option);
       this.syncs.push((config) => {
         input.checked = Math.abs(read(config) - value) < 0.001;
@@ -273,9 +328,10 @@ export class SettingsScreen {
   }
 
   /**
-   * Controls: one row per game action with its key and a "Change" button, plus the options
-   * each action supports. SuperAble knows the actions (`input.getActions()`), waits for the
-   * new key (`captureKey`), stores it and frees it from other actions (`rebind`).
+   * Controls: one row per game action with its keys and gamepad inputs and a "Change" button,
+   * plus the options each action supports. SuperAble knows the actions (`input.getActions()`),
+   * waits for the new key or gamepad input (`captureKey`), stores it in place of the old one
+   * of the same device and frees it from other actions (`rebind`).
    */
   private controls(): HTMLElement[] {
     const actions = this.a11y.input.getActions();
@@ -298,8 +354,8 @@ export class SettingsScreen {
       };
       idle();
       change.addEventListener("click", () => {
-        change.textContent = "Press a key (Esc cancels)";
-        this.status.textContent = `Press the new key for ${label}. Escape cancels.`;
+        change.textContent = "Press a key or button (Esc cancels)";
+        this.status.textContent = `Press the new key or gamepad button for ${label}. Escape cancels.`;
         void this.a11y.input.captureKey().then((code) => {
           idle();
           if (code === null) {

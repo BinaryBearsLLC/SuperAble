@@ -1,3 +1,5 @@
+import { describeGamepadCode } from "./gamepad.js";
+
 /** What each physical key types on the player's layout (Keyboard Map API: Chrome and Edge). */
 export interface KeyboardLayout {
   get(code: string): string | undefined;
@@ -42,8 +44,15 @@ const NAMES: Readonly<Record<string, string>> = {
   Slash: "/",
 };
 
-/** A name to show for a `KeyboardEvent.code`; letters follow the layout when it is known. */
+/**
+ * A name to show for a key or gamepad input; letters follow the keyboard layout when it is
+ * known.
+ */
 export function describeKey(code: string, layout: KeyboardLayout | null): string {
+  const gamepad = describeGamepadCode(code);
+  if (gamepad !== null) {
+    return gamepad;
+  }
   const typed = layout?.get(code);
   if (typed && typed.trim() !== "") {
     return typed.length === 1 ? typed.toUpperCase() : typed;

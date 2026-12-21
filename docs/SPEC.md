@@ -132,7 +132,7 @@ import { SuperAble } from "superable"; // ESM only; `three` (>=0.150) is a peer 
 
 The package exposes exactly one runtime export, `SuperAble`, plus these types:
 
-`SuperAbleOptions`, `A11yConfig`, `A11yPresetsConfig`, `A11yUiConfig`, `A11yPaceAudioConfig`, `A11yInputConfig`, `A11yVisualConfig`, `PresetId`, `PresetInfo`, `ColorblindMode`, `ConfigListener`, `DeepPartial`, `DeepReadonly`, `PaceModule`, `AudioModule`, `AudioChannel`, `AudioCueCategory`, `AudioCueOptions`, `ActiveCue`, `CueDirectionWord`, `InputModule`, `ActionDefinition`, `ActionInfo`.
+`SuperAbleOptions`, `A11yConfig`, `A11yPresetsConfig`, `A11yUiConfig`, `A11yPaceAudioConfig`, `A11yInputConfig`, `A11yVisualConfig`, `PresetId`, `PresetInfo`, `ColorblindMode`, `ConfigListener`, `DeepPartial`, `DeepReadonly`, `PaceModule`, `AudioModule`, `AudioChannel`, `AudioCueCategory`, `AudioCueOptions`, `ActiveCue`, `CueDirectionWord`, `InputModule`, `ActionDefinition`, `ActionInfo`, `OnScreenActions`, `DwellState`.
 
 Everything else in the package is internal and may change without notice. Adding or removing an export is an API change: update this section and the guard test `sdk/test/unit/public-api.test.ts` together.
 
@@ -196,7 +196,7 @@ export class SuperAble {
   readonly pace: PaceModule;
   /** Volume channels and sound cues for captions and radar (Milestone 2). */
   readonly audio: AudioModule;
-  /** Game actions with remapping, hold-to-toggle and anti-mashing (Milestone 3A). */
+  /** Game actions on keyboard and gamepad: remapping, hold-to-toggle, anti-mashing, one-switch, eye gaze (Milestones 3A–3B). */
   readonly input: InputModule;
 
   constructor(options: SuperAbleOptions);
@@ -322,11 +322,11 @@ export interface AudioModule {
 
 ---
 
-### Input Module (Milestone 3A)
+### Input Module (Milestones 3A–3B)
 
 #### Input Module (`a11y.input`)
 
-Integration: tell SuperAble the game's actions once (`defineActions`), then ask for actions instead of keys in the game loop. SuperAble listens to the keyboard (only from `defineActions` on; `dispose()` removes the listeners) and applies what the player chose: other keys, hold-to-toggle, anti-mashing. The game builds its own controls screen from `getActions()`.
+Integration: tell SuperAble the game's actions once (`defineActions`), then ask for actions instead of keys in the game loop. SuperAble listens to the keyboard (only from `defineActions` on; `dispose()` removes the listeners), reads gamepads (only when the game asks for input, and only if an action uses one) and applies what the player chose: other keys, hold-to-toggle, anti-mashing, dead zone, sensitivity, one-switch scanning, eye-gaze mode. The game builds its own controls screen from `getActions()` and its own on-screen buttons from `getOnScreenActions()`.
 
 ```ts
 a11y.input.defineActions({
@@ -342,7 +342,7 @@ player.x += a11y.input.getAxis("moveX") * speed * dt;
 if (a11y.input.isActive("sprint")) speed = SPRINT;
 if (a11y.input.isTriggered("jump")) jump();
 
-// Menus, pause screen: nothing fires behind them
+// Cutscene, text entry: no game input at all
 a11y.input.setEnabled(false);
 ```
 
@@ -352,13 +352,76 @@ a11y.input.setEnabled(false);
 - Both are on when the player chose so for that action (`config.input.holdToToggle[action]` / `antiMashing[action]`), or else while the `oneHand` preset is on. `getActions()` gives the result (`toggle`, `antiMash`): read it there, not from the config.
 - **`isTriggered()`** is true once per press, on the first call after it; read it once per frame. A press nobody read within 500 ms is dropped, so a key pressed while the game was not reading input never fires late.
 - **Keys that belong to the page:** a key typed in a text field (`input`, `textarea`, `select`, `contenteditable`), and Space or Enter on a button or link, never drive actions. Key releases always count, and everything is released when the window loses focus, so no key stays stuck.
-- **Remapping:** `captureKey()` waits for the player's next key (it reaches neither the game nor the page; Escape resolves `null`), `rebind(action, keys)` stores it. A key drives one action: other actions lose it and their ids are returned, so the game can tell the player. `resetBindings()` puts defaults back. `getKeyLabel(code)` names a key for display, following the player's layout where the browser knows it (Chrome, Edge); `subscribe()` listeners are called again once it is known.
+- **Remapping:** `captureKey()` waits for the player's next key or gamepad input (it reaches neither the game nor the page; Escape resolves `null`), `rebind(action, keys)` stores it, device by device: a new keyboard key replaces the action's keyboard keys and leaves its gamepad inputs alone, and the other way round; an empty list removes every key. A key drives one action at a time: other actions that can be used in the same context lose it and their ids are returned, so the game can tell the player. `resetBindings()` puts defaults back. `getKeyLabel(code)` names a key or gamepad input for display, following the player's keyboard layout where the browser knows it (Chrome, Edge); `subscribe()` listeners are called again once it is known.
+- **Contexts:** give actions a `context` (e.g. `"game"`, `"menu"`) and call `setContext()` when the game changes state: only the actions of the current context, and those without one, work, so the same key or button can do one thing in the menu and another in the game (Start: play / pause). Until `setContext()` is called, every action works. Changing context lets go of everything held or switched on.
+
+**Gamepads (Milestone 3B).** Gamepad inputs are binding codes next to the keys: `GamepadButton<index>` for a button and `GamepadAxis<index>+` / `GamepadAxis<index>-` for one direction of a stick axis, with the indices of the W3C Gamepad API ("standard" layout: button 0 is the bottom face button, axis 0 the left stick's horizontal axis, and so on). Every connected gamepad counts, so a second controller can help the first (co-pilot).
+
+```ts
+a11y.input.defineActions({
+  jump: { label: "Jump", defaultKeys: ["Space", "GamepadButton0"] },
+  left: {
+    label: "Move left",
+    defaultKeys: ["KeyA", "GamepadAxis0-"],
+    axis: { name: "moveX", value: -1 },
+  },
+  right: {
+    label: "Move right",
+    defaultKeys: ["KeyD", "GamepadAxis0+"],
+    axis: { name: "moveX", value: 1 },
+  },
+});
+```
+
+- **Dead zone** (`config.input.deadzone`, 0 to 0.6): stick movement below it is ignored (tremor, drift). It is radial (measured on the stick as a whole), and the rest of the travel is stretched back to the full range. It also applies to analog triggers.
+- **Sensitivity** (`config.input.sensitivity`, 0.2 to 2.5) multiplies what a stick gives to `getAxis()`, up to 1: above 1, a small push is enough for full speed (limited reach or strength); below 1, the same push does less. Keys and buttons stay all or nothing. Use the same value for the game's own mouse look (e.g. `PointerLockControls.pointerSpeed`).
+- `getAxis()` is analog with a stick (pushed halfway: about 0.5). `isActive()` / `isTriggered()` treat a stick direction as pressed from half its travel, and as released only once it clearly returns, so a tremor near the limit does not press again and again.
+- There is no per-frame update call: SuperAble reads the gamepads when the game asks (`isActive`, `isTriggered`, `getAxis`, `getOnScreenActions`), at most once per millisecond.
+
+**On-screen actions and one-switch scanning (Milestone 3B).** Players who cannot press the keys need the actions on screen. `getOnScreenActions()` returns them (the actions usable now, minus those defined with `onScreen: false`) while one-switch scanning or eye-gaze mode is on, else `null`. The game draws them as its own buttons, shows what is on with `isActive()`, and calls `activate(action)` when one is clicked.
+
+```ts
+// Every frame
+const screen = a11y.input.getOnScreenActions();
+if (screen) {
+  screen.actions.forEach((action, index) => {
+    drawButton(action.label, {
+      lit: index === screen.scanIndex, // one-switch: the switch would do this one now
+      on: a11y.input.isActive(action.id),
+      onClick: () => a11y.input.activate(action.id),
+    });
+  });
+}
+```
+
+- **`activate(action)`** does with one click what the action's key does: a short press for press actions; on/off for actions that are held, mashed or part of an axis (`axis`, `supportsToggle`, `supportsAntiMash`), where switching one direction of an axis on lets go of the other. An action switched on this way keeps pressing if it needs mashing.
+- **One-switch scanning** (`config.input.oneSwitchEnabled`): the actions light up one after the other, each for `oneSwitchIntervalMs` (500 to 3000); `scanIndex` is the lit one and `scanProgress` (0 to 1) how long it has been lit. When the player presses the switch, SuperAble activates the lit action, which stays lit for one more turn (so it can be repeated). The switch is Space, Enter, the gamepad's bottom button (`GamepadButton0`) or a click on the game canvas, the things switch interfaces send; while scanning, those keys do not do their own action. The scan starts again from the first action when the context changes.
+- For the whole game to be playable with one switch, give starting and leaving the game an action too (e.g. `play` in a `"menu"` context, `pause` in `"game"`).
+
+**Eye-gaze mode (Milestone 3B).** Eye trackers and head mice move the system pointer, so a game that locks the pointer shuts them out. With `config.input.eyeGazeMode` on:
+
+- `isPointerLockAllowed()` is false: do not call `requestPointerLock()` (or `PointerLockControls.lock()`).
+- `getEdgeLook()` gives the camera turn from the pointer's position: zero in the middle of the game canvas, growing to 1 in the outer 20% of each side, times the player's `sensitivity`. It is zero while the pointer is over the game's own buttons (anything that is not the canvas itself: give decorative overlays `pointer-events: none`), outside the page, and when the mode is off.
+- **Dwell click:** when the pointer rests on a control for `config.input.dwellTimeMs` (300 to 800), SuperAble clicks it once; the pointer has to leave it before it can be clicked again. Controls are real controls: `button`, `a[href]`, `summary`, `input` (not `range`), `select`, `textarea`, `label`, and elements with the roles button, switch, checkbox, radio, tab, menuitem, link or option; disabled ones are skipped. A control inside a `label` counts as its label; text fields and `select` get focus instead of a click. `getDwell()` gives the control and the progress (0 to 1) so the game can draw it. A real click cancels the pending dwell.
+- Make the controls large and well apart in this mode (the demo uses 64 px and more), and put the game's actions on screen with `getOnScreenActions()`.
+- SuperAble listens to the pointer only while the mode is on.
+
+```ts
+if (a11y.input.isPointerLockAllowed()) {
+  canvas.requestPointerLock();
+}
+
+// Game loop
+const look = a11y.input.getEdgeLook();
+yaw -= look.x * TURN_SPEED * dt;
+pitch += look.y * TURN_SPEED * dt;
+```
 
 ```ts
 export interface ActionDefinition {
   /** Name for the game's controls screen (English: translate it if your game does). */
   label: string;
-  /** Default keys as KeyboardEvent.code values (e.g., ["KeyW", "ArrowUp"]). */
+  /** Default keys as KeyboardEvent.code values, and gamepad inputs (e.g., ["KeyW", "GamepadAxis1-"]). */
   defaultKeys: ReadonlyArray<string>;
   /** The game wants this key held: the player may make it a toggle. */
   supportsToggle?: boolean | undefined;
@@ -368,6 +431,10 @@ export interface ActionDefinition {
   mashRate?: number | undefined;
   /** Makes the action one direction of an axis, read with getAxis(name). */
   axis?: { readonly name: string; readonly value: -1 | 1 } | undefined;
+  /** When the action can be used (e.g., "game", "menu"); without one it always works. */
+  context?: string | undefined;
+  /** `false` leaves the action out of getOnScreenActions() (default true). */
+  onScreen?: boolean | undefined;
 }
 
 /** An action as a game's controls screen should show it (frozen). */
@@ -383,6 +450,26 @@ export interface ActionInfo {
   readonly supportsAntiMash: boolean;
   /** Anti-mashing is on (the player's choice, or the One hand preset). */
   readonly antiMash: boolean;
+  /** The context the action belongs to, or null when it always works. */
+  readonly context: string | null;
+  /** Offered on screen to one-switch and eye-gaze players. */
+  readonly onScreen: boolean;
+}
+
+export interface OnScreenActions {
+  /** The actions to show, in order. */
+  readonly actions: ReadonlyArray<ActionInfo>;
+  /** One-switch scanning: index of the action the switch does now; -1 when scanning is off. */
+  readonly scanIndex: number;
+  /** One-switch scanning: how long that action has been lit, 0 to 1. */
+  readonly scanProgress: number;
+}
+
+export interface DwellState {
+  /** The control the pointer rests on. */
+  readonly target: Element;
+  /** 0 to 1: at 1 SuperAble clicks the control. */
+  readonly progress: number;
 }
 
 export interface InputModule {
@@ -404,21 +491,39 @@ export interface InputModule {
   /** The actions in definition order, with current keys and options. */
   getActions(): ReadonlyArray<ActionInfo>;
 
-  /** Gives an action new keys; returns the ids of the actions that lost one of them. */
+  /** Says which part of the game the player is in; null (default) makes every action work. */
+  setContext(context: string | null): void;
+
+  /** Gives an action new keys, device by device; returns the ids of the actions that lost one of them. */
   rebind(action: string, keys: ReadonlyArray<string>): ReadonlyArray<string>;
 
   /** Puts the default keys back for one action, or for all. */
   resetBindings(action?: string): void;
 
-  /** Resolves with the next key pressed (KeyboardEvent.code), or null on Escape. */
+  /** Resolves with the next key or gamepad input pressed, or null on Escape. */
   captureKey(): Promise<string | null>;
 
-  /** A display name for a key, following the player's keyboard layout where known. */
+  /** A display name for a key or gamepad input, following the player's keyboard layout where known. */
   getKeyLabel(code: string): string;
+
+  /** One click does the action: a short press, or on/off for held, mashed and axis actions. */
+  activate(action: string): void;
+
+  /** The actions to draw on screen (one-switch scanning, eye-gaze mode), or null. */
+  getOnScreenActions(): OnScreenActions | null;
+
+  /** False in eye-gaze mode: do not lock the pointer. */
+  isPointerLockAllowed(): boolean;
+
+  /** Eye-gaze mode: camera turn from the pointer's position, x and y from -1 to 1. */
+  getEdgeLook(): { readonly x: number; readonly y: number };
+
+  /** Eye-gaze mode: the control about to be clicked and its progress, or null. */
+  getDwell(): DwellState | null;
 }
 ```
 
-Planned for Milestones 3B–3C (not implemented yet): gamepad input with deadzone and sensitivity, One-Switch scanning, Eye-Gaze / No-Pointer-Lock mode (`isPointerLockAllowed()`), webcam head-tracking.
+Planned for Milestone 3C (not implemented yet): webcam head-tracking.
 
 ---
 

@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { SuperAble } from "superable";
+import { createAssistView } from "./assist-view";
 import { mountBench } from "./bench";
 import { mountControlsHint } from "./controls-hint";
 import { createCueView } from "./cue-view";
@@ -24,21 +25,88 @@ camera.rotation.order = "YXZ";
 const a11y = new SuperAble({ renderer, scene, camera, debug: true });
 // The game draws its own captions and sound radar from SuperAble's cues (see cue-view.ts).
 const drawCues = createCueView(a11y);
-// The game's actions and default keys: SuperAble applies the player's remapping,
-// hold-to-toggle and anti-mashing choices, and the game asks it what is pressed.
+// The game's actions with their default keys and gamepad inputs: SuperAble applies the
+// player's remapping, hold-to-toggle and anti-mashing choices, and the game asks it what is
+// pressed. "game" actions work while playing, "menu" actions in front of the panel.
+const game = { context: "game" };
 a11y.input.defineActions({
-  forward: { label: "Move forward", defaultKeys: ["KeyW"], axis: { name: "moveZ", value: 1 } },
-  back: { label: "Move back", defaultKeys: ["KeyS"], axis: { name: "moveZ", value: -1 } },
-  left: { label: "Move left", defaultKeys: ["KeyA"], axis: { name: "moveX", value: -1 } },
-  right: { label: "Move right", defaultKeys: ["KeyD"], axis: { name: "moveX", value: 1 } },
+  forward: {
+    label: "Move forward",
+    defaultKeys: ["KeyW", "GamepadAxis1-"],
+    axis: { name: "moveZ", value: 1 },
+    ...game,
+  },
+  back: {
+    label: "Move back",
+    defaultKeys: ["KeyS", "GamepadAxis1+"],
+    axis: { name: "moveZ", value: -1 },
+    onScreen: false,
+    ...game,
+  },
+  left: {
+    label: "Move left",
+    defaultKeys: ["KeyA", "GamepadAxis0-"],
+    axis: { name: "moveX", value: -1 },
+    ...game,
+  },
+  right: {
+    label: "Move right",
+    defaultKeys: ["KeyD", "GamepadAxis0+"],
+    axis: { name: "moveX", value: 1 },
+    ...game,
+  },
   // Hostile on purpose: sprinting needs the key held, pushing needs it mashed.
-  sprint: { label: "Sprint", defaultKeys: ["ShiftLeft", "ShiftRight"], supportsToggle: true },
-  jump: { label: "Jump", defaultKeys: ["Space"] },
-  push: { label: "Push the enemy back", defaultKeys: ["KeyE"], supportsAntiMash: true },
+  sprint: {
+    label: "Sprint",
+    defaultKeys: ["ShiftLeft", "ShiftRight", "GamepadButton10"],
+    supportsToggle: true,
+    onScreen: false,
+    ...game,
+  },
+  jump: { label: "Jump", defaultKeys: ["Space", "GamepadButton0"], ...game },
+  push: {
+    label: "Push the enemy back",
+    defaultKeys: ["KeyE", "GamepadButton2"],
+    supportsAntiMash: true,
+    ...game,
+  },
+  // Looking around without a mouse: arrow keys or the right stick.
+  lookLeft: {
+    label: "Look left",
+    defaultKeys: ["ArrowLeft", "GamepadAxis2-"],
+    axis: { name: "lookX", value: -1 },
+    onScreen: false,
+    ...game,
+  },
+  lookRight: {
+    label: "Look right",
+    defaultKeys: ["ArrowRight", "GamepadAxis2+"],
+    axis: { name: "lookX", value: 1 },
+    onScreen: false,
+    ...game,
+  },
+  lookUp: {
+    label: "Look up",
+    defaultKeys: ["ArrowUp", "GamepadAxis3-"],
+    axis: { name: "lookY", value: 1 },
+    onScreen: false,
+    ...game,
+  },
+  lookDown: {
+    label: "Look down",
+    defaultKeys: ["ArrowDown", "GamepadAxis3+"],
+    axis: { name: "lookY", value: -1 },
+    onScreen: false,
+    ...game,
+  },
+  menu: { label: "Back to the panel", defaultKeys: ["Escape", "GamepadButton9"], ...game },
+  play: { label: "Play", defaultKeys: ["GamepadButton9"], context: "menu" },
 });
-// Keys only steer the player while playing (see the pointerlockchange handler).
-a11y.input.setEnabled(false);
+// Gameplay keys only count while playing, never behind the panel (see setPlaying).
+a11y.input.setContext("menu");
 mountControlsHint(a11y);
+// The game's on-screen action buttons and dwell marker, for one-switch and eye-gaze players.
+const drawAssist = createAssistView(a11y);
 
 // --- Lighting ---
 const ambientLight = new THREE.AmbientLight(0xffffff, 0.7);
@@ -131,6 +199,9 @@ const SPRINT_SPEED = 11.0;
 const JUMP_VELOCITY = 7.5;
 const GRAVITY = 20.0;
 const MOUSE_SENSITIVITY = 0.0022;
+/** Camera turn speed with keys, a stick or the screen edges (radians per second). */
+const TURN_SPEED = 1.8;
+const MAX_PITCH = Math.PI / 2 - 0.05;
 
 // Start a little left of centre, so the arena sits right of the demo panel.
 const playerPosition = new THREE.Vector3(-4, EYE_HEIGHT, 10);
@@ -200,58 +271,89 @@ let pushBack = 0;
 const playButton = document.getElementById("play");
 const showPanelButton = document.getElementById("show-panel");
 
-function isPlaying(): boolean {
-  return document.pointerLockElement === renderer.domElement;
+const canvas = renderer.domElement;
+// The canvas can hold keyboard focus, so game keys are never typed into a panel button.
+canvas.tabIndex = -1;
+let playing = false;
+
+/** Starts or stops the game. `focus` false leaves keyboard focus to the caller. */
+function setPlaying(next: boolean, focus = true): void {
+  if (playing === next) {
+    return;
+  }
+  playing = next;
+  document.body.classList.toggle("is-playing", playing);
+  // SuperAble integration: gameplay actions count only while playing.
+  a11y.input.setContext(playing ? "game" : "menu");
+  if (playing) {
+    canvas.focus({ preventScroll: true });
+    return;
+  }
+  if (document.pointerLockElement === canvas) {
+    document.exitPointerLock();
+  }
+  if (focus) {
+    // Back from playing: give keyboard users a place to continue.
+    const panelHidden = document.body.classList.contains("panel-hidden");
+    (panelHidden ? showPanelButton : playButton)?.focus({ preventScroll: true });
+  }
 }
 
-/** Set while the mouse is being released to show the accessibility settings. */
-let settingsRequested = false;
+function play(): void {
+  ensureAudioContext();
+  setPlaying(true);
+  // SuperAble integration: eye-gaze players need the pointer free (see getEdgeLook below).
+  if (a11y.input.isPointerLockAllowed()) {
+    // Refused without a click or key press (e.g. started from a gamepad): the game still
+    // plays, with the arrow keys or the right stick to look around.
+    void Promise.resolve(canvas.requestPointerLock()).catch(() => undefined);
+  }
+}
 
 function openAccessibilitySettings(): void {
-  if (isPlaying()) {
-    settingsRequested = true;
-    document.exitPointerLock();
-  } else {
-    bench.showSettings();
-  }
+  setPlaying(false, false);
+  bench.showSettings();
 }
 
-function requestPointerLock(): void {
-  ensureAudioContext();
-  // Rejects when the lock is refused (e.g. clicking again right after Esc): nothing to do.
-  void Promise.resolve(renderer.domElement.requestPointerLock()).catch(() => undefined);
-}
-
-playButton?.addEventListener("click", requestPointerLock);
-
-// Pause screen: visible whenever the mouse is not locked to the game.
-document.addEventListener("pointerlockchange", () => {
-  const playing = isPlaying();
-  document.body.classList.toggle("is-playing", playing);
-  // SuperAble integration: gameplay keys count only while playing, never behind the panel.
-  a11y.input.setEnabled(playing);
-  if (playing) {
-    return;
+playButton?.addEventListener("click", play);
+// Playing without the mouse locked (gamepad start): a click on the game locks it.
+canvas.addEventListener("click", () => {
+  if (playing && a11y.input.isPointerLockAllowed() && document.pointerLockElement !== canvas) {
+    void Promise.resolve(canvas.requestPointerLock()).catch(() => undefined);
   }
-  if (settingsRequested) {
-    settingsRequested = false;
-    bench.showSettings();
-    return;
-  }
-  // Back from playing: give keyboard users a place to continue.
-  const panelHidden = document.body.classList.contains("panel-hidden");
-  (panelHidden ? showPanelButton : playButton)?.focus({ preventScroll: true });
 });
+
+// Esc frees the mouse (the browser does that): back to the panel.
+document.addEventListener("pointerlockchange", () => {
+  if (document.pointerLockElement !== canvas) {
+    setPlaying(false);
+  }
+});
+
+function turn(yawChange: number, pitchChange: number): void {
+  yaw += yawChange;
+  pitch = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, pitch + pitchChange));
+}
 
 document.addEventListener("mousemove", (event) => {
-  if (!isPlaying()) {
+  if (document.pointerLockElement !== canvas) {
     return;
   }
-  yaw -= event.movementX * MOUSE_SENSITIVITY;
-  pitch -= event.movementY * MOUSE_SENSITIVITY;
-  const maxPitch = Math.PI / 2 - 0.05;
-  pitch = Math.max(-maxPitch, Math.min(maxPitch, pitch));
+  // SuperAble integration: the player's sensitivity also scales the mouse.
+  const speed = MOUSE_SENSITIVITY * a11y.getConfig().input.sensitivity;
+  turn(-event.movementX * speed, -event.movementY * speed);
 });
+
+// SuperAble integration: in eye-gaze mode the game makes its buttons bigger (its own style).
+const applyPointerMode = (): void => {
+  const gaze = !a11y.input.isPointerLockAllowed();
+  document.body.classList.toggle("gaze-mode", gaze);
+  if (gaze && document.pointerLockElement === canvas) {
+    document.exitPointerLock();
+  }
+};
+applyPointerMode();
+a11y.subscribe(applyPointerMode);
 
 // --- Hostile Audio: a beep from one of the speakers every 4 seconds ---
 let audioCtx: AudioContext | null = null;
@@ -357,6 +459,21 @@ function animate(timestamp?: number): void {
   const delta = a11y.pace.getDelta(rawDelta);
   gameTime += delta;
 
+  // SuperAble integration: start and stop from any device (gamepad Start, on-screen button).
+  if (a11y.input.isTriggered("play")) {
+    play();
+  } else if (a11y.input.isTriggered("menu")) {
+    setPlaying(false);
+  }
+
+  // SuperAble integration: look around with keys or a stick, or (eye-gaze mode) by moving
+  // the pointer to the edges of the screen. Real time, so slow motion never slows the camera.
+  const edgeLook = a11y.input.getEdgeLook();
+  turn(
+    -(a11y.input.getAxis("lookX") + edgeLook.x) * TURN_SPEED * rawDelta,
+    (a11y.input.getAxis("lookY") + edgeLook.y) * TURN_SPEED * rawDelta
+  );
+
   // Update player horizontal movement
   forward.set(-Math.sin(yaw), 0, -Math.cos(yaw));
   right.set(Math.cos(yaw), 0, -Math.sin(yaw));
@@ -369,7 +486,8 @@ function animate(timestamp?: number): void {
   sprintHudEl?.classList.toggle("is-on", isSprinting);
 
   if (moveDir.lengthSq() > 0) {
-    moveDir.normalize();
+    // A stick pushed halfway walks at half speed; diagonals are not faster.
+    moveDir.clampLength(0, 1);
     const speed = isSprinting ? SPRINT_SPEED : WALK_SPEED;
     playerPosition.addScaledVector(moveDir, speed * delta);
     playerPosition.x = Math.max(-ARENA_HALF_SIZE, Math.min(ARENA_HALF_SIZE, playerPosition.x));
@@ -455,6 +573,7 @@ function animate(timestamp?: number): void {
   renderer.render(scene, camera);
   // SuperAble integration: draw the active sound cues, after the camera has moved.
   drawCues();
+  drawAssist();
 }
 
 // Demo panel: the hostile problems, the game's accessibility settings and the integration code.

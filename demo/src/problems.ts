@@ -117,6 +117,67 @@ if (a11y.input.isTriggered("push")) {
     },
   },
   {
+    id: "keys",
+    title: "Keyboard and mouse only, many keys at once",
+    impact: "Players with an adaptive controller or a single switch cannot play.",
+    fix: "Gamepad support and one-switch scanning",
+    milestone: "3B",
+    ready: {
+      howTo:
+        "A gamepad works right away (Start plays). For a single button, turn on One-switch scanning in the Accessibility tab.",
+      isOn: (config) => config.input.oneSwitchEnabled,
+      code: `// Gamepad inputs sit next to the keys.
+jump: {
+  label: "Jump",
+  defaultKeys: ["Space", "GamepadButton0"],
+},
+
+// Every frame: draw the actions as
+// buttons. With one switch, SuperAble
+// lights them in turn (assist-view.ts).
+const screen =
+  a11y.input.getOnScreenActions();
+if (screen) {
+  drawButtons(
+    screen.actions,
+    screen.scanIndex
+  );
+}`,
+    },
+  },
+  {
+    id: "pointer-lock",
+    title: "Mouse locked to look around",
+    impact: "Eye-gaze and head-mouse users cannot use pointer lock.",
+    fix: "Eye-gaze mode with dwell clicking",
+    milestone: "3B",
+    ready: {
+      howTo: "In the Accessibility tab, turn on Eye-gaze mode, then Play.",
+      isOn: (_config, a11y) => !a11y.input.isPointerLockAllowed(),
+      code: `// Lock the mouse only when allowed.
+if (a11y.input.isPointerLockAllowed()) {
+  canvas.requestPointerLock();
+}
+
+// Game loop: the pointer near a screen
+// edge turns the camera.
+const look = a11y.input.getEdgeLook();
+yaw -= look.x * TURN_SPEED * dt;
+pitch += look.y * TURN_SPEED * dt;
+
+// Resting on a button clicks it:
+// SuperAble does it, the game shows
+// the progress (assist-view.ts).
+const dwell = a11y.input.getDwell();
+if (dwell) {
+  drawProgress(
+    dwell.target,
+    dwell.progress
+  );
+}`,
+    },
+  },
+  {
     id: "flash",
     title: "White flash every 5 seconds",
     impact: "Can trigger seizures and migraines in photosensitive players.",
@@ -137,12 +198,5 @@ if (a11y.input.isTriggered("push")) {
     impact: "Nearly invisible with red-green colour blindness.",
     fix: "Colour filters and high-contrast outlines",
     milestone: "4",
-  },
-  {
-    id: "pointer-lock",
-    title: "Mouse locked to look around",
-    impact: "Eye-gaze and head-mouse users cannot use pointer lock.",
-    fix: "Eye-gaze mode with dwell clicking",
-    milestone: "3B",
   },
 ];

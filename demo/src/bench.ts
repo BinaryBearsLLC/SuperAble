@@ -32,15 +32,28 @@ const dt = a11y.pace.getDelta(
 );
 
 // Controls: your actions, the player's
-// keys and options.
+// keys, gamepad and options.
 a11y.input.defineActions({
   sprint: {
     label: "Sprint",
-    defaultKeys: ["ShiftLeft"],
+    defaultKeys: [
+      "ShiftLeft",
+      "GamepadButton10",
+    ],
     supportsToggle: true,
   },
 });
 if (a11y.input.isActive("sprint")) run();
+
+// One switch or eye gaze: your own
+// on-screen buttons (assist-view.ts).
+const screen =
+  a11y.input.getOnScreenActions();
+if (screen) drawButtons(screen);
+if (a11y.input.isPointerLockAllowed()) {
+  canvas.requestPointerLock();
+}
+const look = a11y.input.getEdgeLook();
 
 // When a sound plays: report it, and
 // play it at the player's volume.

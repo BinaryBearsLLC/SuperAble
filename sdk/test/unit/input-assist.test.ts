@@ -1,0 +1,678 @@
+import type { Camera, Scene, WebGLRenderer } from "three";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SuperAble } from "../../src/index.js";
+import type { ActionDefinition } from "../../src/index.js";
+
+/** Milestone 3B: gamepads, contexts, on-screen actions, one-switch scanning, eye-gaze mode. */
+
+interface FakePad {
+  buttons: Array<{ pressed: boolean; value: number }>;
+  axes: number[];
+  mapping: string;
+  connected: boolean;
+}
+
+let sdk: SuperAble | undefined;
+let pads: FakePad[] = [];
+let canvas: HTMLCanvasElement;
+
+const ACTIONS: Record<string, ActionDefinition> = {
+  forward: {
+    label: "Move forward",
+    defaultKeys: ["KeyW", "GamepadAxis1-"],
+    axis: { name: "move", value: 1 },
+    context: "game",
+  },
+  back: {
+    label: "Move back",
+    defaultKeys: ["KeyS", "GamepadAxis1+"],
+    axis: { name: "move", value: -1 },
+    context: "game",
+  },
+  look: { label: "Look up", defaultKeys: ["ArrowUp"], context: "game", onScreen: false },
+  sprint: { label: "Sprint", defaultKeys: ["ShiftLeft"], supportsToggle: true, context: "game" },
+  jump: { label: "Jump", defaultKeys: ["Space", "GamepadButton0"], context: "game" },
+  push: {
+    label: "Push",
+    defaultKeys: ["KeyE", "GamepadButton2"],
+    supportsAntiMash: true,
+    mashRate: 10,
+    context: "game",
+  },
+  pause: { label: "Pause", defaultKeys: ["Escape", "GamepadButton9"], context: "game" },
+  play: { label: "Play", defaultKeys: ["GamepadButton9"], context: "menu" },
+};
+
+function createSdk(actions: Record<string, ActionDefinition> = ACTIONS): SuperAble {
+  sdk = new SuperAble({
+    renderer: { domElement: canvas } as unknown as WebGLRenderer,
+    scene: {} as Scene,
+    camera: {} as Camera,
+  });
+  sdk.input.defineActions(actions);
+  return sdk;
+}
+
+function plugGamepad(): FakePad {
+  const pad: FakePad = {
+    buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })),
+    axes: [0, 0, 0, 0],
+    mapping: "standard",
+    connected: true,
+  };
+  pads.push(pad);
+  return pad;
+}
+
+/** Time passes (a frame by default), so the next question reads the gamepads again. */
+const wait = (ms = 16): void => {
+  vi.advanceTimersByTime(ms);
+};
+
+function setButton(pad: FakePad, index: number, pressed: boolean): void {
+  pad.buttons[index] = { pressed, value: pressed ? 1 : 0 };
+  wait();
+}
+
+function setAxis(pad: FakePad, index: number, value: number): void {
+  pad.axes[index] = value;
+  wait();
+}
+
+function key(type: "keydown" | "keyup", code: string): void {
+  document.body.dispatchEvent(
+    new KeyboardEvent(type, { code, bubbles: true, cancelable: true, composed: true })
+  );
+}
+
+function movePointer(target: Element, clientX: number, clientY: number): void {
+  target.dispatchEvent(
+    new MouseEvent("pointermove", { clientX, clientY, bubbles: true, composed: true })
+  );
+}
+
+beforeEach(() => {
+  localStorage.clear();
+  document.body.innerHTML = "";
+  canvas = document.createElement("canvas");
+  document.body.appendChild(canvas);
+  pads = [];
+  Object.defineProperty(navigator, "getGamepads", { configurable: true, value: () => pads });
+  vi.useFakeTimers();
+});
+
+afterEach(() => {
+  sdk?.dispose();
+  sdk = undefined;
+  Reflect.deleteProperty(navigator, "getGamepads");
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+describe("gamepad", () => {
+  it("a button drives an action like a key", () => {
+    const { input } = createSdk();
+    const pad = plugGamepad();
+
+    setButton(pad, 0, true);
+    expect(input.isActive("jump")).toBe(true);
+    expect(input.isTriggered("jump")).toBe(true);
+    expect(input.isTriggered("jump")).toBe(false);
+
+    setButton(pad, 0, false);
+    expect(input.isActive("jump")).toBe(false);
+  });
+
+  it("a stick moves the player by how far it is pushed, past the dead zone", () => {
+    const { input } = createSdk();
+    const pad = plugGamepad();
+
+    // Default dead zone: 0.15 of the stick's travel.
+    setAxis(pad, 1, -0.1);
+    expect(input.getAxis("move")).toBe(0);
+
+    setAxis(pad, 1, -0.575);
+    expect(input.getAxis("move")).toBeCloseTo(0.5, 5);
+
+    setAxis(pad, 1, -1);
+    expect(input.getAxis("move")).toBe(1);
+    expect(input.isActive("forward")).toBe(true);
+
+    setAxis(pad, 1, 1);
+    expect(input.getAxis("move")).toBe(-1);
+    expect(input.isActive("forward")).toBe(false);
+    expect(input.isActive("back")).toBe(true);
+  });
+
+  it("the dead zone and the sensitivity are the player's", () => {
+    const a11y = createSdk();
+    const pad = plugGamepad();
+
+    a11y.updateConfig({ input: { deadzone: 0.4 } });
+    setAxis(pad, 1, -0.35);
+    expect(a11y.input.getAxis("move")).toBe(0);
+
+    // Sensitivity 2: half the travel is enough for full speed.
+    a11y.updateConfig({ input: { deadzone: 0.15, sensitivity: 2 } });
+    setAxis(pad, 1, -0.6);
+    expect(a11y.input.getAxis("move")).toBe(1);
+
+    a11y.updateConfig({ input: { sensitivity: 0.5 } });
+    setAxis(pad, 1, -1);
+    expect(a11y.input.getAxis("move")).toBe(0.5);
+    // Keys and buttons stay all or nothing.
+    key("keydown", "KeyS");
+    expect(a11y.input.getAxis("move")).toBe(-0.5);
+  });
+
+  it("the dead zone is measured on the whole stick, so diagonals are not cut off", () => {
+    const { input } = createSdk();
+    const pad = plugGamepad();
+
+    pad.axes[0] = 0.14;
+    setAxis(pad, 1, -0.14);
+
+    // Each axis alone is inside the dead zone; together the stick is outside it.
+    expect(input.getAxis("move")).toBeGreaterThan(0);
+  });
+
+  it("a stick held near the limit does not press again and again", () => {
+    const { input } = createSdk();
+    const pad = plugGamepad();
+
+    setAxis(pad, 1, -0.6);
+    expect(input.isActive("forward")).toBe(true);
+    expect(input.isTriggered("forward")).toBe(true);
+
+    // A tremor back and forth around the limit.
+    setAxis(pad, 1, -0.5);
+    setAxis(pad, 1, -0.6);
+    expect(input.isActive("forward")).toBe(true);
+    expect(input.isTriggered("forward")).toBe(false);
+
+    setAxis(pad, 1, -0.3);
+    expect(input.isActive("forward")).toBe(false);
+  });
+
+  it("a second gamepad can help the first (co-pilot)", () => {
+    const { input } = createSdk();
+    plugGamepad();
+    const helper = plugGamepad();
+
+    setButton(helper, 0, true);
+
+    expect(input.isActive("jump")).toBe(true);
+  });
+
+  it("is not read when no action uses a gamepad", () => {
+    const getGamepads = vi.fn(() => pads);
+    Object.defineProperty(navigator, "getGamepads", { configurable: true, value: getGamepads });
+    const { input } = createSdk({ jump: { label: "Jump", defaultKeys: ["Space"] } });
+
+    wait();
+    input.isActive("jump");
+    input.isTriggered("jump");
+
+    expect(getGamepads).not.toHaveBeenCalled();
+  });
+
+  it("keeps working where the Gamepad API is missing or blocked", () => {
+    Object.defineProperty(navigator, "getGamepads", {
+      configurable: true,
+      value: () => {
+        throw new Error("blocked by permissions policy");
+      },
+    });
+    const { input } = createSdk();
+
+    wait();
+    key("keydown", "Space");
+
+    expect(input.isActive("jump")).toBe(true);
+  });
+
+  it("captureKey takes the next gamepad input, not one already held", async () => {
+    const { input } = createSdk();
+    const pad = plugGamepad();
+    setButton(pad, 1, true);
+
+    const captured = input.captureKey();
+    wait(100);
+    setButton(pad, 3, true);
+    wait(100);
+
+    await expect(captured).resolves.toBe("GamepadButton3");
+    // The captured press drove nothing, and the waiting has stopped.
+    expect(input.isTriggered("jump")).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("rebind changes one device and keeps the other", () => {
+    const { input } = createSdk();
+    const keysOf = (id: string): ReadonlyArray<string> | undefined =>
+      input.getActions().find((action) => action.id === id)?.keys;
+
+    input.rebind("jump", ["KeyJ"]);
+    expect(keysOf("jump")).toEqual(["KeyJ", "GamepadButton0"]);
+
+    // A gamepad button taken from another action of the same context is reported.
+    expect(input.rebind("jump", ["GamepadButton2"])).toEqual(["push"]);
+    expect(keysOf("jump")).toEqual(["KeyJ", "GamepadButton2"]);
+    expect(keysOf("push")).toEqual(["KeyE"]);
+
+    input.rebind("jump", []);
+    expect(keysOf("jump")).toEqual([]);
+  });
+
+  it("names gamepad inputs", () => {
+    const { input } = createSdk();
+
+    expect(input.getKeyLabel("GamepadButton0")).toBe("Gamepad bottom button");
+    expect(input.getKeyLabel("GamepadButton9")).toBe("Gamepad Start");
+    expect(input.getKeyLabel("GamepadAxis1-")).toBe("Left stick up");
+    expect(input.getKeyLabel("GamepadAxis2+")).toBe("Right stick right");
+    expect(input.getKeyLabel("GamepadButton20")).toBe("Gamepad button 21");
+    expect(input.getKeyLabel("GamepadAxis5-")).toBe("Gamepad axis 6 -");
+  });
+});
+
+describe("contexts", () => {
+  it("only the actions of the current context work", () => {
+    const { input } = createSdk();
+    const pad = plugGamepad();
+
+    input.setContext("menu");
+    key("keydown", "Space");
+    setButton(pad, 9, true);
+    expect(input.isActive("jump")).toBe(false);
+    expect(input.isTriggered("pause")).toBe(false);
+    expect(input.isTriggered("play")).toBe(true);
+
+    // Start is still held when the game begins: it must not pause it straight away.
+    input.setContext("game");
+    wait();
+    expect(input.isTriggered("pause")).toBe(false);
+    setButton(pad, 9, false);
+    expect(input.isActive("pause")).toBe(false);
+    setButton(pad, 9, true);
+    expect(input.isTriggered("pause")).toBe(true);
+    expect(input.isTriggered("play")).toBe(false);
+  });
+
+  it("every action works until the game names a context", () => {
+    const { input } = createSdk();
+
+    key("keydown", "Space");
+
+    expect(input.isActive("jump")).toBe(true);
+  });
+
+  it("changing context lets go of what was held", () => {
+    const { input } = createSdk();
+    input.setContext("game");
+    key("keydown", "KeyW");
+    expect(input.getAxis("move")).toBe(1);
+
+    input.setContext("menu");
+    input.setContext("game");
+
+    expect(input.getAxis("move")).toBe(0);
+  });
+
+  it("the same key can serve a menu action and a game action", () => {
+    const { input } = createSdk();
+
+    // Start is "Pause" in the game and "Play" in the menu: nobody loses it.
+    expect(input.rebind("play", ["GamepadButton9"])).toEqual([]);
+    const pause = input.getActions().find((action) => action.id === "pause");
+    expect(pause?.keys).toEqual(["Escape", "GamepadButton9"]);
+    expect(pause?.context).toBe("game");
+  });
+});
+
+describe("on-screen actions", () => {
+  it("are only needed with one-switch scanning or eye-gaze mode", () => {
+    const a11y = createSdk();
+    expect(a11y.input.getOnScreenActions()).toBeNull();
+
+    a11y.updateConfig({ input: { eyeGazeMode: true } });
+    expect(a11y.input.getOnScreenActions()).toMatchObject({ scanIndex: -1, scanProgress: 0 });
+
+    a11y.input.setEnabled(false);
+    expect(a11y.input.getOnScreenActions()).toBeNull();
+  });
+
+  it("list the actions usable now, without those the game keeps off screen", () => {
+    const a11y = createSdk();
+    a11y.updateConfig({ input: { eyeGazeMode: true } });
+    const ids = (): string[] | undefined =>
+      a11y.input.getOnScreenActions()?.actions.map((action) => action.id);
+
+    a11y.input.setContext("game");
+    expect(ids()).toEqual(["forward", "back", "sprint", "jump", "push", "pause"]);
+
+    a11y.input.setContext("menu");
+    expect(ids()).toEqual(["play"]);
+  });
+
+  it("activate taps a press action", () => {
+    const { input } = createSdk();
+
+    input.activate("jump");
+
+    expect(input.isTriggered("jump")).toBe(true);
+    expect(input.isTriggered("jump")).toBe(false);
+    expect(input.isActive("jump")).toBe(true);
+    wait(200);
+    expect(input.isActive("jump")).toBe(false);
+  });
+
+  it("activate switches held actions on and off, one direction at a time", () => {
+    const { input } = createSdk();
+
+    input.activate("forward");
+    wait(1000);
+    expect(input.getAxis("move")).toBe(1);
+
+    input.activate("back");
+    expect(input.getAxis("move")).toBe(-1);
+    expect(input.isActive("forward")).toBe(false);
+
+    input.activate("back");
+    expect(input.getAxis("move")).toBe(0);
+
+    input.activate("sprint");
+    expect(input.isActive("sprint")).toBe(true);
+    input.activate("sprint");
+    expect(input.isActive("sprint")).toBe(false);
+  });
+
+  it("an action that needs mashing keeps pressing once switched on", () => {
+    const { input } = createSdk();
+
+    input.activate("push");
+    expect(input.isTriggered("push")).toBe(true);
+    expect(input.isTriggered("push")).toBe(false);
+    // 10 presses a second (mashRate), without the anti-mashing setting.
+    wait(100);
+    expect(input.isTriggered("push")).toBe(true);
+
+    input.activate("push");
+    wait(100);
+    expect(input.isTriggered("push")).toBe(false);
+  });
+
+  it("activate does nothing for an action of another context", () => {
+    const { input } = createSdk();
+    input.setContext("menu");
+
+    input.activate("forward");
+    input.setContext("game");
+
+    expect(input.getAxis("move")).toBe(0);
+  });
+});
+
+describe("one-switch scanning", () => {
+  function scanning(): SuperAble {
+    const a11y = createSdk();
+    a11y.input.setContext("game");
+    a11y.updateConfig({ input: { oneSwitchEnabled: true, oneSwitchIntervalMs: 1000 } });
+    return a11y;
+  }
+
+  it("lights the actions one after the other, at the player's pace", () => {
+    const { input } = scanning();
+
+    expect(input.getOnScreenActions()).toMatchObject({ scanIndex: 0, scanProgress: 0 });
+    wait(500);
+    expect(input.getOnScreenActions()).toMatchObject({ scanIndex: 0, scanProgress: 0.5 });
+    wait(500);
+    expect(input.getOnScreenActions()?.scanIndex).toBe(1);
+    // Six actions on screen: after the last one comes the first again.
+    wait(5000);
+    expect(input.getOnScreenActions()?.scanIndex).toBe(0);
+  });
+
+  it("the switch does the lit action, which stays lit for one more turn", () => {
+    const { input } = scanning();
+    wait(3500);
+    expect(input.getOnScreenActions()?.actions[3]?.id).toBe("jump");
+
+    key("keydown", "Enter");
+
+    expect(input.isTriggered("jump")).toBe(true);
+    expect(input.getOnScreenActions()).toMatchObject({ scanIndex: 3, scanProgress: 0 });
+    wait(999);
+    expect(input.getOnScreenActions()?.scanIndex).toBe(3);
+    wait(1);
+    expect(input.getOnScreenActions()?.scanIndex).toBe(4);
+  });
+
+  it("the switch keys stop doing their own action", () => {
+    const { input } = scanning();
+
+    // Space is the Jump key, but now it is the switch: it picks "Move forward".
+    key("keydown", "Space");
+    key("keyup", "Space");
+
+    expect(input.isTriggered("jump")).toBe(false);
+    expect(input.getAxis("move")).toBe(1);
+  });
+
+  it("the gamepad's bottom button is a switch too", () => {
+    const { input } = scanning();
+    const pad = plugGamepad();
+    wait(1000);
+
+    setButton(pad, 0, true);
+
+    expect(input.getAxis("move")).toBe(-1);
+    expect(input.isActive("jump")).toBe(false);
+  });
+
+  it("a click on the game canvas is a switch too (switch-adapted mouse)", () => {
+    const add = vi.spyOn(window, "addEventListener");
+    const a11y = createSdk();
+    a11y.input.setContext("game");
+    const click = (target: Element): void => {
+      target.dispatchEvent(new MouseEvent("pointerdown", { button: 0, bubbles: true }));
+    };
+    // Clicks are only listened to while scanning is on.
+    expect(add.mock.calls.map(([type]) => type)).not.toContain("pointerdown");
+    a11y.updateConfig({ input: { oneSwitchEnabled: true, oneSwitchIntervalMs: 1000 } });
+    const button = document.createElement("button");
+    document.body.appendChild(button);
+
+    click(button);
+    expect(a11y.input.getAxis("move")).toBe(0);
+
+    click(canvas);
+    expect(a11y.input.getAxis("move")).toBe(1);
+
+    a11y.updateConfig({ input: { oneSwitchEnabled: false } });
+    a11y.input.activate("forward");
+    click(canvas);
+    expect(a11y.input.getAxis("move")).toBe(0);
+  });
+
+  it("other keys still work directly", () => {
+    const { input } = scanning();
+
+    key("keydown", "KeyE");
+
+    expect(input.isTriggered("push")).toBe(true);
+  });
+
+  it("starts again from the first action when the context changes", () => {
+    const { input } = scanning();
+    wait(2500);
+
+    input.setContext("menu");
+
+    expect(input.getOnScreenActions()).toMatchObject({ scanIndex: 0, scanProgress: 0 });
+    key("keydown", "Space");
+    expect(input.isTriggered("play")).toBe(true);
+  });
+});
+
+describe("eye-gaze mode", () => {
+  function gazing(): SuperAble {
+    const a11y = createSdk();
+    a11y.updateConfig({ input: { eyeGazeMode: true, dwellTimeMs: 500 } });
+    vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 1000,
+      height: 500,
+    } as DOMRect);
+    return a11y;
+  }
+
+  function addButton(): HTMLButtonElement {
+    const button = document.createElement("button");
+    document.body.appendChild(button);
+    return button;
+  }
+
+  it("asks the game not to lock the pointer", () => {
+    const a11y = createSdk();
+    expect(a11y.input.isPointerLockAllowed()).toBe(true);
+
+    a11y.updateConfig({ input: { eyeGazeMode: true } });
+
+    expect(a11y.input.isPointerLockAllowed()).toBe(false);
+  });
+
+  it("follows the pointer only while the mode is on", () => {
+    const add = vi.spyOn(window, "addEventListener");
+    const remove = vi.spyOn(window, "removeEventListener");
+    const a11y = createSdk();
+    const pointerEvents = (spy: typeof add): string[] =>
+      spy.mock.calls.map(([type]) => type).filter((type) => type.startsWith("pointer"));
+    expect(pointerEvents(add)).toEqual([]);
+
+    a11y.updateConfig({ input: { eyeGazeMode: true } });
+    expect(pointerEvents(add).sort()).toEqual(["pointerdown", "pointermove"]);
+
+    a11y.updateConfig({ input: { eyeGazeMode: false } });
+    expect(pointerEvents(remove).sort()).toEqual(["pointerdown", "pointermove"]);
+  });
+
+  it("turns the camera from the edges of the canvas", () => {
+    const a11y = gazing();
+
+    movePointer(canvas, 500, 250);
+    expect(a11y.input.getEdgeLook()).toEqual({ x: 0, y: 0 });
+
+    // The outer 20% of each side: the closer to the edge, the faster.
+    movePointer(canvas, 950, 250);
+    expect(a11y.input.getEdgeLook().x).toBeCloseTo(0.75, 5);
+    movePointer(canvas, 50, 250);
+    expect(a11y.input.getEdgeLook().x).toBeCloseTo(-0.75, 5);
+    movePointer(canvas, 500, 25);
+    expect(a11y.input.getEdgeLook().y).toBeCloseTo(0.75, 5);
+    movePointer(canvas, 500, 500);
+    expect(a11y.input.getEdgeLook().y).toBeCloseTo(-1, 5);
+
+    a11y.updateConfig({ input: { sensitivity: 2 } });
+    movePointer(canvas, 950, 250);
+    expect(a11y.input.getEdgeLook().x).toBe(1);
+  });
+
+  it("does not turn the camera over the game's buttons, or when the mode is off", () => {
+    const a11y = gazing();
+    const button = addButton();
+
+    movePointer(button, 990, 250);
+    expect(a11y.input.getEdgeLook()).toEqual({ x: 0, y: 0 });
+
+    movePointer(canvas, 990, 250);
+    a11y.updateConfig({ input: { eyeGazeMode: false } });
+    expect(a11y.input.getEdgeLook()).toEqual({ x: 0, y: 0 });
+  });
+
+  it("clicks the control the pointer rests on, once", () => {
+    const { input } = gazing();
+    const button = addButton();
+    const click = vi.fn();
+    button.addEventListener("click", click);
+
+    movePointer(button, 10, 10);
+    expect(input.getDwell()).toEqual({ target: button, progress: 0 });
+    wait(250);
+    // The pointer of an eye tracker never rests completely.
+    movePointer(button, 12, 9);
+    expect(input.getDwell()?.progress).toBe(0.5);
+    expect(click).not.toHaveBeenCalled();
+
+    wait(250);
+    expect(click).toHaveBeenCalledOnce();
+    expect(input.getDwell()).toBeNull();
+
+    // Staying on the control does not click again; leaving and coming back does.
+    movePointer(button, 11, 10);
+    wait(1000);
+    expect(click).toHaveBeenCalledOnce();
+    movePointer(canvas, 500, 250);
+    movePointer(button, 10, 10);
+    wait(500);
+    expect(click).toHaveBeenCalledTimes(2);
+  });
+
+  it("leaving the control before the time is up clicks nothing", () => {
+    const { input } = gazing();
+    const button = addButton();
+    const click = vi.fn();
+    button.addEventListener("click", click);
+
+    movePointer(button, 10, 10);
+    wait(400);
+    movePointer(canvas, 500, 250);
+    wait(400);
+
+    expect(click).not.toHaveBeenCalled();
+    expect(input.getDwell()).toBeNull();
+  });
+
+  it("a click made by other means is not repeated by the dwell", () => {
+    gazing();
+    const button = addButton();
+    const click = vi.fn();
+    button.addEventListener("click", click);
+
+    movePointer(button, 10, 10);
+    wait(200);
+    button.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, composed: true }));
+    wait(1000);
+
+    expect(click).not.toHaveBeenCalled();
+  });
+
+  it("ignores plain text and disabled controls", () => {
+    const { input } = gazing();
+    const text = document.createElement("p");
+    const disabled = addButton();
+    disabled.disabled = true;
+    document.body.appendChild(text);
+
+    movePointer(text, 10, 10);
+    expect(input.getDwell()).toBeNull();
+    movePointer(disabled, 10, 10);
+    expect(input.getDwell()).toBeNull();
+  });
+
+  it("stops the dwell when the mode is turned off", () => {
+    const a11y = gazing();
+    const button = addButton();
+    const click = vi.fn();
+    button.addEventListener("click", click);
+
+    movePointer(button, 10, 10);
+    a11y.updateConfig({ input: { eyeGazeMode: false } });
+    wait(1000);
+
+    expect(click).not.toHaveBeenCalled();
+    expect(a11y.input.getDwell()).toBeNull();
+  });
+});

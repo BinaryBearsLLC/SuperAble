@@ -10,6 +10,7 @@ import type {
   A11yVisualConfig,
   ActionDefinition,
   ActionInfo,
+  DwellState,
   ActiveCue,
   AudioChannel,
   AudioCueCategory,
@@ -21,6 +22,7 @@ import type {
   DeepPartial,
   DeepReadonly,
   InputModule,
+  OnScreenActions,
   PaceModule,
   PresetId,
   PresetInfo,
@@ -68,6 +70,12 @@ describe("public API", () => {
       .toEqualTypeOf<Readonly<Record<string, ActionDefinition>>>();
     expectTypeOf<InputModule["getActions"]>().returns.toEqualTypeOf<ReadonlyArray<ActionInfo>>();
     expectTypeOf<InputModule["captureKey"]>().returns.toEqualTypeOf<Promise<string | null>>();
+    expectTypeOf<
+      InputModule["getOnScreenActions"]
+    >().returns.toEqualTypeOf<OnScreenActions | null>();
+    expectTypeOf<OnScreenActions["actions"]>().toEqualTypeOf<ReadonlyArray<ActionInfo>>();
+    expectTypeOf<InputModule["getDwell"]>().returns.toEqualTypeOf<DwellState | null>();
+    expectTypeOf<InputModule["isPointerLockAllowed"]>().returns.toEqualTypeOf<boolean>();
     expectTypeOf<PresetInfo["id"]>().toEqualTypeOf<PresetId>();
   });
 

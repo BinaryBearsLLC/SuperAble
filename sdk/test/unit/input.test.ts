@@ -171,11 +171,13 @@ describe("actions", () => {
 
     expect(a11y.input.isActive("forward")).toBe(false);
     expect(a11y.input.isTriggered("jump")).toBe(false);
-    expect(a11y.input.isActive("sprint")).toBe(true);
+    // Nothing is on behind a menu; the sprint toggle comes back with the game.
+    expect(a11y.input.isActive("sprint")).toBe(false);
 
     a11y.input.setEnabled(true);
     press("KeyS");
     expect(a11y.input.isActive("back")).toBe(true);
+    expect(a11y.input.isActive("sprint")).toBe(true);
   });
 });
 

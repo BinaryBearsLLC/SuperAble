@@ -62,9 +62,11 @@ No new accessibility features: make what exists reliable and easy to integrate.
 
 ## Milestone 3B — InputAdapter: Assistive Hardware, One-Switch & Eye-Gaze Mode (`sdk/src/input`)
 
-- [ ] Standard `Web Gamepad API` polling with configurable Deadzone & Sensitivity curves (filters tremors; supports Xbox Adaptive Controller + Logitech Adaptive Gaming Kit, QuadStick, 8BitDo Lite SE, PlayStation Access Controller).
-- [ ] **One-Switch Scanning** (auto-cycling action bar triggered by a single key/button/switch with configurable `oneSwitchIntervalMs`).
-- [ ] **Eye-Gaze / No-Pointer-Lock Mode** (`isPointerLockAllowed()`, large clickable targets, edge-of-screen camera rotation, configurable Dwell-to-Click `300–800ms` for Tobii Dynavox PCEye/TD Control & GlassOuse head-mouse).
+- [x] Standard `Web Gamepad API` input as binding codes (`GamepadButton0`, `GamepadAxis0+`) next to the keys, read only when the game asks for input; the player's radial dead zone and sensitivity; every connected gamepad counts (co-pilot); remapping by pressing the new button (supports Xbox Adaptive Controller + Logitech Adaptive Gaming Kit, QuadStick, 8BitDo Lite SE, PlayStation Access Controller: not yet tested on the physical devices).
+- [x] Action contexts (`context`, `setContext`): the same key or button can serve the menu and the game, so a game can be started and left from any device.
+- [x] **One-Switch Scanning**: `getOnScreenActions()` gives the actions and the one that is lit (the game draws its own bar), `oneSwitchIntervalMs` sets the pace, the switch (Space, Enter, gamepad bottom button or a click on the canvas) does the lit action through `activate()`.
+- [x] **Eye-Gaze / No-Pointer-Lock Mode**: `isPointerLockAllowed()`, edge-of-screen camera rotation (`getEdgeLook()`), Dwell-to-Click `300–800ms` done by the SDK with `getDwell()` for the game to draw (for Tobii Dynavox PCEye/TD Control & GlassOuse head-mouse: not yet tested on the physical devices).
+- [x] Demo: gamepad defaults, look with arrow keys or right stick, its own on-screen action bar and dwell marker, bigger targets in eye-gaze mode, Start plays and pauses.
 - _Targets:_ quadriplegia (C4–C6), ALS/MND, cerebral palsy, Parkinson's, essential tremor, ataxia.
 
 ---
