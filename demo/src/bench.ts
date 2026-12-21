@@ -9,28 +9,45 @@ import { SettingsScreen } from "./settings";
  * saving stay in SuperAble (AGENTS.md rule 1), the look is this game's.
  */
 
+// Lines stay within 42 characters, so the code reads without wrapping at 20px text.
 export const INTEGRATION_SNIPPET = `import { SuperAble } from "superable";
 
-const a11y = new SuperAble({ renderer, scene, camera });
+const a11y = new SuperAble({
+  renderer,
+  scene,
+  camera,
+});
 
-// Your own settings screen, in your game's style (demo: settings.ts).
-const presets = a11y.getPresets(); // id, label, description, available
-a11y.updateConfig({ paceAudio: { captionsEnabled: true } });
-a11y.subscribe((config) => syncMySettings(config));
+// Your own settings screen, your style
+// (this demo: settings.ts).
+const presets = a11y.getPresets();
+a11y.updateConfig({
+  paceAudio: { captionsEnabled: true },
+});
+a11y.subscribe((config) => sync(config));
 
-// Game loop: slow motion and pause chosen by the player.
-const dt = a11y.pace.getDelta(clock.getDelta());
+// Game loop: speed and pause.
+const dt = a11y.pace.getDelta(
+  timer.getDelta()
+);
 
-// When a sound plays: report it, at the player's volume.
+// When a sound plays: report it, and
+// play it at the player's volume.
+const position =
+  speaker.getWorldPosition(new Vector3());
 a11y.audio.emitCue({
   label: "Beep",
-  position: speaker.getWorldPosition(new THREE.Vector3()),
+  position,
   category: "danger",
 });
-gain.gain.value = 0.25 * a11y.audio.getGain("sfx");
+gain.gain.value =
+  0.25 * a11y.audio.getGain("sfx");
 
-// Every frame, after rendering: draw captions and radar your way (demo: cue-view.ts).
-for (const cue of a11y.audio.getCues()) drawCue(cue);`;
+// Every frame, after rendering: draw the
+// cues your way (this demo: cue-view.ts).
+for (const cue of a11y.audio.getCues()) {
+  drawCue(cue);
+}`;
 
 export interface Bench {
   /** Opens the panel on the Accessibility tab, with focus on its first control. */

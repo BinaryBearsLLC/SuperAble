@@ -8,17 +8,40 @@ import type { Page } from "@playwright/test";
  * do not reach the game or do not persist.
  */
 
+/** Visible text smaller than `minPx` (CSS px), as "font-size: text" lines. */
+async function textSmallerThan(page: Page, minPx: number): Promise<string[]> {
+  return page.evaluate((min) => {
+    const small: string[] = [];
+    for (const element of Array.from(document.body.querySelectorAll<HTMLElement>("*"))) {
+      const text = Array.from(element.childNodes)
+        .filter((node) => node.nodeType === Node.TEXT_NODE)
+        .map((node) => node.textContent?.trim() ?? "")
+        .join(" ")
+        .trim();
+      if (!text || element.getClientRects().length === 0) {
+        continue;
+      }
+      const size = Number.parseFloat(getComputedStyle(element).fontSize);
+      if (size < min) {
+        small.push(`${size}px: ${text.slice(0, 40)}`);
+      }
+    }
+    return small;
+  }, minPx);
+}
+
 async function openSettings(page: Page): Promise<void> {
   await page.getByRole("button", { name: /accessibility settings/i }).click();
   await expect(page.getByRole("tabpanel", { name: "Accessibility" })).toBeVisible();
 }
 
-test("loads without errors", async ({ page }) => {
-  const errors: string[] = [];
-  page.on("pageerror", (error) => errors.push(error.message));
+test("loads without errors or Three.js deprecation warnings", async ({ page }) => {
+  const problems: string[] = [];
+  page.on("pageerror", (error) => problems.push(error.message));
   page.on("console", (message) => {
-    if (message.type() === "error") {
-      errors.push(message.text());
+    // Three.js prefixes its warnings (deprecated or removed APIs) with "THREE.".
+    if (message.type() === "error" || message.text().startsWith("THREE.")) {
+      problems.push(message.text());
     }
   });
 
@@ -26,7 +49,33 @@ test("loads without errors", async ({ page }) => {
 
   await expect(page.locator("canvas")).toBeVisible();
   await expect(page.getByRole("button", { name: /accessibility settings/i })).toBeVisible();
-  expect(errors).toEqual([]);
+  // Let a few frames render: some warnings only show on the first render.
+  await page.waitForTimeout(500);
+  expect(problems).toEqual([]);
+});
+
+test("no text is smaller than 20px (XAG 101: 18px tall on PC)", async ({ page }) => {
+  await page.goto("/");
+  for (const tab of ["Problems", "Accessibility", "Integration"]) {
+    await page.getByRole("tab", { name: tab }).click();
+    await page.evaluate(() => {
+      for (const details of Array.from(document.querySelectorAll("details"))) {
+        details.open = true;
+      }
+    });
+    expect(await textSmallerThan(page, 20), `${tab} tab`).toEqual([]);
+  }
+
+  await page.getByRole("tab", { name: "Accessibility" }).click();
+  await page.getByRole("switch", { name: "No sound" }).check();
+  await page.keyboard.press("KeyB");
+  await expect(page.locator("#cue-layer .caption")).toHaveCount(1);
+  expect(await textSmallerThan(page, 20), "captions and markers").toEqual([]);
+
+  // The in-game controls bar, as shown while playing (pointer lock cannot run headless).
+  await page.evaluate(() => document.body.classList.add("is-playing"));
+  await expect(page.locator("#hud")).toBeVisible();
+  expect(await textSmallerThan(page, 20), "in-game controls").toEqual([]);
 });
 
 test.describe("the game's accessibility settings", () => {
@@ -42,6 +91,28 @@ test.describe("the game's accessibility settings", () => {
     );
     // One hand is not available yet, so Low vision is the first control.
     await expect(page.getByRole("switch", { name: "Low vision" })).toBeFocused();
+  });
+
+  test("Alt+A follows the keyboard layout (the key labelled A on AZERTY too)", async ({ page }) => {
+    await page.goto("/");
+    await expect(page.locator("canvas")).toBeVisible();
+    const accessibilityTab = page.getByRole("tab", { name: "Accessibility" });
+    const press = (key: string, code: string): Promise<void> =>
+      page.evaluate(
+        ([k, c]) => {
+          window.dispatchEvent(
+            new KeyboardEvent("keydown", { key: k, code: c, altKey: true, bubbles: true })
+          );
+        },
+        [key, code]
+      );
+
+    // AZERTY: the key in the QWERTY "A" position types "q".
+    await press("q", "KeyA");
+    await expect(accessibilityTab).toHaveAttribute("aria-selected", "false");
+    // AZERTY: the key labelled A sits in the QWERTY "Q" position.
+    await press("a", "KeyQ");
+    await expect(accessibilityTab).toHaveAttribute("aria-selected", "true");
   });
 
   test("Alt+A brings back a hidden panel", async ({ page }) => {
@@ -98,26 +169,51 @@ test.describe("the game's accessibility settings", () => {
     await page.getByRole("switch", { name: "No sound" }).check();
     await page.getByRole("group", { name: "Speed" }).getByRole("radio", { name: "25%" }).check();
     await page.getByRole("slider", { name: "Music" }).fill("40");
+    await page.getByRole("slider", { name: "Voices" }).fill("30");
 
     await expect(raw).toContainText('"noAudio": true');
     await expect(raw).toContainText('"gameSpeed": 0.25');
     await expect(raw).toContainText('"musicVolume": 0.4');
+    await expect(raw).toContainText('"voiceVolume": 0.3');
     // The preset turned its features on, and the switches show it.
     await expect(page.getByRole("switch", { name: "Captions" })).toBeChecked();
     await expect(page.getByRole("switch", { name: "Sound radar" })).toBeChecked();
   });
 
-  test("reset puts every setting back", async ({ page }) => {
+  test("reset asks first, and can be cancelled", async ({ page }) => {
     await page.goto("/");
     await openSettings(page);
     const lowVision = page.getByRole("switch", { name: "Low vision" });
     await lowVision.check();
+    const reset = page.getByRole("button", { name: "Reset accessibility settings" });
 
-    await page.getByRole("button", { name: "Reset accessibility settings" }).click();
+    await reset.click();
+
+    const question = page.getByRole("group", { name: "Reset every accessibility setting?" });
+    await expect(question).toBeVisible();
+    await expect(page.getByRole("button", { name: "Keep my settings" })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(question).toBeHidden();
+    await expect(reset).toBeFocused();
+    await reset.click();
+    await page.getByRole("button", { name: "Keep my settings" }).click();
+    await expect(lowVision).toBeChecked();
+  });
+
+  test("reset puts every setting back once confirmed", async ({ page }) => {
+    await page.goto("/");
+    await openSettings(page);
+    const lowVision = page.getByRole("switch", { name: "Low vision" });
+    await lowVision.check();
+    const reset = page.getByRole("button", { name: "Reset accessibility settings" });
+
+    await reset.click();
+    await page.getByRole("button", { name: "Reset settings" }).click();
 
     await expect(lowVision).not.toBeChecked();
     await expect(page.getByRole("status")).toHaveText("Accessibility settings reset");
     await expect(page.locator("body")).not.toHaveClass(/readable-font/);
+    await expect(reset).toBeFocused();
   });
 });
 
@@ -188,7 +284,7 @@ test.describe("demo panel", () => {
     await page.getByRole("tab", { name: "Integration" }).click();
 
     const code = page.locator("#integration-code");
-    await expect(code).toContainText("new SuperAble({ renderer, scene, camera })");
+    await expect(code).toContainText("new SuperAble({");
     await expect(code).toContainText("a11y.audio.getCues()");
     await expect(page.getByRole("button", { name: "Copy code" })).toBeVisible();
   });

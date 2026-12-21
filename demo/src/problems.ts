@@ -35,15 +35,19 @@ export const PROBLEMS: ReadonlyArray<Problem> = [
       howTo: "In the Accessibility tab (Alt+A), turn on No sound, or Captions and Sound radar.",
       isOn: (config) => config.paceAudio.captionsEnabled || config.paceAudio.soundRadarEnabled,
       code: `// Every time the game plays the beep:
+const position =
+  speaker.getWorldPosition(cuePosition);
 a11y.audio.emitCue({
   label: "Beep",
-  position: speaker.getWorldPosition(cuePosition),
+  position,
   category: "danger",
 });
-gain.gain.value = 0.25 * a11y.audio.getGain("sfx");
+gain.gain.value =
+  0.25 * a11y.audio.getGain("sfx");
 
-// Every frame: draw a11y.audio.getCues() as this game's
-// captions and radar markers, with an icon per category.
+// Every frame: draw a11y.audio.getCues()
+// as captions and radar markers, with
+// an icon per category (cue-view.ts).
 drawCues();`,
     },
   },
@@ -56,8 +60,9 @@ drawCues();`,
     ready: {
       howTo: "In the Accessibility tab, under Game, pick a slower speed or pause the game.",
       isOn: (config) => config.paceAudio.gameSpeed < 1 || config.paceAudio.paused,
-      code: `// Game loop: simulate with SuperAble's delta instead of the raw one.
-const dt = a11y.pace.getDelta(clock.getDelta());`,
+      code: `// Game loop: simulate with SuperAble's
+// delta instead of the raw one.
+const delta = a11y.pace.getDelta(rawDelta);`,
     },
   },
   {

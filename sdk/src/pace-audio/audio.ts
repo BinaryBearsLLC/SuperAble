@@ -59,12 +59,14 @@ export class AudioCues implements AudioModule {
   }
 
   public getGain(channel: AudioChannel): number {
-    const { masterVolume, sfxVolume, musicVolume } = this.store.get().paceAudio;
+    const { masterVolume, sfxVolume, musicVolume, voiceVolume } = this.store.get().paceAudio;
     switch (channel) {
       case "sfx":
         return masterVolume * sfxVolume;
       case "music":
         return masterVolume * musicVolume;
+      case "voice":
+        return masterVolume * voiceVolume;
       default:
         return masterVolume;
     }

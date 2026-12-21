@@ -46,6 +46,15 @@ html {
   font-size: calc(100% * var(--ui-scale, 1));
 }
 
+/*
+ * Xbox Accessibility Guideline 101: PC text at least 18 px tall at 1080p, measured from the
+ * lowest descender to the highest ascender. 20 CSS px (1.25rem) keeps every font in the stacks
+ * above that line, so no text in this game is smaller than 1.25rem.
+ */
+body {
+  font-size: 1.25rem;
+}
+
 body.readable-font {
   font-family: "Atkinson Hyperlegible", Verdana, Tahoma, "DejaVu Sans", sans-serif;
   letter-spacing: 0.03em;
@@ -63,6 +72,11 @@ body.readable-font {
 
 canvas {
   display: block;
+}
+
+/* Hidden means hidden, even on elements whose class sets a display. */
+[hidden] {
+  display: none !important;
 }
 
 button {
@@ -85,7 +99,7 @@ kbd {
   border-radius: 4px;
   background: var(--surface);
   font-family: var(--mono);
-  font-size: 0.8125rem;
+  font-size: 1.25rem;
   line-height: 1.6;
   text-align: center;
 }
@@ -128,7 +142,7 @@ kbd {
   border-radius: 8px;
   background: rgba(12, 15, 19, 0.72);
   color: #f2f4f7;
-  font-size: 0.8125rem;
+  font-size: 1.25rem;
   transform: translateX(-50%);
   pointer-events: none;
   z-index: 10;
@@ -163,6 +177,7 @@ body.panel-hidden .panel {
 
 .btn-primary,
 .btn-secondary,
+.btn-danger,
 .btn-ghost {
   display: inline-flex;
   align-items: center;
@@ -180,7 +195,7 @@ body.panel-hidden .panel {
   border: 0;
   background: var(--ink);
   color: #ffffff;
-  font-size: 1.0625rem;
+  font-size: 1.25rem;
 }
 
 .btn-primary:hover {
@@ -213,7 +228,7 @@ body.panel-hidden .panel {
 .btn-small {
   min-height: 40px;
   padding: 0 12px;
-  font-size: 0.9375rem;
+  font-size: 1.25rem;
 }
 
 /* --- Developer panel (left), the game stays visible on the right --- */
@@ -223,7 +238,7 @@ body.panel-hidden .panel {
   top: 12px;
   bottom: 12px;
   left: 12px;
-  width: min(calc(440px * var(--ui-scale, 1)), calc(100vw - 24px));
+  width: min(calc(600px * var(--ui-scale, 1)), calc(100vw - 24px));
   overflow-y: auto;
   overscroll-behavior: contain;
   border-radius: 14px;
@@ -262,7 +277,7 @@ body.panel-hidden .panel {
 }
 
 .panel-title-row h1 {
-  font-size: 1.375rem;
+  font-size: 1.75rem;
   font-weight: 700;
   line-height: 1.2;
   letter-spacing: -0.01em;
@@ -275,7 +290,7 @@ body.panel-hidden .panel {
 .lede {
   margin-top: 8px;
   color: var(--muted);
-  font-size: 0.9375rem;
+  font-size: 1.25rem;
 }
 
 .actions {
@@ -285,14 +300,10 @@ body.panel-hidden .panel {
   margin-top: 16px;
 }
 
-.actions .btn-secondary kbd {
-  font-size: 0.75rem;
-}
-
 .hint {
   margin-top: 12px;
   color: var(--muted);
-  font-size: 0.875rem;
+  font-size: 1.25rem;
   line-height: 1.8;
 }
 
@@ -303,13 +314,13 @@ body.panel-hidden .panel {
   min-height: 44px;
   margin-top: 6px;
   cursor: pointer;
-  font-size: 0.9375rem;
+  font-size: 1.25rem;
 }
 
 .check input {
   flex: none;
-  width: 20px;
-  height: 20px;
+  width: 24px;
+  height: 24px;
   accent-color: var(--ink);
   cursor: pointer;
 }
@@ -358,7 +369,7 @@ body.panel-hidden .panel {
 .panel-intro {
   margin-top: 16px;
   color: var(--muted);
-  font-size: 0.9375rem;
+  font-size: 1.25rem;
 }
 
 /* --- Problems --- */
@@ -367,7 +378,7 @@ body.panel-hidden .panel {
   margin-top: 22px;
   padding-bottom: 8px;
   border-bottom: 1px solid var(--ink);
-  font-size: 1rem;
+  font-size: 1.375rem;
   font-weight: 700;
 }
 
@@ -396,7 +407,7 @@ body.panel-hidden .panel {
   align-items: baseline;
   gap: 10px;
   padding-top: 2px;
-  font-size: 1rem;
+  font-size: 1.375rem;
   font-weight: 650;
   line-height: 1.35;
 }
@@ -432,11 +443,11 @@ body.panel-hidden .panel {
 
 .problem-impact {
   color: var(--muted);
-  font-size: 0.9375rem;
+  font-size: 1.25rem;
 }
 
 .problem-fix {
-  font-size: 0.9375rem;
+  font-size: 1.25rem;
 }
 
 .problem-fix-label {
@@ -444,7 +455,7 @@ body.panel-hidden .panel {
 }
 
 .problem-howto {
-  font-size: 0.875rem;
+  font-size: 1.25rem;
 }
 
 .problem-howto::before {
@@ -460,7 +471,7 @@ body.panel-hidden .panel {
   border: 1px solid var(--line);
   border-radius: 4px;
   color: var(--muted);
-  font-size: 0.8125rem;
+  font-size: 1.25rem;
   white-space: nowrap;
 }
 
@@ -476,7 +487,7 @@ body.panel-hidden .panel {
   display: inline-block;
   padding: 6px 0;
   cursor: pointer;
-  font-size: 0.875rem;
+  font-size: 1.25rem;
   font-weight: 600;
 }
 
@@ -518,14 +529,14 @@ body.panel-hidden .panel {
 .settings-title {
   padding-bottom: 8px;
   border-bottom: 1px solid var(--ink);
-  font-size: 1rem;
+  font-size: 1.375rem;
   font-weight: 700;
 }
 
 .settings-hint {
   padding-top: 8px;
   color: var(--muted);
-  font-size: 0.875rem;
+  font-size: 1.25rem;
 }
 
 .switch-field,
@@ -551,14 +562,14 @@ body.panel-hidden .panel {
 }
 
 .field-name {
-  font-size: 1rem;
+  font-size: 1.375rem;
   font-weight: 650;
   line-height: 1.35;
 }
 
 .field-desc {
   color: var(--muted);
-  font-size: 0.875rem;
+  font-size: 1.25rem;
 }
 
 /* Switch: the knob's side, not only its colour, shows on and off. */
@@ -605,7 +616,7 @@ body.panel-hidden .panel {
   border: 1px solid var(--muted);
   border-radius: 4px;
   color: var(--muted);
-  font-size: 0.8125rem;
+  font-size: 1.25rem;
   font-weight: 600;
   white-space: nowrap;
 }
@@ -679,8 +690,36 @@ body.panel-hidden .panel {
   cursor: pointer;
 }
 
-#a11y-settings > .btn-secondary {
+.reset-area {
   margin-top: 24px;
+}
+
+.reset-confirm {
+  padding: 16px;
+  border: 2px solid var(--alert);
+  border-radius: 10px;
+}
+
+.reset-question {
+  font-weight: 650;
+}
+
+.reset-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.btn-danger {
+  padding: 0 16px;
+  border: 0;
+  background: var(--alert);
+  color: #ffffff;
+}
+
+.btn-danger:hover {
+  background: #a82424;
 }
 
 /* --- Captions and sound radar (drawn by cue-view.ts from a11y.audio.getCues()) --- */
@@ -728,12 +767,13 @@ body.panel-hidden .panel {
   background: rgba(0, 0, 0, 0.85);
   color: #ffffff;
   white-space: nowrap;
+  font-size: 1.5rem;
 }
 
 .marker-label {
   padding: 0.15em 0.55em;
   border-radius: 4px;
-  font-size: 1rem;
+  font-size: 1.25rem;
 }
 
 #captions {
@@ -768,7 +808,7 @@ body.panel-hidden .panel {
 
 .caption-where {
   color: #d6dbe1;
-  font-size: 0.875em;
+  font-size: 1.25rem;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -783,12 +823,15 @@ body.panel-hidden .panel {
 
 .raw pre,
 .code {
+  /* Code keeps its own spacing, also with the readable font. */
+  letter-spacing: normal;
+  word-spacing: normal;
   overflow: auto;
   border-radius: 8px;
   background: var(--code-bg);
   color: var(--code-text);
   font-family: var(--mono);
-  font-size: 0.8125rem;
+  font-size: 1.25rem;
   line-height: 1.6;
 }
 
@@ -801,7 +844,6 @@ body.panel-hidden .panel {
 .snippet .code {
   margin-top: 6px;
   padding: 12px 14px;
-  font-size: 0.75rem;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -815,4 +857,6 @@ code {
 #panel-integration .code {
   margin: 16px 0;
   padding: 16px 18px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }

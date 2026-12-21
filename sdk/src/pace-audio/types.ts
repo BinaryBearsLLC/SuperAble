@@ -1,4 +1,5 @@
-export type AudioChannel = "master" | "sfx" | "music";
+/** Volume channels: everything, sound effects, music, and voices/dialogue. */
+export type AudioChannel = "master" | "sfx" | "music" | "voice";
 
 export type AudioCueCategory = "danger" | "interaction" | "environment" | "dialogue";
 
@@ -69,6 +70,9 @@ export interface AudioModule {
    * both captions and the sound radar off.
    */
   getCues(): ReadonlyArray<ActiveCue>;
-  /** Effective volume (0.0–1.0) for a channel: `master` alone, or `master × sfx` / `master × music`. */
+  /**
+   * Effective volume (0.0–1.0) for a channel: `master` alone, or `master × sfx`,
+   * `master × music`, `master × voice`.
+   */
   getGain(channel: AudioChannel): number;
 }

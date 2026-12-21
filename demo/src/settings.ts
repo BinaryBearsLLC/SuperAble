@@ -71,6 +71,11 @@ export class SettingsScreen {
           (config) => config.paceAudio.musicVolume,
           (musicVolume) => ({ paceAudio: { musicVolume } })
         ),
+        this.slider(
+          "Voices",
+          (config) => config.paceAudio.voiceVolume,
+          (voiceVolume) => ({ paceAudio: { voiceVolume } })
+        ),
       ]),
       this.group("Game", [
         this.choices(
@@ -266,13 +271,53 @@ export class SettingsScreen {
     return field;
   }
 
+  /** Reset asks first: one stray click must not throw away a player's whole setup. */
   private resetButton(): HTMLElement {
+    const area = make("div", "reset-area");
     const reset = make("button", "btn-secondary", "Reset accessibility settings");
     reset.type = "button";
+
+    const confirm = make("div", "reset-confirm");
+    const questionId = nextId("question");
+    const question = make("p", "reset-question", "Reset every accessibility setting?");
+    question.id = questionId;
+    confirm.setAttribute("role", "group");
+    confirm.setAttribute("aria-labelledby", questionId);
+    const yes = make("button", "btn-danger", "Reset settings");
+    yes.type = "button";
+    const no = make("button", "btn-secondary", "Keep my settings");
+    no.type = "button";
+    const buttons = make("div", "reset-buttons");
+    buttons.append(no, yes);
+    confirm.append(question, buttons);
+    confirm.hidden = true;
+
+    const ask = (asking: boolean): void => {
+      confirm.hidden = !asking;
+      reset.hidden = asking;
+      // The safe choice gets focus; afterwards, focus returns to where the player was.
+      (asking ? no : reset).focus();
+    };
     reset.addEventListener("click", () => {
+      this.status.textContent = "";
+      ask(true);
+    });
+    no.addEventListener("click", () => {
+      ask(false);
+    });
+    yes.addEventListener("click", () => {
       this.a11y.resetConfig();
+      ask(false);
       this.status.textContent = "Accessibility settings reset";
     });
-    return reset;
+    confirm.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        ask(false);
+      }
+    });
+
+    area.append(reset, confirm);
+    return area;
   }
 }

@@ -69,11 +69,33 @@ describe("pace", () => {
 describe("audio gains", () => {
   it("combines the master volume with each channel", () => {
     const a11y = createSdk();
-    a11y.updateConfig({ paceAudio: { masterVolume: 0.5, sfxVolume: 0.8, musicVolume: 0.2 } });
+    a11y.updateConfig({
+      paceAudio: { masterVolume: 0.5, sfxVolume: 0.8, musicVolume: 0.2, voiceVolume: 0.6 },
+    });
 
     expect(a11y.audio.getGain("master")).toBeCloseTo(0.5);
     expect(a11y.audio.getGain("sfx")).toBeCloseTo(0.4);
     expect(a11y.audio.getGain("music")).toBeCloseTo(0.1);
+    expect(a11y.audio.getGain("voice")).toBeCloseTo(0.3);
+  });
+
+  it("keeps the voice volume in range, and full for settings saved before it existed", () => {
+    const saved = createSdk();
+    saved.updateConfig({ paceAudio: { voiceVolume: 7 } });
+    expect(saved.getConfig().paceAudio.voiceVolume).toBe(1);
+    saved.updateConfig({ paceAudio: { voiceVolume: -1 } });
+    expect(saved.getConfig().paceAudio.voiceVolume).toBe(0);
+    saved.dispose();
+
+    const old = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "{}") as {
+      paceAudio: Record<string, unknown>;
+    };
+    delete old.paceAudio.voiceVolume;
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(old));
+
+    const a11y = createSdk();
+    expect(a11y.getConfig().paceAudio.voiceVolume).toBe(1);
+    expect(a11y.audio.getGain("voice")).toBe(1);
   });
 });
 

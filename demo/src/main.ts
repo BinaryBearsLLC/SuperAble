@@ -8,7 +8,8 @@ const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+// Soft shadows (since r182 PCFShadowMap is soft; PCFSoftShadowMap was removed).
+renderer.shadowMap.type = THREE.PCFShadowMap;
 document.body.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
@@ -125,10 +126,38 @@ let pitch = -0.12;
 
 const keys = new Set<string>();
 
+/** What each physical key types on the player's keyboard layout (Chrome and Edge only). */
+type KeyboardLayoutMap = { get(code: string): string | undefined };
+let layoutMap: KeyboardLayoutMap | null = null;
+const keyboardApi = (
+  navigator as Navigator & { keyboard?: { getLayoutMap?: () => Promise<KeyboardLayoutMap> } }
+).keyboard;
+void keyboardApi?.getLayoutMap?.().then(
+  (map) => {
+    layoutMap = map;
+  },
+  () => undefined
+);
+
+/**
+ * Alt + the key labelled A on the player's keyboard (QWERTY, AZERTY, QWERTZ...): the letter
+ * typed decides, not the key's position. Where Alt turns letters into symbols (macOS Option:
+ * "å"), the layout map tells which key types "a"; without one, the QWERTY position is used.
+ */
+function isSettingsShortcut(event: KeyboardEvent): boolean {
+  if (!event.altKey || event.ctrlKey || event.metaKey) {
+    return false;
+  }
+  if (/^[a-z]$/i.test(event.key)) {
+    return event.key.toLowerCase() === "a";
+  }
+  return layoutMap ? layoutMap.get(event.code) === "a" : event.code === "KeyA";
+}
+
 window.addEventListener("keydown", (event) => {
   ensureAudioContext();
   // This game's shortcut for its accessibility settings (the game picks the key, not SuperAble).
-  if (event.altKey && event.code === "KeyA") {
+  if (isSettingsShortcut(event)) {
     event.preventDefault();
     openAccessibilitySettings();
     return;
@@ -237,11 +266,8 @@ function playBeep(): void {
   const speaker = speakers[index]!;
 
   // SuperAble integration: report the sound (even if the browser still blocks audio).
-  a11y.audio.emitCue({
-    label: "Beep",
-    position: speaker.getWorldPosition(cuePosition),
-    category: "danger",
-  });
+  const position = speaker.getWorldPosition(cuePosition);
+  a11y.audio.emitCue({ label: "Beep", position, category: "danger" });
 
   if (!audioCtx || audioCtx.state !== "running") {
     return;
@@ -300,15 +326,19 @@ window.addEventListener("resize", () => {
 });
 
 // --- Main Loop ---
-const clock = new THREE.Clock();
+// THREE.Timer replaces the deprecated THREE.Clock (r183).
+const timer = new THREE.Timer();
+// Uses the Page Visibility API: time the tab spent hidden is not one huge frame.
+timer.connect(document);
 const forward = new THREE.Vector3();
 const right = new THREE.Vector3();
 const moveDir = new THREE.Vector3();
 
-function animate(): void {
+function animate(timestamp?: number): void {
   requestAnimationFrame(animate);
 
-  const rawDelta = Math.min(clock.getDelta(), 0.05);
+  timer.update(timestamp);
+  const rawDelta = Math.min(timer.getDelta(), 0.05);
   // Game time: slowed down or stopped by the player's speed and pause settings.
   const delta = a11y.pace.getDelta(rawDelta);
   gameTime += delta;

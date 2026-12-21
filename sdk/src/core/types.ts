@@ -42,9 +42,11 @@ export interface A11yPaceAudioConfig {
   sfxVolume: number;
   /** Background music gain multiplier (0.0 to 1.0). */
   musicVolume: number;
-  /** Enable directional visual indicators for off-screen audio cues. */
+  /** Voices and dialogue gain multiplier (0.0 to 1.0). */
+  voiceVolume: number;
+  /** The player wants to see where sounds come from (see `audio.getCues()`). */
   soundRadarEnabled: boolean;
-  /** Enable on-screen closed captions for emitted audio cues. */
+  /** The player wants sounds shown as captions (see `audio.getCues()`). */
   captionsEnabled: boolean;
 }
 

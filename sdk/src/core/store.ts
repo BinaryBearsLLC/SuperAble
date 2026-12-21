@@ -164,6 +164,9 @@ function sanitizeConfig(raw: unknown, base: DeepReadonly<A11yConfig>): A11yConfi
     if (typeof pa.musicVolume === "number") {
       next.paceAudio.musicVolume = clamp(pa.musicVolume, 0, 1, next.paceAudio.musicVolume);
     }
+    if (typeof pa.voiceVolume === "number") {
+      next.paceAudio.voiceVolume = clamp(pa.voiceVolume, 0, 1, next.paceAudio.voiceVolume);
+    }
     if (typeof pa.soundRadarEnabled === "boolean") {
       next.paceAudio.soundRadarEnabled = pa.soundRadarEnabled;
     }

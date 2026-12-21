@@ -51,6 +51,7 @@ describe("public API", () => {
     expectTypeOf<SuperAble["pace"]>().toEqualTypeOf<PaceModule>();
     expectTypeOf<SuperAble["audio"]>().toEqualTypeOf<AudioModule>();
     expectTypeOf<AudioModule["getGain"]>().parameter(0).toEqualTypeOf<AudioChannel>();
+    expectTypeOf<AudioChannel>().toEqualTypeOf<"master" | "sfx" | "music" | "voice">();
     expectTypeOf<AudioModule["emitCue"]>().parameter(0).toEqualTypeOf<AudioCueOptions>();
     expectTypeOf<AudioCueOptions["category"]>().toEqualTypeOf<AudioCueCategory>();
     expectTypeOf<AudioCueOptions["speaker"]>().toEqualTypeOf<string | undefined>();

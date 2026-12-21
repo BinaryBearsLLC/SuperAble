@@ -50,6 +50,8 @@ export interface A11yConfig {
     sfxVolume: number;
     /** Background music gain multiplier (0.0 to 1.0). */
     musicVolume: number;
+    /** Voices and dialogue gain multiplier (0.0 to 1.0). */
+    voiceVolume: number;
     /** The player wants to see where sounds come from (see `audio.getCues()`). */
     soundRadarEnabled: boolean;
     /** The player wants sounds shown as captions (see `audio.getCues()`). */
@@ -244,7 +246,7 @@ export interface PaceModule {
 
 #### Audio Module (`a11y.audio`)
 
-Integration: call `emitCue()` whenever the game plays a meaningful sound, multiply the game's own gains by `getGain(channel)`, and every frame draw `getCues()` in the game's own style. SuperAble decides which cues are active, for how long, and where each comes from compared with the camera; the game decides how they look and where on screen.
+Integration: call `emitCue()` whenever the game plays a meaningful sound, multiply the game's own gains by `getGain(channel)` (separate channels for effects, music and voices, as the guidelines ask, so dialogue can stay audible over the rest), and every frame draw `getCues()` in the game's own style. SuperAble decides which cues are active, for how long, and where each comes from compared with the camera; the game decides how they look and where on screen.
 
 - A cue is kept only while the player has captions or the sound radar on (the `noAudio` preset turns on both); otherwise `emitCue()` ignores it and `getCues()` is empty. Each `ActiveCue` says what the player wants: `caption` (show it as text) and `radar` (show where it comes from).
 - `direction.angle` is in radians around the view axis (0 ahead, +π/2 right, ±π behind, −π/2 left); `direction.word` is the same in one word: `ahead` within 30°, `behind` beyond 150°, otherwise `left` or `right`. It is `null` when the sound is on the camera. It is measured from the camera's last rendered view, so call `getCues()` after `renderer.render()`.
@@ -269,7 +271,7 @@ for (const cue of a11y.audio.getCues()) {
 ```
 
 ```ts
-export type AudioChannel = "master" | "sfx" | "music";
+export type AudioChannel = "master" | "sfx" | "music" | "voice";
 export type AudioCueCategory = "danger" | "interaction" | "environment" | "dialogue";
 export type CueDirectionWord = "ahead" | "behind" | "left" | "right";
 

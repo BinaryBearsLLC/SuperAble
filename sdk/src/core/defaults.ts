@@ -70,6 +70,7 @@ export function createDefaultConfig(): A11yConfig {
       masterVolume: 1.0,
       sfxVolume: 1.0,
       musicVolume: 1.0,
+      voiceVolume: 1.0,
       soundRadarEnabled: false,
       captionsEnabled: false,
     },

@@ -40,9 +40,10 @@ No new accessibility features: make what exists reliable and easy to integrate.
 ## Milestone 2 — Pace & Audio Module (`sdk/src/pace-audio`)
 
 - [x] `a11y.pace.getDelta(rawDelta)` slow-motion (`0.25x`–`1.0x`) and global pause (`isPaused()`, `togglePause()`).
-- [x] 3 separate Web Audio volume controls (`master`, `sfx`, `music`) exposed via `getGain(channel)`.
+- [x] Separate Web Audio volume controls (`master`, `sfx`, `music`, and `voice` since the audit follow-up) exposed via `getGain(channel)`.
 - [x] **Visual Sound Radar** (directional indicators for off-screen cues) + closed captions: the game reports sounds with `a11y.audio.emitCue()` and draws `a11y.audio.getCues()` (direction, timing) its own way (headless since Milestone 1.5 Phase 4).
 - [x] Audit follow-up: the game decides how cues read and look — per cue `speaker` and `durationMs` (cue time stops while paused), its own colour and icon per category (the demo gives each category an icon, so none is told by colour alone); presets the SDK cannot deliver yet stay off and are reported by `getPresets()` as unavailable ("Coming soon").
+- [x] Audit follow-up 2: `voice` volume channel (`paceAudio.voiceVolume`, separate from effects and music). Demo, as the example games copy: no text under 20 CSS px (XAG 101: 18 px tall on PC, checked by a test), reset asks for confirmation (Escape or "Keep my settings" cancels), `Alt+A` follows the keyboard layout (AZERTY), Three.js 0.188 with `THREE.Timer` (Clock is deprecated since r183) and `PCFShadowMap` (PCFSoftShadowMap was removed in r182), with a test that fails on Three.js deprecation warnings.
 - _Targets:_ deaf & hard-of-hearing players, auditory processing overload, slower motor/cognitive processing, fatigue.
 
 ---
