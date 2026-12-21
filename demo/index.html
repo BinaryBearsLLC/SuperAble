@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>SuperAble — Hostile test scene</title>
+    <title>SuperAble demo</title>
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
@@ -11,135 +11,117 @@
     <div id="crosshair" aria-hidden="true"></div>
 
     <div id="hud" class="hud" aria-hidden="true">
-      <span><kbd>Esc</kbd> Pause</span>
+      <span><kbd>Esc</kbd> Back to the panel</span>
       <span><kbd>F</kbd> Flash now</span>
       <span><kbd>B</kbd> Beep now</span>
       <span><kbd>Alt</kbd>+<kbd>A</kbd> Accessibility</span>
     </div>
 
-    <main id="pause" class="pause">
-      <div class="sheet">
-        <section class="intro" aria-labelledby="intro-title">
-          <h1 id="intro-title">Hostile test scene</h1>
-          <p class="lede">
-            A small game with common accessibility problems, built in on purpose. SuperAble has to
-            fix them from outside, without touching the game's code.
-          </p>
+    <button id="show-panel" class="show-panel" type="button" hidden>Show demo panel</button>
+
+    <aside id="panel" class="panel" aria-labelledby="panel-title">
+      <header class="panel-head">
+        <div class="panel-title-row">
+          <h1 id="panel-title">SuperAble demo</h1>
+          <button id="hide-panel" class="btn-ghost" type="button">Hide panel</button>
+        </div>
+        <p class="lede">
+          A Three.js game with accessibility problems built in on purpose. SuperAble removes them
+          from outside: the game only calls its API.
+        </p>
+        <div class="actions">
           <button id="play" class="btn-primary" type="button">Play</button>
+          <button id="open-menu" class="btn-secondary" type="button">
+            Accessibility menu <kbd>Alt+A</kbd>
+          </button>
+        </div>
+        <p class="hint">
+          Play locks the mouse. <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move,
+          <kbd>Shift</kbd> sprint, <kbd>Space</kbd> jump, <kbd>Esc</kbd> comes back here.
+        </p>
+        <label class="check">
+          <input id="auto-events" type="checkbox" checked />
+          <span>Run the flash and the beeps automatically</span>
+        </label>
+      </header>
 
-          <h2 class="intro-heading">Controls</h2>
-          <dl class="controls">
-            <div>
-              <dt><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></dt>
-              <dd>Move</dd>
-            </div>
-            <div>
-              <dt><kbd>Shift</kbd></dt>
-              <dd>Sprint while held</dd>
-            </div>
-            <div>
-              <dt><kbd>Space</kbd></dt>
-              <dd>Jump</dd>
-            </div>
-            <div>
-              <dt>Mouse</dt>
-              <dd>Look around</dd>
-            </div>
-            <div>
-              <dt><kbd>Esc</kbd></dt>
-              <dd>Pause</dd>
-            </div>
-            <div>
-              <dt><kbd>Alt</kbd>+<kbd>A</kbd></dt>
-              <dd>Accessibility menu</dd>
-            </div>
-            <div>
-              <dt><kbd>F</kbd> / <kbd>B</kbd></dt>
-              <dd>Trigger a flash or a beep now</dd>
-            </div>
-          </dl>
-        </section>
-
-        <section class="bench" aria-label="Test bench">
-          <div class="tabs" role="tablist" aria-label="Test bench">
-            <button
-              id="tab-problems"
-              class="tab"
-              type="button"
-              role="tab"
-              aria-selected="true"
-              aria-controls="panel-problems"
-            >
-              Problems
-            </button>
-            <button
-              id="tab-settings"
-              class="tab"
-              type="button"
-              role="tab"
-              aria-selected="false"
-              aria-controls="panel-settings"
-              tabindex="-1"
-            >
-              Player settings
-            </button>
-            <button
-              id="tab-integration"
-              class="tab"
-              type="button"
-              role="tab"
-              aria-selected="false"
-              aria-controls="panel-integration"
-              tabindex="-1"
-            >
-              Integration
-            </button>
-          </div>
-
-          <div id="panel-problems" class="tab-panel" role="tabpanel" aria-labelledby="tab-problems">
-            <p class="panel-intro">
-              Each problem below is built into the scene. Fixes marked Ready to try work now from
-              the Accessibility menu; the others ship in the milestone shown.
-            </p>
-            <ul id="problem-list" class="problems"></ul>
-          </div>
-
-          <div
-            id="panel-settings"
-            class="tab-panel"
-            role="tabpanel"
-            aria-labelledby="tab-settings"
-            hidden
-          >
-            <p class="panel-intro">
-              What the player chose in the Accessibility menu, read live from SuperAble and saved in
-              this browser. Sound and Game already change this scene; the rest arrives with the
-              milestones under Problems.
-            </p>
-            <div id="settings-readout"></div>
-            <details class="raw">
-              <summary>Raw config from <code>getConfig()</code></summary>
-              <pre id="raw-config"></pre>
-            </details>
-          </div>
-
-          <div
-            id="panel-integration"
-            class="tab-panel"
-            role="tabpanel"
-            aria-labelledby="tab-integration"
-            hidden
-          >
-            <p class="panel-intro">
-              This is everything the demo does with SuperAble. The optional part powers the Player
-              settings tab.
-            </p>
-            <pre class="code"><code id="integration-code"></code></pre>
-            <button id="copy-code" class="btn-secondary" type="button">Copy code</button>
-          </div>
-        </section>
+      <div class="tabs" role="tablist" aria-label="Demo panel">
+        <button
+          id="tab-problems"
+          class="tab"
+          type="button"
+          role="tab"
+          aria-selected="true"
+          aria-controls="panel-problems"
+        >
+          Problems
+        </button>
+        <button
+          id="tab-settings"
+          class="tab"
+          type="button"
+          role="tab"
+          aria-selected="false"
+          aria-controls="panel-settings"
+          tabindex="-1"
+        >
+          Player settings
+        </button>
+        <button
+          id="tab-integration"
+          class="tab"
+          type="button"
+          role="tab"
+          aria-selected="false"
+          aria-controls="panel-integration"
+          tabindex="-1"
+        >
+          Integration
+        </button>
       </div>
-    </main>
+
+      <div id="panel-problems" class="tab-panel" role="tabpanel" aria-labelledby="tab-problems">
+        <h2 class="group-title">Fixed in this build</h2>
+        <ul id="ready-list" class="problems"></ul>
+        <h2 class="group-title">Coming next</h2>
+        <ul id="planned-list" class="problems"></ul>
+      </div>
+
+      <div
+        id="panel-settings"
+        class="tab-panel"
+        role="tabpanel"
+        aria-labelledby="tab-settings"
+        hidden
+      >
+        <p class="panel-intro">
+          What the player chose in the Accessibility menu, read live with
+          <code>a11y.subscribe()</code> and saved in this browser.
+        </p>
+        <div id="settings-readout"></div>
+        <details class="raw">
+          <summary>Raw config from <code>getConfig()</code></summary>
+          <pre id="raw-config"></pre>
+        </details>
+        <button id="reset-settings" class="btn-secondary" type="button">
+          Reset SuperAble settings
+        </button>
+      </div>
+
+      <div
+        id="panel-integration"
+        class="tab-panel"
+        role="tabpanel"
+        aria-labelledby="tab-integration"
+        hidden
+      >
+        <p class="panel-intro">
+          Everything this game does with SuperAble. Each fix under Problems shows its own lines.
+        </p>
+        <pre class="code"><code id="integration-code"></code></pre>
+        <button id="copy-code" class="btn-secondary" type="button">Copy code</button>
+      </div>
+    </aside>
 
     <script type="module" src="/src/main.ts"></script>
   </body>

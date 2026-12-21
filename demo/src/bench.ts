@@ -1,9 +1,11 @@
 import type { A11yConfig, DeepReadonly, MenuPosition, PresetId, SuperAble } from "superable";
 import { PROBLEMS } from "./problems";
+import type { Problem } from "./problems";
 
 /**
- * Test bench shown on the pause screen. It only *reads* SuperAble (getConfig/subscribe):
- * no accessibility logic lives in the demo (AGENTS.md rule 1).
+ * Demo panel for developers. It only *reads* SuperAble (getConfig/subscribe) and calls
+ * its public API (openMenu, resetConfig): no accessibility logic lives in the demo
+ * (AGENTS.md rule 1). Fixes are turned on by the player, in SuperAble's own menu.
  */
 
 export const INTEGRATION_SNIPPET = `import { SuperAble } from "superable";
@@ -14,8 +16,8 @@ const a11y = new SuperAble({ renderer, scene, camera });
 const dt = a11y.pace.getDelta(clock.getDelta());
 
 // When a sound plays: captions, sound radar and the player's volume.
-a11y.audio.emitCue({ label: "Beep", position: source.position, category: "danger" });
-gainNode.gain.value = a11y.audio.getGain("sfx");
+a11y.audio.emitCue({ label: "Beep", position: speaker.position, category: "danger" });
+gain.gain.value = 0.25 * a11y.audio.getGain("sfx");
 
 // Optional: read the player's choices, now and whenever they change.
 a11y.subscribe((config) => updateMyUi(config));`;
@@ -37,6 +39,8 @@ const POSITION_LABELS: Record<MenuPosition, string> = {
 export interface BenchActions {
   flash(): void;
   beep(): void;
+  /** Whether the flash and the beeps also fire on their own timers. */
+  setAutoEvents(on: boolean): void;
 }
 
 function byId<T extends HTMLElement>(id: string): T {
@@ -62,41 +66,77 @@ function make<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
-function renderProblems(actions: BenchActions): void {
-  const list = byId<HTMLUListElement>("problem-list");
-  for (const problem of PROBLEMS) {
-    const item = make("li", "problem");
-    const body = make("div", "problem-body");
-    body.append(
-      make("h3", "problem-title", problem.title),
-      make("p", "problem-impact", problem.impact)
+/** One problem: what it is, who it hurts, its fix and (when shipped) its live state and code. */
+function renderProblem(
+  problem: Problem,
+  actions: BenchActions
+): {
+  item: HTMLLIElement;
+  sync?: (config: DeepReadonly<A11yConfig>) => void;
+} {
+  const item = make("li", "problem");
+  const head = make("div", "problem-head");
+  head.appendChild(make("h3", "problem-title", problem.title));
+  if (problem.trigger) {
+    const trigger = problem.trigger;
+    const run = make(
+      "button",
+      "btn-secondary btn-small",
+      trigger === "flash" ? "Flash now" : "Beep now"
     );
-    const fix = make("p", "problem-fix");
-    fix.append(
-      make("span", "problem-fix-label", "Fix: "),
-      problem.fix,
-      problem.ready
-        ? make("span", "tag tag-ready", "Ready to try")
-        : make("span", "tag", `Milestone ${problem.milestone}`)
-    );
-    body.appendChild(fix);
-    item.appendChild(body);
-
-    if (problem.trigger) {
-      const label = problem.trigger === "flash" ? "Flash now" : "Beep now";
-      const run = make("button", "btn-secondary btn-small", label);
-      run.type = "button";
-      run.addEventListener("click", () => {
-        if (problem.trigger === "flash") {
-          actions.flash();
-        } else {
-          actions.beep();
-        }
-      });
-      item.appendChild(run);
-    }
-    list.appendChild(item);
+    run.type = "button";
+    run.addEventListener("click", () => {
+      if (trigger === "flash") {
+        actions.flash();
+      } else {
+        actions.beep();
+      }
+    });
+    head.appendChild(run);
   }
+  item.append(head, make("p", "problem-impact", problem.impact));
+
+  const fix = make("p", "problem-fix");
+  fix.append(make("span", "problem-fix-label", "Fix "), problem.fix);
+  item.appendChild(fix);
+
+  if (!problem.ready) {
+    fix.appendChild(make("span", "tag", `Milestone ${problem.milestone}`));
+    return { item };
+  }
+
+  const { ready } = problem;
+  const state = make("span", "state");
+  fix.appendChild(state);
+  const howTo = make("p", "problem-howto", ready.howTo);
+  const code = make("details", "snippet");
+  const pre = make("pre", "code");
+  pre.appendChild(make("code", "", ready.code));
+  code.append(make("summary", "", "Code in this game"), pre);
+  item.append(howTo, code);
+
+  return {
+    item,
+    sync: (config) => {
+      const on = ready.isOn(config);
+      item.classList.toggle("is-fixed", on);
+      state.textContent = on ? "On" : "Off";
+      state.classList.toggle("is-on", on);
+      howTo.hidden = on;
+    },
+  };
+}
+
+function renderProblems(actions: BenchActions): Array<(config: DeepReadonly<A11yConfig>) => void> {
+  const syncs: Array<(config: DeepReadonly<A11yConfig>) => void> = [];
+  for (const problem of PROBLEMS) {
+    const { item, sync } = renderProblem(problem, actions);
+    byId(problem.ready ? "ready-list" : "planned-list").appendChild(item);
+    if (sync) {
+      syncs.push(sync);
+    }
+  }
+  return syncs;
 }
 
 function readoutGroup(title: string, rows: Array<[string, string, boolean?]>): HTMLElement {
@@ -201,10 +241,44 @@ function setupCopy(): void {
   });
 }
 
+/** Panel chrome: hide/show, open SuperAble's menu, reset, automatic events. */
+function setupPanel(a11y: SuperAble, actions: BenchActions): void {
+  const show = byId<HTMLButtonElement>("show-panel");
+  const setHidden = (hidden: boolean): void => {
+    document.body.classList.toggle("panel-hidden", hidden);
+    show.hidden = !hidden;
+    (hidden ? show : byId("hide-panel")).focus();
+  };
+  byId("hide-panel").addEventListener("click", () => {
+    setHidden(true);
+  });
+  show.addEventListener("click", () => {
+    setHidden(false);
+  });
+  byId("open-menu").addEventListener("click", () => {
+    a11y.openMenu();
+  });
+  byId("reset-settings").addEventListener("click", () => {
+    a11y.resetConfig();
+  });
+  const auto = byId<HTMLInputElement>("auto-events");
+  auto.addEventListener("change", () => {
+    actions.setAutoEvents(auto.checked);
+  });
+  actions.setAutoEvents(auto.checked);
+}
+
 export function mountBench(a11y: SuperAble, actions: BenchActions): void {
-  renderProblems(actions);
+  const problemSyncs = renderProblems(actions);
+  setupPanel(a11y, actions);
   setupTabs();
   setupCopy();
-  renderSettings(a11y.getConfig());
-  a11y.subscribe(renderSettings);
+  const render = (config: DeepReadonly<A11yConfig>): void => {
+    renderSettings(config);
+    for (const sync of problemSyncs) {
+      sync(config);
+    }
+  };
+  render(a11y.getConfig());
+  a11y.subscribe(render);
 }

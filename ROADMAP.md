@@ -32,7 +32,7 @@ No new accessibility features: make what exists reliable and easy to integrate.
 - [x] Phase 1 — Foundations: clean-clone `typecheck`/`dev` work without manual steps; SDK rebuilt live in `npm run dev`; Vitest unit tests + Playwright browser tests; ESLint (enforcing the golden rules) + Prettier; GitHub Actions CI running `npm run check`.
 - [x] Phase 2 — API contract: public surface reduced to `SuperAble` + types (guarded by a test), `docs/SPEC.md` aligned with the real API, package metadata (author BinaryBears LLC, repository, keywords, `sideEffects: false`, LICENSE in the package, version read from `package.json`), package validated by `publint` + `arethetypeswrong` in `npm run check`.
   - README rewrite deferred until the project is publicly announced (also the npm package README).
-- [x] Phase 3 — Demo & menu UI: redesigned SuperAble menu (clear sections, big targets, sheet docked to its button); demo pause screen with a guide to the hostile problems (who they hurt, which milestone fixes them), live player-settings readout (display only, no accessibility logic), integration snippet, `F`/`B` hotkeys to trigger a flash or beep on demand.
+- [x] Phase 3 — Demo & menu UI: redesigned SuperAble menu (compact settings panel, whole-row switches, native radio groups, big targets); demo turned into a developer playground: the game stays visible beside a panel listing each built-in problem with who it hurts, its fix, the live fix state, how to try it and the code the game added; live player-settings readout (display only, no accessibility logic), integration snippet, automatic events that can be turned off, `F`/`B` hotkeys.
 
 ---
 

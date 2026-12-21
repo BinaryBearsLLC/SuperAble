@@ -6,6 +6,8 @@ import { mountBench } from "./bench";
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 document.body.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
@@ -24,17 +26,33 @@ scene.add(ambientLight);
 
 const sunLight = new THREE.DirectionalLight(0xffffff, 1.1);
 sunLight.position.set(18, 30, 14);
+sunLight.castShadow = true;
+sunLight.shadow.mapSize.set(2048, 2048);
+Object.assign(sunLight.shadow.camera, { left: -40, right: 40, top: 40, bottom: -40, far: 90 });
 scene.add(sunLight);
 
-// --- Green Floor ---
+// --- Green Floor with a 2 m grid (makes movement and game speed easy to read) ---
 const ARENA_HALF_SIZE = 38;
+const tile = document.createElement("canvas");
+tile.width = tile.height = 128;
+const tileCtx = tile.getContext("2d");
+if (tileCtx) {
+  tileCtx.fillStyle = "#3b7a3b";
+  tileCtx.fillRect(0, 0, 128, 128);
+  tileCtx.strokeStyle = "#4f914f";
+  tileCtx.lineWidth = 4;
+  tileCtx.strokeRect(0, 0, 128, 128);
+}
+const floorTexture = new THREE.CanvasTexture(tile);
+floorTexture.colorSpace = THREE.SRGBColorSpace;
+floorTexture.wrapS = floorTexture.wrapT = THREE.RepeatWrapping;
+floorTexture.repeat.set(40, 40);
+floorTexture.anisotropy = renderer.capabilities.getMaxAnisotropy();
 const floorGeometry = new THREE.PlaneGeometry(80, 80);
-const floorMaterial = new THREE.MeshStandardMaterial({
-  color: 0x3b7a3b,
-  roughness: 0.9,
-});
+const floorMaterial = new THREE.MeshStandardMaterial({ map: floorTexture, roughness: 0.9 });
 const floor = new THREE.Mesh(floorGeometry, floorMaterial);
 floor.rotation.x = -Math.PI / 2;
+floor.receiveShadow = true;
 scene.add(floor);
 
 // Simple perimeter pillars so spatial movement is clear
@@ -53,9 +71,27 @@ const pillarCoords: ReadonlyArray<[number, number]> = [
 ];
 for (const [x, z] of pillarCoords) {
   const pillar = new THREE.Mesh(pillarGeometry, pillarMaterial);
+  pillar.castShadow = true;
   pillar.position.set(x, 2, z);
   scene.add(pillar);
 }
+
+// --- Two alarm speakers, out of view to the left and right of the start position ---
+const speakerMaterial = new THREE.MeshStandardMaterial({ color: 0x2b2f36, roughness: 0.6 });
+const speakerHeadMaterial = new THREE.MeshStandardMaterial({ color: 0xd9822b, roughness: 0.5 });
+const speakers = [new THREE.Vector3(-18, 0, 6), new THREE.Vector3(14, 0, 6)].map((position) => {
+  const speaker = new THREE.Group();
+  const post = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.5, 2.4, 16), speakerMaterial);
+  post.position.y = 1.2;
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.6, 20, 14), speakerHeadMaterial);
+  head.position.y = 2.7;
+  post.castShadow = true;
+  head.castShadow = true;
+  speaker.add(post, head);
+  speaker.position.copy(position);
+  scene.add(speaker);
+  return speaker;
+});
 
 // --- Red Moving Enemy Cube (intentionally low colorblind contrast on green floor) ---
 const enemyGeometry = new THREE.BoxGeometry(1.6, 1.6, 1.6);
@@ -64,6 +100,7 @@ const enemyMaterial = new THREE.MeshStandardMaterial({
   roughness: 0.75,
 });
 const enemy = new THREE.Mesh(enemyGeometry, enemyMaterial);
+enemy.castShadow = true;
 enemy.position.set(0, 0.8, -10);
 scene.add(enemy);
 
@@ -75,11 +112,13 @@ const JUMP_VELOCITY = 7.5;
 const GRAVITY = 20.0;
 const MOUSE_SENSITIVITY = 0.0022;
 
-const playerPosition = new THREE.Vector3(0, EYE_HEIGHT, 10);
+// Start a little left of centre, so the arena sits right of the demo panel.
+const playerPosition = new THREE.Vector3(-4, EYE_HEIGHT, 10);
 let velocityY = 0;
 let isGrounded = true;
 let yaw = 0;
-let pitch = 0;
+// Look slightly down, so the whole arena floor is in view.
+let pitch = -0.12;
 
 const keys = new Set<string>();
 
@@ -105,6 +144,7 @@ window.addEventListener("blur", () => {
 
 const flashOverlayEl = document.getElementById("flash-overlay");
 const playButton = document.getElementById("play");
+const showPanelButton = document.getElementById("show-panel");
 
 function requestPointerLock(): void {
   ensureAudioContext();
@@ -118,9 +158,10 @@ playButton?.addEventListener("click", requestPointerLock);
 document.addEventListener("pointerlockchange", () => {
   const playing = document.pointerLockElement === renderer.domElement;
   document.body.classList.toggle("is-playing", playing);
-  // Offer "Play" to keyboard users, unless the SuperAble menu took focus.
+  // Back from playing: give keyboard users a place to continue, unless SuperAble's menu took focus.
   if (!playing && !a11y.isMenuOpen()) {
-    playButton?.focus({ preventScroll: true });
+    const panelHidden = document.body.classList.contains("panel-hidden");
+    (panelHidden ? showPanelButton : playButton)?.focus({ preventScroll: true });
   }
 });
 
@@ -134,7 +175,7 @@ document.addEventListener("mousemove", (event) => {
   pitch = Math.max(-maxPitch, Math.min(maxPitch, pitch));
 });
 
-// --- Hostile Audio: Directional Web Audio Beep (Left or Right every 4 seconds) ---
+// --- Hostile Audio: a beep from one of the speakers every 4 seconds ---
 let audioCtx: AudioContext | null = null;
 
 function ensureAudioContext(): void {
@@ -146,35 +187,37 @@ function ensureAudioContext(): void {
   }
 }
 
+// Browsers allow sound only after the first click or key press on the page.
+window.addEventListener("pointerdown", ensureAudioContext);
+
 function beepNow(): void {
   ensureAudioContext();
-  if (audioCtx?.state === "running") {
-    playDirectionalBeep();
-  } else {
-    void audioCtx?.resume().then(playDirectionalBeep);
-  }
+  playBeep();
 }
 
-function playDirectionalBeep(): void {
+function playBeep(): void {
+  const index = Math.random() < 0.5 ? 0 : 1;
+  const speaker = speakers[index]!;
+
+  // SuperAble integration: report the sound (even if the browser still blocks audio).
+  a11y.audio.emitCue({ label: "Beep", position: speaker.position, category: "danger" });
+
   if (!audioCtx || audioCtx.state !== "running") {
     return;
   }
-
   const now = audioCtx.currentTime;
   const osc = audioCtx.createOscillator();
   const panner = audioCtx.createStereoPanner();
   const gain = audioCtx.createGain();
 
-  const pan = Math.random() < 0.5 ? -1 : 1;
-  // Tell SuperAble where the sound comes from: 8 m to the player's left or right.
-  const source = playerPosition
-    .clone()
-    .addScaledVector(right.set(Math.cos(yaw), 0, -Math.sin(yaw)), pan * 8);
-  a11y.audio.emitCue({ label: "Beep", position: source, category: "danger" });
+  // Hostile on purpose: the only hint of the speaker's direction is stereo panning.
+  const local = speaker.position.clone().applyMatrix4(camera.matrixWorldInverse);
+  const pan = THREE.MathUtils.clamp(local.x / Math.max(1, Math.hypot(local.x, local.z)), -1, 1);
+  // SuperAble integration: play it at the player's volume.
   const volume = Math.max(0.0001, 0.25 * a11y.audio.getGain("sfx"));
 
   osc.type = "sine";
-  osc.frequency.setValueAtTime(pan < 0 ? 620 : 840, now);
+  osc.frequency.setValueAtTime(index === 0 ? 620 : 840, now);
   panner.pan.setValueAtTime(pan, now);
 
   gain.gain.setValueAtTime(0.0001, now);
@@ -200,6 +243,8 @@ let flashRemaining = 0;
 let shakeRemaining = 0;
 let beepTimer = 0;
 let gameTime = 0;
+/** The flash and the beeps fire on their own timers (the demo panel can turn this off). */
+let autoEvents = true;
 
 function flashNow(): void {
   flashRemaining = FLASH_DURATION;
@@ -267,7 +312,7 @@ function animate(): void {
   enemy.rotation.y += delta * 1.4;
 
   // Periodic white screen flash + camera shake (every 5 seconds)
-  flashShakeTimer += delta;
+  flashShakeTimer += autoEvents ? delta : 0;
   if (flashShakeTimer >= FLASH_SHAKE_INTERVAL) {
     flashShakeTimer -= FLASH_SHAKE_INTERVAL;
     flashNow();
@@ -296,10 +341,10 @@ function animate(): void {
   }
 
   // Periodic directional Web Audio beep (every 4 seconds)
-  beepTimer += delta;
+  beepTimer += autoEvents ? delta : 0;
   if (beepTimer >= BEEP_INTERVAL) {
     beepTimer -= BEEP_INTERVAL;
-    playDirectionalBeep();
+    playBeep();
   }
 
   // Apply camera transform
@@ -311,5 +356,11 @@ function animate(): void {
 
 animate();
 
-// Test bench on the pause screen (reads SuperAble settings; never changes the game).
-mountBench(a11y, { flash: flashNow, beep: beepNow });
+// Demo panel for developers (reads SuperAble settings; never changes the game).
+mountBench(a11y, {
+  flash: flashNow,
+  beep: beepNow,
+  setAutoEvents: (on) => {
+    autoEvents = on;
+  },
+});

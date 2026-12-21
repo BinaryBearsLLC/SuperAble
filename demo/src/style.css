@@ -1,4 +1,4 @@
-/* Demo page chrome only: the pause screen, test bench and HUD. No accessibility fixes here. */
+/* Demo page chrome only: the developer panel and the HUD. No accessibility fixes here. */
 
 :root {
   --paper: #f3f5f8;
@@ -7,6 +7,7 @@
   --muted: #4e5965;
   --line: #d9dee4;
   --alert: #c62f2f;
+  --ok: #1e7a46;
   --focus: #1f5fd6;
   --code-bg: #15191e;
   --code-text: #e6eaf0;
@@ -74,7 +75,7 @@ kbd {
   background: #ffffff;
   opacity: 0;
   pointer-events: none;
-  /* Above the pause screen, so "Flash now" shows the real problem. */
+  /* Above the panel, so "Flash now" shows the real problem. */
   z-index: 40;
 }
 
@@ -129,97 +130,21 @@ body.is-playing .hud {
   display: flex;
 }
 
-body.is-playing .pause {
+body.is-playing .panel,
+body.is-playing .show-panel,
+body.panel-hidden .panel {
   display: none;
-}
-
-/* --- Pause screen --- */
-
-.pause {
-  position: fixed;
-  inset: 0;
-  display: flex;
-  padding: clamp(16px, 7vh, 72px) 16px 96px;
-  overflow-y: auto;
-  background: rgba(12, 15, 19, 0.58);
-  z-index: 30;
-}
-
-.sheet {
-  display: grid;
-  grid-template-columns: 340px minmax(0, 1fr);
-  width: 100%;
-  max-width: 1040px;
-  margin: 0 auto auto;
-  overflow: hidden;
-  border-radius: 12px;
-  background: var(--surface);
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.4);
-  user-select: text;
-}
-
-.intro {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  padding: 40px 32px;
-  border-right: 1px solid var(--line);
-  background: var(--paper);
-}
-
-.intro h1 {
-  font-size: 2rem;
-  font-weight: 700;
-  line-height: 1.15;
-  letter-spacing: -0.015em;
-}
-
-.lede {
-  margin-top: 12px;
-  color: var(--muted);
-}
-
-#play {
-  margin-top: 28px;
-  min-width: 160px;
-}
-
-.intro-heading {
-  margin-top: 40px;
-  font-size: 1rem;
-  font-weight: 650;
-}
-
-.controls {
-  display: grid;
-  gap: 10px;
-  width: 100%;
-  margin-top: 12px;
-  font-size: 0.9375rem;
-}
-
-.controls div {
-  display: grid;
-  grid-template-columns: 6.5rem minmax(0, 1fr);
-  align-items: baseline;
-  gap: 12px;
-}
-
-.controls dt {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 3px;
-  color: var(--muted);
 }
 
 /* --- Buttons --- */
 
 .btn-primary,
-.btn-secondary {
+.btn-secondary,
+.btn-ghost {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 8px;
   min-height: 44px;
   border-radius: 8px;
   font-weight: 600;
@@ -227,8 +152,8 @@ body.is-playing .pause {
 }
 
 .btn-primary {
-  min-height: 52px;
-  padding: 0 28px;
+  min-height: 48px;
+  padding: 0 26px;
   border: 0;
   background: var(--ink);
   color: #ffffff;
@@ -240,7 +165,7 @@ body.is-playing .pause {
 }
 
 .btn-secondary {
-  padding: 0 18px;
+  padding: 0 16px;
   border: 1.5px solid var(--ink);
   background: var(--surface);
   color: var(--ink);
@@ -250,28 +175,137 @@ body.is-playing .pause {
   background: var(--paper);
 }
 
+.btn-ghost {
+  padding: 0 12px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+}
+
+.btn-ghost:hover {
+  background: var(--paper);
+  color: var(--ink);
+}
+
 .btn-small {
-  padding: 0 14px;
+  min-height: 40px;
+  padding: 0 12px;
   font-size: 0.9375rem;
 }
 
-/* --- Test bench --- */
+/* --- Developer panel (left), the game stays visible on the right --- */
 
-.bench {
-  min-width: 0;
-  padding: 24px 36px 36px;
+.panel {
+  position: fixed;
+  top: 12px;
+  bottom: 12px;
+  left: 12px;
+  width: min(440px, calc(100vw - 24px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.35);
+  user-select: text;
+  z-index: 30;
+}
+
+.show-panel {
+  position: fixed;
+  top: 12px;
+  left: 12px;
+  min-height: 44px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
+  z-index: 30;
+}
+
+.panel-head {
+  padding: 20px 24px 18px;
+  background: var(--paper);
+  border-bottom: 1px solid var(--line);
+}
+
+.panel-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.panel-title-row h1 {
+  font-size: 1.375rem;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+}
+
+.panel-title-row .btn-ghost {
+  margin-right: -10px;
+}
+
+.lede {
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: 0.9375rem;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.actions .btn-secondary kbd {
+  font-size: 0.75rem;
+}
+
+.hint {
+  margin-top: 12px;
+  color: var(--muted);
+  font-size: 0.875rem;
+  line-height: 1.8;
+}
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  margin-top: 6px;
+  cursor: pointer;
+  font-size: 0.9375rem;
+}
+
+.check input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  accent-color: var(--ink);
+  cursor: pointer;
 }
 
 .tabs {
+  position: sticky;
+  top: 0;
   display: flex;
-  gap: 4px;
+  gap: 2px;
+  padding: 0 14px;
   border-bottom: 1px solid var(--line);
+  background: var(--surface);
   overflow-x: auto;
+  z-index: 1;
 }
 
 .tab {
   min-height: 48px;
-  padding: 0 14px;
+  padding: 0 10px;
   border: 0;
   border-bottom: 3px solid transparent;
   margin-bottom: -1px;
@@ -295,27 +329,31 @@ body.is-playing .pause {
 }
 
 .tab-panel {
-  padding-top: 20px;
+  padding: 4px 24px 28px;
 }
 
 .panel-intro {
-  max-width: 62ch;
+  margin-top: 16px;
   color: var(--muted);
+  font-size: 0.9375rem;
 }
 
-/* Problems */
+/* --- Problems --- */
+
+.group-title {
+  margin-top: 22px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--ink);
+  font-size: 1rem;
+  font-weight: 700;
+}
 
 .problems {
-  margin-top: 8px;
   list-style: none;
 }
 
 .problem {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: start;
-  gap: 16px;
-  padding: 16px 0;
+  padding: 14px 0;
   border-bottom: 1px solid var(--line);
 }
 
@@ -323,16 +361,24 @@ body.is-playing .pause {
   border-bottom: 0;
 }
 
+.problem-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
 .problem-title {
   display: flex;
   align-items: baseline;
   gap: 10px;
-  font-size: 1.0625rem;
+  padding-top: 2px;
+  font-size: 1rem;
   font-weight: 650;
   line-height: 1.35;
 }
 
-/* Red marker: the problem is live in the scene right now. */
+/* Marker: a red square while the problem is live, a green tick once the player's settings fix it. */
 .problem-title::before {
   content: "";
   flex: none;
@@ -343,14 +389,27 @@ body.is-playing .pause {
   transform: translateY(-1px);
 }
 
+.problem.is-fixed .problem-title::before {
+  content: "✓";
+  width: 10px;
+  height: auto;
+  background: none;
+  color: var(--ok);
+  font-weight: 800;
+  transform: none;
+}
+
 .problem-impact,
-.problem-fix {
+.problem-fix,
+.problem-howto,
+.snippet {
   margin-top: 4px;
   padding-left: 20px;
 }
 
 .problem-impact {
   color: var(--muted);
+  font-size: 0.9375rem;
 }
 
 .problem-fix {
@@ -361,7 +420,17 @@ body.is-playing .pause {
   font-weight: 650;
 }
 
-.tag {
+.problem-howto {
+  font-size: 0.875rem;
+}
+
+.problem-howto::before {
+  content: "Try it: ";
+  font-weight: 650;
+}
+
+.tag,
+.state {
   display: inline-block;
   margin-left: 8px;
   padding: 0 7px;
@@ -372,34 +441,56 @@ body.is-playing .pause {
   white-space: nowrap;
 }
 
-.tag-ready {
-  border-color: var(--ink);
-  background: var(--ink);
+.state.is-on {
+  border-color: var(--ok);
+  background: var(--ok);
   color: #ffffff;
+  font-weight: 650;
 }
 
-/* Player settings */
+.snippet summary,
+.raw summary {
+  display: inline-block;
+  padding: 6px 0;
+  cursor: pointer;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.snippet summary::before,
+.raw summary::before {
+  content: "+ ";
+  font-family: var(--mono);
+}
+
+.snippet[open] summary::before,
+.raw[open] summary::before {
+  content: "− ";
+}
+
+/* --- Player settings --- */
 
 #settings-readout {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px 32px;
-  margin-top: 20px;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 20px 24px;
+  margin-top: 18px;
 }
 
 .readout-title {
-  padding-bottom: 8px;
+  padding-bottom: 6px;
   border-bottom: 1px solid var(--ink);
-  font-size: 1rem;
-  font-weight: 650;
+  font-size: 0.9375rem;
+  font-weight: 700;
 }
 
 .readout-row {
   display: flex;
   justify-content: space-between;
-  gap: 16px;
-  padding: 9px 0;
+  gap: 12px;
+  padding: 7px 0;
   border-bottom: 1px solid var(--line);
+  font-size: 0.9375rem;
 }
 
 .readout dd {
@@ -424,23 +515,7 @@ body.is-playing .pause {
 }
 
 .raw {
-  margin-top: 24px;
-}
-
-.raw summary {
-  display: inline-block;
-  padding: 6px 0;
-  cursor: pointer;
-  font-weight: 600;
-}
-
-.raw summary::before {
-  content: "+ ";
-  font-family: var(--mono);
-}
-
-.raw[open] summary::before {
-  content: "− ";
+  margin: 20px 0 16px;
 }
 
 .raw pre,
@@ -460,63 +535,21 @@ body.is-playing .pause {
   padding: 14px 16px;
 }
 
+.snippet .code {
+  margin-top: 6px;
+  padding: 12px 14px;
+  font-size: 0.75rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 code {
   font-family: var(--mono);
 }
 
-/* Integration */
+/* --- Integration --- */
 
-.code {
+#panel-integration .code {
   margin: 16px 0;
-  padding: 18px 20px;
-  font-size: 0.875rem;
-}
-
-/* --- Small screens: one column --- */
-
-@media (max-width: 860px) {
-  .sheet {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .intro {
-    padding: 28px 24px;
-    border-right: 0;
-    border-bottom: 1px solid var(--line);
-  }
-
-  .bench {
-    padding: 16px 24px 28px;
-  }
-}
-
-@media (max-width: 560px) {
-  .pause {
-    padding: 8px 8px 96px;
-  }
-
-  .intro,
-  .bench {
-    padding-right: 18px;
-    padding-left: 18px;
-  }
-
-  .tab {
-    padding: 0 9px;
-    font-size: 0.9375rem;
-  }
-
-  .problem {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .problem .btn-secondary {
-    justify-self: start;
-    margin-left: 20px;
-  }
-
-  #settings-readout {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 24px;
-  }
+  padding: 16px 18px;
 }

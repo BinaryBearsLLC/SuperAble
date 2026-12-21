@@ -47,14 +47,47 @@ test("settings chosen in the menu survive a reload", async ({ page }) => {
   ).toBeChecked();
 });
 
-test.describe("test bench on the pause screen", () => {
+test.describe("demo panel", () => {
+  test("a fixed problem shows its live state, how to try it and its code", async ({ page }) => {
+    await page.goto("/");
+    const beep = page.locator("#ready-list > li", { hasText: "Beeps from off-screen speakers" });
+    await expect(beep.locator(".state")).toHaveText("Off");
+    await expect(beep.locator(".problem-howto")).toBeVisible();
+    await beep.getByText("Code in this game").click();
+    await expect(beep.locator("code")).toContainText("a11y.audio.emitCue(");
+
+    await page.getByRole("button", { name: /Accessibility menu/ }).click();
+    await page.getByRole("switch", { name: "No sound" }).click();
+
+    await expect(beep.locator(".state")).toHaveText("On");
+    await expect(beep.locator(".problem-howto")).toBeHidden();
+  });
+
+  test("hides and shows, and resets SuperAble settings", async ({ page }) => {
+    await page.goto("/");
+    await page.getByRole("button", { name: "Hide panel" }).click();
+    await expect(page.locator("#panel")).toBeHidden();
+    await page.getByRole("button", { name: "Show demo panel" }).click();
+    await expect(page.locator("#panel")).toBeVisible();
+
+    await page.keyboard.press("Alt+KeyA");
+    await page.getByRole("switch", { name: "Low vision" }).click();
+    await page.keyboard.press("Escape");
+    await page.getByRole("tab", { name: "Player settings" }).click();
+    await page.getByRole("button", { name: "Reset SuperAble settings" }).click();
+
+    const lowVision = page.locator(".readout-row", { hasText: "Low vision" }).locator("dd");
+    await expect(lowVision).toHaveText("Off");
+  });
+
   test("lists every built-in problem with its fix", async ({ page }) => {
     await page.goto("/");
 
-    const problems = page.locator("#problem-list > li");
-    await expect(problems).toHaveCount(7);
-    await expect(problems.first()).toContainText("White flash every 5 seconds");
-    await expect(problems.first()).toContainText("Milestone 4");
+    await expect(page.locator("#ready-list > li")).toHaveCount(2);
+    const planned = page.locator("#planned-list > li");
+    await expect(planned).toHaveCount(5);
+    await expect(planned.first()).toContainText("White flash every 5 seconds");
+    await expect(planned.first()).toContainText("Milestone 4");
   });
 
   test("tabs work with the arrow keys", async ({ page }) => {
