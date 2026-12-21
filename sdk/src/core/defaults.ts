@@ -1,4 +1,4 @@
-import type { A11yConfig, MenuPosition, PresetId } from "./types.js";
+import type { A11yConfig, DeepReadonly, MenuPosition, PresetId } from "./types.js";
 
 export const STORAGE_KEY = "superable_config_v1";
 
@@ -94,81 +94,139 @@ export function createDefaultConfig(): A11yConfig {
   };
 }
 
+/** One setting changed by a preset: where it lives and the value the preset wants. */
+interface PresetEffect {
+  path: readonly string[];
+  value: boolean | number;
+}
+
+/**
+ * What a preset changed when it was enabled, so disabling it can restore the
+ * user's previous values instead of resetting them to defaults.
+ */
+export interface PresetBackupEntry {
+  path: string[];
+  /** Value before the preset was enabled (`undefined` = key was absent from a map). */
+  before: unknown;
+  /** Value the preset applied. Restored only if the setting still holds this value. */
+  applied: unknown;
+}
+
+export type PresetBackups = Partial<Record<PresetId, PresetBackupEntry[]>>;
+
+export const PRESET_IDS: ReadonlyArray<PresetId> = PRESET_DEFINITIONS.map((preset) => preset.id);
+
+function getPresetEffects(presetId: PresetId, config: DeepReadonly<A11yConfig>): PresetEffect[] {
+  switch (presetId) {
+    case "oneHand":
+      return [
+        { path: ["input", "holdToToggle", "sprint"], value: true },
+        { path: ["input", "holdToToggle", "crouch"], value: true },
+        { path: ["input", "antiMashing", "jump"], value: true },
+        { path: ["input", "antiMashing", "interact"], value: true },
+      ];
+    case "lowVision":
+      return [
+        { path: ["ui", "uiScale"], value: Math.max(config.ui.uiScale, 1.5) },
+        { path: ["ui", "readableFont"], value: true },
+        { path: ["visual", "highContrastOutline"], value: true },
+        { path: ["visual", "contrast"], value: Math.max(config.visual.contrast, 1.25) },
+      ];
+    case "photosensitivity":
+      return [
+        { path: ["visual", "antiFlashEnabled"], value: true },
+        { path: ["visual", "reduceMotion"], value: true },
+        { path: ["visual", "brightness"], value: Math.min(config.visual.brightness, 0.9) },
+      ];
+    case "noAudio":
+      return [
+        { path: ["paceAudio", "soundRadarEnabled"], value: true },
+        { path: ["paceAudio", "captionsEnabled"], value: true },
+      ];
+  }
+}
+
+/** Setting paths a preset is allowed to touch (used to validate persisted backups). */
+export function getPresetPaths(presetId: PresetId): string[] {
+  return getPresetEffects(presetId, createDefaultConfig()).map((effect) => effect.path.join("."));
+}
+
+function getAtPath(root: unknown, path: readonly string[]): unknown {
+  let node: unknown = root;
+  for (const key of path) {
+    if (typeof node !== "object" || node === null) {
+      return undefined;
+    }
+    node = (node as Record<string, unknown>)[key];
+  }
+  return node;
+}
+
+function setAtPath(root: object, path: readonly string[], value: unknown): void {
+  let node = root as Record<string, unknown>;
+  for (const key of path.slice(0, -1)) {
+    node = node[key] as Record<string, unknown>;
+  }
+  const last = path[path.length - 1]!;
+  if (value === undefined) {
+    delete node[last];
+  } else {
+    node[last] = value;
+  }
+}
+
+export interface PresetChangeResult {
+  config: A11yConfig;
+  backups: PresetBackups;
+}
+
+/**
+ * Enables or disables a preset. Enabling records the previous value of every setting
+ * it changes; disabling restores those values, except for settings the user changed
+ * afterwards (their newer choice wins).
+ */
 export function applyPresetChange(
-  config: A11yConfig,
+  config: DeepReadonly<A11yConfig>,
+  backups: DeepReadonly<PresetBackups>,
   presetId: PresetId,
   enabled: boolean
-): A11yConfig {
-  const next: A11yConfig = structuredClone(config);
-  next.presets[presetId] = enabled;
+): PresetChangeResult {
+  const next = structuredClone(config) as A11yConfig;
+  const nextBackups = structuredClone(backups) as PresetBackups;
 
-  switch (presetId) {
-    case "oneHand": {
-      if (enabled) {
-        next.input.holdToToggle = {
-          ...next.input.holdToToggle,
-          sprint: true,
-          crouch: true,
-        };
-        next.input.antiMashing = {
-          ...next.input.antiMashing,
-          jump: true,
-          interact: true,
-        };
-      } else {
-        next.input.holdToToggle = {
-          ...next.input.holdToToggle,
-          sprint: false,
-          crouch: false,
-        };
-        next.input.antiMashing = {
-          ...next.input.antiMashing,
-          jump: false,
-          interact: false,
-        };
-      }
-      break;
-    }
-
-    case "lowVision": {
-      if (enabled) {
-        next.ui.uiScale = Math.max(next.ui.uiScale, 1.5);
-        next.ui.readableFont = true;
-        next.visual.highContrastOutline = true;
-        next.visual.contrast = Math.max(next.visual.contrast, 1.25);
-      } else {
-        next.ui.uiScale = 1.0;
-        next.ui.readableFont = false;
-        next.visual.highContrastOutline = false;
-        next.visual.contrast = 1.0;
-      }
-      break;
-    }
-
-    case "photosensitivity": {
-      if (enabled) {
-        next.visual.antiFlashEnabled = true;
-        next.visual.reduceMotion = true;
-        next.visual.brightness = Math.min(next.visual.brightness, 0.9);
-      } else {
-        next.visual.antiFlashEnabled = false;
-        next.visual.reduceMotion = detectSystemReducedMotion();
-        next.visual.brightness = 1.0;
-      }
-      break;
-    }
-
-    case "noAudio": {
-      if (enabled) {
-        next.paceAudio.soundRadarEnabled = true;
-        next.paceAudio.captionsEnabled = true;
-      } else {
-        next.paceAudio.soundRadarEnabled = false;
-        next.paceAudio.captionsEnabled = false;
-      }
-      break;
-    }
+  if (config.presets[presetId] === enabled) {
+    return { config: next, backups: nextBackups };
   }
 
-  return next;
+  if (enabled) {
+    const entries: PresetBackupEntry[] = [];
+    for (const effect of getPresetEffects(presetId, config)) {
+      entries.push({
+        path: [...effect.path],
+        before: getAtPath(next, effect.path),
+        applied: effect.value,
+      });
+      setAtPath(next, effect.path, effect.value);
+    }
+    nextBackups[presetId] = entries;
+  } else {
+    // Without a backup (e.g. state saved by an older version), fall back to defaults.
+    const defaults = createDefaultConfig();
+    const entries =
+      nextBackups[presetId] ??
+      getPresetEffects(presetId, config).map((effect) => ({
+        path: [...effect.path],
+        before: getAtPath(defaults, effect.path),
+        applied: getAtPath(next, effect.path),
+      }));
+    for (const entry of entries) {
+      if (Object.is(getAtPath(next, entry.path), entry.applied)) {
+        setAtPath(next, entry.path, entry.before);
+      }
+    }
+    delete nextBackups[presetId];
+  }
+
+  next.presets[presetId] = enabled;
+  return { config: next, backups: nextBackups };
 }

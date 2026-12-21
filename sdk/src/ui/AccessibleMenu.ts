@@ -1,12 +1,101 @@
 import { MENU_POSITIONS, PRESET_DEFINITIONS } from "../core/defaults.js";
 import type { ConfigStore } from "../core/store.js";
-import type { A11yConfig, MenuPosition, PresetId } from "../core/types.js";
+import type { A11yConfig, DeepReadonly, MenuPosition, PresetId } from "../core/types.js";
 import { MENU_STYLES } from "./styles.js";
+
+export const DEFAULT_MENU_SHORTCUT = "Alt+KeyA";
 
 export interface AccessibleMenuOptions {
   store: ConfigStore;
   version: string;
   container?: HTMLElement | undefined;
+  /** See `SuperAbleOptions.menuShortcut`. */
+  shortcut?: string | false | undefined;
+}
+
+interface KeyShortcut {
+  code: string;
+  altKey: boolean;
+  ctrlKey: boolean;
+  shiftKey: boolean;
+  metaKey: boolean;
+  /** Human-readable form, e.g. "Alt+A" (also valid for `aria-keyshortcuts`). */
+  label: string;
+}
+
+const MODIFIER_ALIASES: Record<string, "altKey" | "ctrlKey" | "shiftKey" | "metaKey"> = {
+  alt: "altKey",
+  option: "altKey",
+  ctrl: "ctrlKey",
+  control: "ctrlKey",
+  shift: "shiftKey",
+  meta: "metaKey",
+  cmd: "metaKey",
+};
+
+function parseShortcut(spec: string | false | undefined): KeyShortcut | null {
+  if (spec === false || spec === undefined) {
+    return null;
+  }
+  const parts = spec
+    .split("+")
+    .map((part) => part.trim())
+    .filter(Boolean);
+  const code = parts.pop();
+  if (!code) {
+    console.warn(`[SuperAble] Invalid menuShortcut "${spec}": the shortcut is disabled.`);
+    return null;
+  }
+  const shortcut: KeyShortcut = {
+    code,
+    altKey: false,
+    ctrlKey: false,
+    shiftKey: false,
+    metaKey: false,
+    label: "",
+  };
+  for (const part of parts) {
+    const modifier = MODIFIER_ALIASES[part.toLowerCase()];
+    if (!modifier) {
+      console.warn(`[SuperAble] Invalid menuShortcut "${spec}": the shortcut is disabled.`);
+      return null;
+    }
+    shortcut[modifier] = true;
+  }
+  const labels: string[] = [];
+  if (shortcut.ctrlKey) labels.push("Control");
+  if (shortcut.altKey) labels.push("Alt");
+  if (shortcut.shiftKey) labels.push("Shift");
+  if (shortcut.metaKey) labels.push("Meta");
+  labels.push(code.replace(/^(Key|Digit)/, ""));
+  shortcut.label = labels.join("+");
+  return shortcut;
+}
+
+function matchesShortcut(event: KeyboardEvent, shortcut: KeyShortcut): boolean {
+  return (
+    event.code === shortcut.code &&
+    event.altKey === shortcut.altKey &&
+    event.ctrlKey === shortcut.ctrlKey &&
+    event.shiftKey === shortcut.shiftKey &&
+    event.metaKey === shortcut.metaKey
+  );
+}
+
+function isActivationKey(event: KeyboardEvent): boolean {
+  return event.key === "Enter" || event.key === " ";
+}
+
+function isEditableElement(target: EventTarget | undefined): boolean {
+  if (!(target instanceof HTMLElement)) {
+    return false;
+  }
+  return (
+    target.isContentEditable ||
+    target instanceof HTMLInputElement ||
+    target instanceof HTMLTextAreaElement ||
+    target instanceof HTMLSelectElement
+  );
 }
 
 const A11Y_ICON_SVG = `
@@ -37,53 +126,81 @@ export class AccessibleMenu {
   >();
   private readonly positionButtons = new Map<MenuPosition, HTMLButtonElement>();
   private readonly unsubscribe: () => void;
+  private readonly shortcut: KeyShortcut | null;
+
+  /** Keys whose keydown reached the game: their keyup must reach it too (no stuck keys). */
+  private readonly keysDownInGame = new Set<string>();
+  /** Keys whose keydown the menu swallowed: their keyup is swallowed as well. */
+  private readonly keysDownInMenu = new Set<string>();
+  /** Where focus goes back on close: the trigger, a host page element, or nowhere. */
+  private returnFocusTo: HTMLElement | "trigger" | null = null;
 
   private openState = false;
   private disposed = false;
 
+  /**
+   * Single capture-phase keyboard gate on `window`, so it runs before any game listener.
+   * While the menu is open the game receives no key presses; key releases for keys the
+   * game already saw pressed are always let through so nothing stays "held".
+   */
   private readonly onWindowKeyDown = (event: KeyboardEvent): void => {
-    if (!this.openState) {
+    const fromMenu = this.isFromMenu(event);
+
+    if (
+      this.shortcut &&
+      matchesShortcut(event, this.shortcut) &&
+      (fromMenu || !isEditableElement(event.composedPath()[0]))
+    ) {
+      this.swallowKeyDown(event);
+      event.preventDefault();
+      if (!event.repeat) {
+        this.toggle();
+      }
       return;
     }
+
+    if (!this.openState) {
+      if (fromMenu && isActivationKey(event)) {
+        // Enter/Space on the trigger button opens the menu; the game must not react.
+        this.swallowKeyDown(event);
+      } else if (event.code) {
+        this.keysDownInGame.add(event.code);
+        this.keysDownInMenu.delete(event.code);
+      }
+      return;
+    }
+
+    this.swallowKeyDown(event);
 
     if (event.key === "Escape") {
       event.preventDefault();
-      event.stopPropagation();
       this.close();
-      return;
-    }
-
-    if (event.key === "Tab") {
+    } else if (event.key === "Tab") {
       this.trapFocus(event);
-      return;
-    }
-
-    if (!event.composedPath().includes(this.hostEl)) {
-      event.stopPropagation();
     }
   };
 
   private readonly onWindowKeyUp = (event: KeyboardEvent): void => {
-    if (this.openState && !event.composedPath().includes(this.hostEl)) {
+    if (this.keysDownInGame.delete(event.code)) {
+      return;
+    }
+    if (this.keysDownInMenu.delete(event.code)) {
       event.stopPropagation();
     }
   };
 
-  constructor({ store, version, container }: AccessibleMenuOptions) {
+  private readonly onWindowBlur = (): void => {
+    // Key releases are not delivered while the page is unfocused.
+    this.keysDownInGame.clear();
+    this.keysDownInMenu.clear();
+  };
+
+  constructor({ store, version, container, shortcut }: AccessibleMenuOptions) {
     this.store = store;
+    this.shortcut = parseShortcut(shortcut);
 
     this.hostEl = document.createElement("div");
     this.hostEl.setAttribute("data-superable-ui", "true");
-    this.hostEl.addEventListener("keydown", (event) => {
-      if (this.openState || event.key === "Enter" || event.key === " ") {
-        event.stopPropagation();
-      }
-    });
-    this.hostEl.addEventListener("keyup", (event) => {
-      if (this.openState || event.key === "Enter" || event.key === " ") {
-        event.stopPropagation();
-      }
-    });
     this.shadow = this.hostEl.attachShadow({ mode: "open" });
 
     const styleEl = document.createElement("style");
@@ -103,6 +220,10 @@ export class AccessibleMenu {
     this.triggerBtn.setAttribute("aria-expanded", "false");
     this.triggerBtn.setAttribute("aria-controls", "sa-panel");
     this.triggerBtn.innerHTML = `${A11Y_ICON_SVG}<span>Accessibility</span>`;
+    if (this.shortcut) {
+      this.triggerBtn.setAttribute("aria-keyshortcuts", this.shortcut.label);
+      this.triggerBtn.title = `Accessibility settings (${this.shortcut.label})`;
+    }
     this.triggerBtn.addEventListener("pointerdown", (event) => {
       event.stopPropagation();
     });
@@ -178,6 +299,15 @@ export class AccessibleMenu {
     const body = document.createElement("div");
     body.className = "sa-body";
     this.panelEl.appendChild(body);
+
+    if (this.shortcut) {
+      const shortcutHint = document.createElement("p");
+      shortcutHint.className = "sa-hint sa-shortcut-hint";
+      const kbd = document.createElement("kbd");
+      kbd.textContent = this.shortcut.label;
+      shortcutHint.append("Press ", kbd, " at any time to open or close this menu.");
+      body.appendChild(shortcutHint);
+    }
 
     // Section 1: Quick Presets
     const presetsSection = document.createElement("div");
@@ -388,6 +518,7 @@ export class AccessibleMenu {
     // Capture keyboard events while panel is open so Tab/Esc work reliably over games
     window.addEventListener("keydown", this.onWindowKeyDown, true);
     window.addEventListener("keyup", this.onWindowKeyUp, true);
+    window.addEventListener("blur", this.onWindowBlur);
 
     // Subscribe to reactive store and render initial state
     this.unsubscribe = this.store.subscribe((config) => {
@@ -408,6 +539,15 @@ export class AccessibleMenu {
     this.backdropEl.hidden = false;
     this.triggerBtn.setAttribute("aria-expanded", "true");
 
+    const active = document.activeElement;
+    if (active === this.hostEl) {
+      this.returnFocusTo = "trigger";
+    } else if (active instanceof HTMLElement && active !== document.body) {
+      this.returnFocusTo = active;
+    } else {
+      this.returnFocusTo = null;
+    }
+
     if (typeof document !== "undefined" && document.pointerLockElement) {
       try {
         document.exitPointerLock();
@@ -426,7 +566,7 @@ export class AccessibleMenu {
     this.openState = false;
     this.backdropEl.hidden = true;
     this.triggerBtn.setAttribute("aria-expanded", "false");
-    this.triggerBtn.focus();
+    this.restoreFocus();
   }
 
   public toggle(): void {
@@ -446,10 +586,11 @@ export class AccessibleMenu {
     this.unsubscribe();
     window.removeEventListener("keydown", this.onWindowKeyDown, true);
     window.removeEventListener("keyup", this.onWindowKeyUp, true);
+    window.removeEventListener("blur", this.onWindowBlur);
     this.hostEl.remove();
   }
 
-  private syncFromConfig(config: Readonly<A11yConfig>): void {
+  private syncFromConfig(config: DeepReadonly<A11yConfig>): void {
     this.rootEl.style.setProperty("--sa-scale", String(config.ui.uiScale));
     this.rootEl.classList.toggle("sa-readable", config.ui.readableFont);
     this.rootEl.classList.toggle("sa-reduce-motion", config.visual.reduceMotion);
@@ -473,6 +614,37 @@ export class AccessibleMenu {
       refs.button.setAttribute("aria-pressed", String(active));
       refs.pill.textContent = active ? "On" : "Off";
       refs.pill.classList.toggle("is-on", active);
+    }
+  }
+
+  private isFromMenu(event: Event): boolean {
+    return event.composedPath().includes(this.hostEl);
+  }
+
+  private swallowKeyDown(event: KeyboardEvent): void {
+    event.stopPropagation();
+    if (event.code && !this.keysDownInGame.has(event.code)) {
+      this.keysDownInMenu.add(event.code);
+    }
+  }
+
+  /**
+   * Returns focus to where it was before opening: the trigger if the menu was opened from
+   * it, the host element that had focus, or nowhere (so gameplay keys reach the game
+   * instead of re-activating the trigger button).
+   */
+  private restoreFocus(): void {
+    const target = this.returnFocusTo;
+    this.returnFocusTo = null;
+    if (target === "trigger") {
+      this.triggerBtn.focus();
+    } else if (target && target.isConnected) {
+      target.focus({ preventScroll: true });
+    } else {
+      const active = this.shadow.activeElement;
+      if (active instanceof HTMLElement) {
+        active.blur();
+      }
     }
   }
 

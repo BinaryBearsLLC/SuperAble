@@ -11,17 +11,31 @@ import type {
   ColorblindMode,
   ConfigListener,
   DeepPartial,
+  DeepReadonly,
   MenuPosition,
   PresetId,
 } from "./core/types.js";
-import { AccessibleMenu } from "./ui/AccessibleMenu.js";
+import { AccessibleMenu, DEFAULT_MENU_SHORTCUT } from "./ui/AccessibleMenu.js";
 
 export interface SuperAbleOptions {
   renderer: WebGLRenderer;
   scene: Scene;
   camera: Camera;
-  container?: HTMLElement;
+  /** DOM container for the Shadow DOM overlay (defaults to `document.body`). */
+  container?: HTMLElement | undefined;
+  /**
+   * Keyboard shortcut that opens/closes the accessibility menu from anywhere, even
+   * during Pointer Lock. Format: optional modifiers (`Alt`, `Ctrl`, `Shift`, `Meta`)
+   * plus a `KeyboardEvent.code`, joined by `+`. Default: `"Alt+KeyA"`. `false` disables it.
+   */
+  menuShortcut?: string | false | undefined;
+  /** Log SDK lifecycle messages to the console (default: `false`). */
+  debug?: boolean | undefined;
 }
+
+/** Only one SuperAble instance may own the page (one menu, one set of listeners). */
+const ACTIVE_INSTANCE = Symbol.for("superable.activeInstance");
+type InstanceRegistry = { [ACTIVE_INSTANCE]?: SuperAble };
 
 export class SuperAble {
   public readonly version = "0.1.0-alpha";
@@ -29,16 +43,36 @@ export class SuperAble {
   public readonly scene: Scene;
   public readonly camera: Camera;
   public readonly container: HTMLElement | undefined;
-  public readonly store: ConfigStore;
 
+  private readonly store: ConfigStore;
   private readonly menu: AccessibleMenu | null;
+  private readonly debug: boolean;
   private disposed = false;
 
-  constructor({ renderer, scene, camera, container }: SuperAbleOptions) {
+  constructor({
+    renderer,
+    scene,
+    camera,
+    container,
+    menuShortcut = DEFAULT_MENU_SHORTCUT,
+    debug = false,
+  }: SuperAbleOptions) {
     this.renderer = renderer;
     this.scene = scene;
     this.camera = camera;
     this.container = container;
+    this.debug = debug;
+
+    const registry = globalThis as InstanceRegistry;
+    const previous = registry[ACTIVE_INSTANCE];
+    if (previous && !previous.disposed) {
+      console.warn(
+        "[SuperAble] A previous instance was still active and has been disposed. " +
+          "Call dispose() before creating a new SuperAble instance."
+      );
+      previous.dispose();
+    }
+    registry[ACTIVE_INSTANCE] = this;
 
     this.store = new ConfigStore(STORAGE_KEY);
     this.menu =
@@ -47,24 +81,34 @@ export class SuperAble {
             store: this.store,
             version: this.version,
             container: this.container,
+            shortcut: menuShortcut,
           })
         : null;
 
-    console.log("[SuperAble] SDK initialized");
+    this.log("SDK initialized");
   }
 
-  public getConfig(): Readonly<A11yConfig> {
+  /** Current settings as a frozen snapshot (cheap: safe to read every frame). */
+  public getConfig(): DeepReadonly<A11yConfig> {
     return this.store.get();
   }
 
+  /** Merges a partial patch into the settings. `presets` flags apply their full preset. */
   public updateConfig(patch: DeepPartial<A11yConfig>): void {
     this.store.update(patch);
   }
 
+  /** Enables/disables a preset; disabling restores the values it replaced. */
   public togglePreset(presetId: PresetId, force?: boolean): void {
     this.store.togglePreset(presetId, force);
   }
 
+  /** Restores every setting to its default value. */
+  public resetConfig(): void {
+    this.store.reset();
+  }
+
+  /** Calls `listener` after every settings change. Returns an unsubscribe function. */
   public subscribe(listener: ConfigListener): () => void {
     return this.store.subscribe(listener);
   }
@@ -85,12 +129,25 @@ export class SuperAble {
     return this.menu?.isOpen() ?? false;
   }
 
+  /** Removes the overlay and every listener the SDK added to the page. */
   public dispose(): void {
     if (this.disposed) {
       return;
     }
     this.disposed = true;
     this.menu?.dispose();
+
+    const registry = globalThis as InstanceRegistry;
+    if (registry[ACTIVE_INSTANCE] === this) {
+      delete registry[ACTIVE_INSTANCE];
+    }
+    this.log("SDK disposed");
+  }
+
+  private log(message: string): void {
+    if (this.debug) {
+      console.info(`[SuperAble] ${message}`);
+    }
   }
 }
 
@@ -105,6 +162,7 @@ export type {
   ColorblindMode,
   ConfigListener,
   DeepPartial,
+  DeepReadonly,
   MenuPosition,
   PresetId,
 };

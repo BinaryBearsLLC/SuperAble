@@ -121,6 +121,15 @@ export interface A11yConfig {
 | `photosensitivity` | Enables `antiFlashEnabled: true`, `reduceMotion: true`, moderates `brightness` |
 | `noAudio` | Enables `soundRadarEnabled: true`, `captionsEnabled: true` |
 
+Disabling a preset restores the values it replaced, except settings the user changed while it was on (their newer choice wins). The values to restore are persisted with the config (in a `_presetBackups` field of the same `localStorage` entry), so this also works after a reload.
+
+### Update Semantics
+
+- `updateConfig(patch)` deep-merges `patch` into the current settings; out-of-range values are clamped and invalid values ignored.
+- Map fields (`keyBindings`, `holdToToggle`, `antiMashing`) merge key by key; setting a key to `undefined` removes it.
+- Preset flags in `patch.presets` apply the full preset (same as `togglePreset`), then the other fields of the same patch are applied on top.
+- Config snapshots (`getConfig()`, `subscribe` listeners) are deep-frozen and typed `DeepReadonly<A11yConfig>`; the same object is returned until the next change, so reading it every frame costs nothing.
+
 ---
 
 ## 2. Public SDK API (`SuperAble`)
@@ -135,7 +144,15 @@ export interface SuperAbleOptions {
   scene: Scene;
   camera: Camera;
   /** Optional DOM container for mounting the Shadow DOM overlay (defaults to document.body). */
-  container?: HTMLElement;
+  container?: HTMLElement | undefined;
+  /**
+   * Shortcut that opens/closes the menu from anywhere, even during Pointer Lock:
+   * optional modifiers (Alt, Ctrl, Shift, Meta) + a KeyboardEvent.code, joined by "+".
+   * Default "Alt+KeyA"; `false` disables it. Ignored while the user types in a host text field.
+   */
+  menuShortcut?: string | false | undefined;
+  /** Log SDK lifecycle messages to the console (default false: the SDK is silent). */
+  debug?: boolean | undefined;
 }
 
 export class SuperAble {
@@ -143,8 +160,9 @@ export class SuperAble {
   readonly renderer: WebGLRenderer;
   readonly scene: Scene;
   readonly camera: Camera;
+  readonly container: HTMLElement | undefined;
 
-  // Sub-modules (added progressively across Milestones 1–4):
+  // Sub-modules (added progressively across Milestones 2–4):
   // readonly input: InputModule;
   // readonly visual: VisualModule;
   // readonly pace: PaceModule;
@@ -152,13 +170,31 @@ export class SuperAble {
 
   constructor(options: SuperAbleOptions);
 
-  /** Renders the scene through SuperAble's visual accessibility pipeline (standalone mode). */
+  // Settings (Milestone 1)
+  getConfig(): DeepReadonly<A11yConfig>;
+  updateConfig(patch: DeepPartial<A11yConfig>): void;
+  togglePreset(presetId: PresetId, force?: boolean): void;
+  resetConfig(): void;
+  /** Returns an unsubscribe function. A throwing listener never breaks the SDK or other listeners. */
+  subscribe(listener: (config: DeepReadonly<A11yConfig>) => void): () => void;
+
+  // Accessibility menu (Milestone 1)
+  openMenu(): void;
+  closeMenu(): void;
+  toggleMenu(): void;
+  isMenuOpen(): boolean;
+
+  /** Renders the scene through SuperAble's visual accessibility pipeline (standalone mode). Milestone 4. */
   render(): void;
 
   /** Removes DOM overlays, detaches listeners, and releases GPU/Web Audio resources. */
   dispose(): void;
 }
 ```
+
+**Single instance:** only one `SuperAble` may be active per page. Creating a second one disposes the previous instance and logs a warning (keeps hot-reload safe; never two menus).
+
+**Keyboard while the menu is open:** the game receives no key presses (the SDK stops them on `window` in the capture phase). The release of any key the game saw pressed before the menu opened is always delivered, so no key stays stuck. On close, focus returns to where it was before opening.
 
 ---
 
@@ -264,6 +300,6 @@ export interface AudioModule {
 
 ## 3. Architectural Constraints
 
-- **Shadow DOM Isolation:** All SDK UI overlays mount inside an open Shadow Root attached to `options.container ?? document.body`.
+- **Shadow DOM Isolation:** All SDK UI overlays mount inside an open Shadow Root attached to `options.container ?? document.body`. The host element's own layout rules are `!important` inside the shadow tree, so host page CSS (even `!important`) cannot hide or displace the overlay.
 - **Zero-Byte Lazy Loading:** `@mediapipe/tasks-vision` is imported exclusively inside an async loader triggered only when `config.input.webcamHeadTrackingEnabled` becomes `true`.
 - **No Demo Leakage:** None of the APIs above may be implemented or polyfilled inside `demo/`. The demo consumes `superable` purely as an external library.

@@ -19,8 +19,8 @@ const camera = new THREE.PerspectiveCamera(
 );
 camera.rotation.order = "YXZ";
 
-// --- SuperAble SDK Integration (3 lines) ---
-const superAble = new SuperAble({ renderer, scene, camera });
+// --- SuperAble SDK Integration ---
+const superAble = new SuperAble({ renderer, scene, camera, debug: true });
 console.log(`[Demo] Linked SuperAble v${superAble.version}`);
 
 // --- Lighting ---
@@ -95,6 +95,11 @@ window.addEventListener("keydown", (event) => {
 
 window.addEventListener("keyup", (event) => {
   keys.delete(event.code);
+});
+
+// Key releases are not delivered while the tab is unfocused: forget held keys.
+window.addEventListener("blur", () => {
+  keys.clear();
 });
 
 const promptEl = document.getElementById("prompt");

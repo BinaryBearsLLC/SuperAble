@@ -95,12 +95,24 @@ export interface A11yConfig {
   visual: A11yVisualConfig;
 }
 
+/**
+ * Partial patch accepted by `updateConfig()`. Nested objects are merged; map-like
+ * fields (`keyBindings`, `holdToToggle`, `antiMashing`) are merged key by key, and a
+ * key set to `undefined` is removed from the map.
+ */
 export type DeepPartial<T> = {
-  [K in keyof T]?: T[K] extends object
-    ? T[K] extends unknown[]
-      ? T[K]
-      : DeepPartial<T[K]>
-    : T[K];
+  [K in keyof T]?: T[K] extends ReadonlyArray<infer E>
+    ? ReadonlyArray<E>
+    : T[K] extends object
+      ? DeepPartial<T[K]>
+      : T[K];
 };
 
-export type ConfigListener = (config: Readonly<A11yConfig>) => void;
+/** Deeply read-only view. Config snapshots returned by the SDK are frozen at runtime. */
+export type DeepReadonly<T> = T extends ReadonlyArray<infer E>
+  ? ReadonlyArray<DeepReadonly<E>>
+  : T extends object
+    ? { readonly [K in keyof T]: DeepReadonly<T[K]> }
+    : T;
+
+export type ConfigListener = (config: DeepReadonly<A11yConfig>) => void;

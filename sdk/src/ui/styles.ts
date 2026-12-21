@@ -1,12 +1,18 @@
 export const MENU_STYLES = `
+/*
+ * Host page CSS (e.g. "div { display: none }", "div:empty", transforms) beats normal
+ * :host rules. !important declarations inside the shadow tree win over the page's,
+ * even the page's own !important ones, so the overlay cannot be broken from outside.
+ */
 :host {
-  all: initial;
-  position: fixed;
-  inset: 0;
-  z-index: 2147483647;
-  pointer-events: none;
-  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  color: #f8fafc;
+  all: initial !important;
+  display: block !important;
+  position: fixed !important;
+  inset: 0 !important;
+  z-index: 2147483647 !important;
+  pointer-events: none !important;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
+  color: #f8fafc !important;
 }
 
 *,
@@ -332,6 +338,22 @@ export const MENU_STYLES = `
 .sa-hint {
   font-size: var(--sa-font-sm);
   color: var(--sa-muted);
+}
+
+.sa-shortcut-hint {
+  margin: 0;
+}
+
+kbd {
+  padding: calc(1px * var(--sa-scale)) calc(6px * var(--sa-scale));
+  border: 1px solid var(--sa-border);
+  border-radius: calc(5px * var(--sa-scale));
+  background: var(--sa-bg);
+  color: var(--sa-text);
+  font-family: inherit;
+  font-size: var(--sa-font-sm);
+  font-weight: 700;
+  white-space: nowrap;
 }
 
 .sa-value {

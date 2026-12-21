@@ -7,7 +7,7 @@ Progress tracker for **SuperAble v0.1** — executed strictly one milestone at a
 ## Milestone 0 — Monorepo Skeleton & Hostile Test Demo
 - [x] npm workspaces monorepo (`sdk/` built with `tsup` ESM + `.d.ts`, `demo/` with Vite + Three.js), MIT license, `three` as `peerDependency`.
 - [x] Permanent project brain created (`AGENTS.md`, `docs/SPEC.md`, `ROADMAP.md`, `README.md`).
-- [x] `sdk/` exports skeleton `SuperAble` class accepting `{ renderer, scene, camera, container? }`, exposing `version = "0.1.0-alpha"`, and logging `[SuperAble] SDK initialized`.
+- [x] `sdk/` exports skeleton `SuperAble` class accepting `{ renderer, scene, camera, container? }`, exposing `version = "0.1.0-alpha"`, and logging `[SuperAble] SDK initialized` (only with `debug: true`).
 - [x] `demo/` hostile 3D test scene (basic Three.js primitives only, no external assets): WASD movement, Hold-Shift sprint, Space jump, Pointer Lock on click, red enemy cube moving on green floor, white screen flash + camera shake every 5s, Web Audio beep panning left/right every 4s.
 - [x] Typecheck and build pass cleanly for both `sdk/` and `demo/`.
 

@@ -1,16 +1,23 @@
 import {
+  PRESET_IDS,
   STORAGE_KEY,
   applyPresetChange,
   createDefaultConfig,
+  getPresetPaths,
 } from "./defaults.js";
+import type { PresetBackupEntry, PresetBackups } from "./defaults.js";
 import type {
   A11yConfig,
   ColorblindMode,
   ConfigListener,
   DeepPartial,
+  DeepReadonly,
   MenuPosition,
   PresetId,
 } from "./types.js";
+
+/** Property of the persisted JSON that holds preset backups (not part of `A11yConfig`). */
+const BACKUPS_FIELD = "_presetBackups";
 
 const VALID_MENU_POSITIONS: ReadonlySet<MenuPosition> = new Set([
   "top-left",
@@ -37,40 +44,82 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function sanitizeStringArrayMap(
+/** Merges a partial map into `base`: arrays/booleans set a key, `undefined`/`null` remove it. */
+function mergeStringArrayMap(
   input: unknown,
-  fallback: Record<string, string[]>
+  base: DeepReadonly<Record<string, string[]>>
 ): Record<string, string[]> {
+  const result = structuredClone(base) as Record<string, string[]>;
   if (!isPlainObject(input)) {
-    return { ...fallback };
+    return result;
   }
-  const result: Record<string, string[]> = {};
   for (const [key, val] of Object.entries(input)) {
-    if (Array.isArray(val)) {
+    if (val === undefined || val === null) {
+      delete result[key];
+    } else if (Array.isArray(val)) {
       result[key] = val.filter((item): item is string => typeof item === "string");
     }
   }
   return result;
 }
 
-function sanitizeBooleanMap(
+function mergeBooleanMap(
   input: unknown,
-  fallback: Record<string, boolean>
+  base: DeepReadonly<Record<string, boolean>>
 ): Record<string, boolean> {
+  const result: Record<string, boolean> = { ...base };
   if (!isPlainObject(input)) {
-    return { ...fallback };
+    return result;
   }
-  const result: Record<string, boolean> = {};
   for (const [key, val] of Object.entries(input)) {
-    if (typeof val === "boolean") {
+    if (val === undefined || val === null) {
+      delete result[key];
+    } else if (typeof val === "boolean") {
       result[key] = val;
     }
   }
   return result;
 }
 
-function sanitizeConfig(raw: unknown, base: A11yConfig): A11yConfig {
-  const next = structuredClone(base);
+function sanitizeBackups(raw: unknown, config: DeepReadonly<A11yConfig>): PresetBackups {
+  const result: PresetBackups = {};
+  if (!isPlainObject(raw)) {
+    return result;
+  }
+  for (const id of PRESET_IDS) {
+    const entries = raw[id];
+    if (!config.presets[id] || !Array.isArray(entries)) {
+      continue;
+    }
+    const allowedPaths = new Set(getPresetPaths(id));
+    const valid: PresetBackupEntry[] = [];
+    for (const entry of entries) {
+      if (
+        isPlainObject(entry) &&
+        Array.isArray(entry.path) &&
+        entry.path.every((part) => typeof part === "string") &&
+        allowedPaths.has(entry.path.join("."))
+      ) {
+        valid.push({ path: entry.path as string[], before: entry.before, applied: entry.applied });
+      }
+    }
+    result[id] = valid;
+  }
+  return result;
+}
+
+function deepFreeze<T>(value: T): DeepReadonly<T> {
+  if (typeof value === "object" && value !== null && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const child of Object.values(value)) {
+      deepFreeze(child);
+    }
+  }
+  return value as DeepReadonly<T>;
+}
+
+function sanitizeConfig(raw: unknown, base: DeepReadonly<A11yConfig>): A11yConfig {
+  const next = structuredClone(base) as A11yConfig;
   if (!isPlainObject(raw)) {
     return next;
   }
@@ -127,13 +176,13 @@ function sanitizeConfig(raw: unknown, base: A11yConfig): A11yConfig {
   if (isPlainObject(raw.input)) {
     const inp = raw.input;
     if (inp.keyBindings !== undefined) {
-      next.input.keyBindings = sanitizeStringArrayMap(inp.keyBindings, next.input.keyBindings);
+      next.input.keyBindings = mergeStringArrayMap(inp.keyBindings, next.input.keyBindings);
     }
     if (inp.holdToToggle !== undefined) {
-      next.input.holdToToggle = sanitizeBooleanMap(inp.holdToToggle, next.input.holdToToggle);
+      next.input.holdToToggle = mergeBooleanMap(inp.holdToToggle, next.input.holdToToggle);
     }
     if (inp.antiMashing !== undefined) {
-      next.input.antiMashing = sanitizeBooleanMap(inp.antiMashing, next.input.antiMashing);
+      next.input.antiMashing = mergeBooleanMap(inp.antiMashing, next.input.antiMashing);
     }
     if (typeof inp.deadzone === "number") {
       next.input.deadzone = clamp(inp.deadzone, 0, 0.6, next.input.deadzone);
@@ -191,33 +240,54 @@ function sanitizeConfig(raw: unknown, base: A11yConfig): A11yConfig {
 }
 
 export class ConfigStore {
-  private config: A11yConfig;
+  /** Current state: a deep-frozen snapshot, replaced (never mutated) on every change. */
+  private config: DeepReadonly<A11yConfig>;
+  private backups: DeepReadonly<PresetBackups>;
   private readonly listeners = new Set<ConfigListener>();
   private readonly storageKey: string;
 
   constructor(storageKey: string = STORAGE_KEY) {
     this.storageKey = storageKey;
-    this.config = this.loadFromStorage();
+    const loaded = this.loadFromStorage();
+    this.config = deepFreeze(loaded.config);
+    this.backups = deepFreeze(loaded.backups);
   }
 
-  public get(): Readonly<A11yConfig> {
-    return structuredClone(this.config);
+  /** Returns the current frozen snapshot. Cheap: safe to call every frame. */
+  public get(): DeepReadonly<A11yConfig> {
+    return this.config;
   }
 
+  /**
+   * Applies a partial patch. Preset flags in `patch.presets` are applied first (with
+   * their effects, exactly like `togglePreset`), then the explicit settings, which win.
+   */
   public update(patch: DeepPartial<A11yConfig>): void {
-    const merged = sanitizeConfig(patch, this.config);
-    this.commit(merged);
+    const { presets, ...settings } = patch;
+    let config = this.config;
+    let backups = this.backups;
+    if (presets) {
+      for (const id of PRESET_IDS) {
+        const wanted = presets[id];
+        if (typeof wanted === "boolean") {
+          ({ config, backups } = applyPresetChange(config, backups, id, wanted));
+        }
+      }
+    }
+    this.commit(sanitizeConfig(settings, config), backups);
   }
 
   public togglePreset(presetId: PresetId, force?: boolean): void {
-    const nextState = force ?? !this.config.presets[presetId];
-    const updated = applyPresetChange(this.config, presetId, nextState);
-    this.commit(sanitizeConfig(updated, createDefaultConfig()));
+    const enabled = force ?? !this.config.presets[presetId];
+    if (enabled === this.config.presets[presetId]) {
+      return;
+    }
+    const result = applyPresetChange(this.config, this.backups, presetId, enabled);
+    this.commit(sanitizeConfig(result.config, createDefaultConfig()), result.backups);
   }
 
   public reset(): void {
-    const defaults = createDefaultConfig();
-    this.commit(defaults);
+    this.commit(createDefaultConfig(), {});
   }
 
   public subscribe(listener: ConfigListener): () => void {
@@ -227,38 +297,52 @@ export class ConfigStore {
     };
   }
 
-  private commit(next: A11yConfig): void {
-    this.config = next;
-    this.saveToStorage(next);
-    const snapshot = this.get();
-    for (const listener of this.listeners) {
-      listener(snapshot);
+  private commit(next: A11yConfig, backups: DeepReadonly<PresetBackups>): void {
+    this.config = deepFreeze(next);
+    this.backups = deepFreeze(structuredClone(backups) as PresetBackups);
+    this.saveToStorage();
+    const snapshot = this.config;
+    for (const listener of [...this.listeners]) {
+      try {
+        listener(snapshot);
+      } catch (error) {
+        // A failing host listener must not break the SDK UI or other listeners.
+        console.error("[SuperAble] A config listener threw an error:", error);
+      }
     }
   }
 
-  private loadFromStorage(): A11yConfig {
+  private loadFromStorage(): { config: A11yConfig; backups: PresetBackups } {
     const defaults = createDefaultConfig();
     if (typeof window === "undefined" || !("localStorage" in window)) {
-      return defaults;
+      return { config: defaults, backups: {} };
     }
     try {
       const raw = window.localStorage.getItem(this.storageKey);
       if (!raw) {
-        return defaults;
+        return { config: defaults, backups: {} };
       }
       const parsed: unknown = JSON.parse(raw);
-      return sanitizeConfig(parsed, defaults);
+      const config = sanitizeConfig(parsed, defaults);
+      const backups = sanitizeBackups(
+        isPlainObject(parsed) ? parsed[BACKUPS_FIELD] : undefined,
+        config
+      );
+      return { config, backups };
     } catch {
-      return defaults;
+      return { config: defaults, backups: {} };
     }
   }
 
-  private saveToStorage(config: A11yConfig): void {
+  private saveToStorage(): void {
     if (typeof window === "undefined" || !("localStorage" in window)) {
       return;
     }
     try {
-      window.localStorage.setItem(this.storageKey, JSON.stringify(config));
+      window.localStorage.setItem(
+        this.storageKey,
+        JSON.stringify({ ...this.config, [BACKUPS_FIELD]: this.backups })
+      );
     } catch {
       // Ignore quota or privacy-mode storage errors silently
     }
