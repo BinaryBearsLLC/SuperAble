@@ -45,5 +45,72 @@ test("settings chosen in the menu survive a reload", async ({ page }) => {
     "aria-pressed",
     "true"
   );
-  await expect(page.getByRole("slider", { name: "UI Scale" })).toHaveValue("1.5");
+  await expect(page.getByRole("slider", { name: "Menu size" })).toHaveValue("1.5");
+});
+
+test.describe("test bench on the pause screen", () => {
+  test("lists every built-in problem with its fix", async ({ page }) => {
+    await page.goto("/");
+
+    const problems = page.locator("#problem-list > li");
+    await expect(problems).toHaveCount(6);
+    await expect(problems.first()).toContainText("White flash every 5 seconds");
+    await expect(problems.first()).toContainText("Milestone 4");
+  });
+
+  test("tabs work with the arrow keys", async ({ page }) => {
+    await page.goto("/");
+    await page.getByRole("tab", { name: "Problems" }).focus();
+
+    await page.keyboard.press("ArrowRight");
+
+    const settingsTab = page.getByRole("tab", { name: "Player settings" });
+    await expect(settingsTab).toBeFocused();
+    await expect(settingsTab).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("tabpanel", { name: "Player settings" })).toBeVisible();
+    await expect(page.getByRole("tabpanel", { name: "Problems" })).toBeHidden();
+  });
+
+  test("player settings update live from the SuperAble menu", async ({ page }) => {
+    await page.goto("/");
+    await page.getByRole("tab", { name: "Player settings" }).click();
+    const row = page.locator(".readout-row", { hasText: "Photosensitivity" });
+    await expect(row.locator("dd")).toHaveText("Off");
+
+    await page.keyboard.press("Alt+KeyA");
+    await page.getByRole("button", { name: /photosensitivity/i }).click();
+
+    await expect(row.locator("dd")).toHaveText("On");
+    await expect(page.locator("#raw-config")).toContainText('"photosensitivity": true');
+  });
+
+  test("shows the integration snippet", async ({ page }) => {
+    await page.goto("/");
+    await page.getByRole("tab", { name: "Integration" }).click();
+
+    await expect(page.locator("#integration-code")).toContainText(
+      "new SuperAble({ renderer, scene, camera })"
+    );
+    await expect(page.getByRole("button", { name: "Copy code" })).toBeVisible();
+  });
+
+  test("F triggers the white flash on demand", async ({ page }) => {
+    await page.goto("/");
+    await expect(page.locator("canvas")).toBeVisible();
+    // Record the brightest flash frame: it fades out within a fraction of a second.
+    await page.evaluate(() => {
+      const overlay = document.getElementById("flash-overlay");
+      const state = window as unknown as { maxFlash: number };
+      state.maxFlash = 0;
+      new MutationObserver(() => {
+        state.maxFlash = Math.max(state.maxFlash, Number(overlay?.style.opacity ?? 0));
+      }).observe(overlay as Node, { attributes: true, attributeFilter: ["style"] });
+    });
+
+    await page.keyboard.press("KeyF");
+
+    await expect
+      .poll(() => page.evaluate(() => (window as unknown as { maxFlash: number }).maxFlash))
+      .toBeGreaterThan(0.5);
+  });
 });

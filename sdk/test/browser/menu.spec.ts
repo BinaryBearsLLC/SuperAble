@@ -129,3 +129,30 @@ test("shortcut is ignored while the player types in a page text field", async ({
 
   expect(await isMenuOpen(page)).toBe(false);
 });
+
+test("menu controls change settings and big targets stay usable", async ({ page }) => {
+  await trigger(page).click();
+  const size = page.getByRole("slider", { name: "Menu size" });
+
+  await page.getByRole("button", { name: "Bigger menu" }).click();
+  await expect(size).toHaveValue("1.1");
+  await expect(size).toHaveAttribute("aria-valuetext", "110%");
+  await page.getByRole("button", { name: "Smaller menu" }).click();
+  await expect(size).toHaveValue("1");
+
+  const font = page.getByRole("switch", { name: "Readable font" });
+  await font.click();
+  await expect(font).toBeChecked();
+
+  await page.getByRole("button", { name: "Top left" }).click();
+  await expect(page.getByRole("button", { name: "Top left" })).toHaveAttribute(
+    "aria-pressed",
+    "true"
+  );
+  await expect(page.getByRole("status")).toHaveText("Button moved to top left");
+
+  for (const control of await page.getByRole("dialog").getByRole("button").all()) {
+    const box = await control.boundingBox();
+    expect(box!.height).toBeGreaterThanOrEqual(44);
+  }
+});

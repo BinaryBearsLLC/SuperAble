@@ -29,14 +29,42 @@ function isEditableElement(target: EventTarget | undefined): boolean {
   );
 }
 
-const A11Y_ICON_SVG = `
-<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+const ICON_ACCESSIBILITY = `
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
   <circle cx="12" cy="4.5" r="2" />
   <path d="M5 9.5h14" />
   <path d="M12 9.5v5.5" />
   <path d="M9 21l3-6 3 6" />
-</svg>
-`;
+</svg>`;
+
+const ICON_CLOSE = `
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true">
+  <path d="M6 6l12 12M18 6L6 18" />
+</svg>`;
+
+const ICON_CHECK = `
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+  <path d="M5 12.5l4.5 4.5L19 7.5" />
+</svg>`;
+
+function el<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  className: string,
+  text?: string
+): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  node.className = className;
+  if (text !== undefined) {
+    node.textContent = text;
+  }
+  return node;
+}
+
+function button(className: string, text?: string): HTMLButtonElement {
+  const node = el("button", className, text);
+  node.type = "button";
+  return node;
+}
 
 export class AccessibleMenu {
   private readonly store: ConfigStore;
@@ -48,12 +76,12 @@ export class AccessibleMenu {
   private readonly panelEl: HTMLElement;
   private readonly closeBtn: HTMLButtonElement;
   private readonly scaleSlider: HTMLInputElement;
-  private readonly scaleValueEl: HTMLSpanElement;
+  private readonly scaleValueEl: HTMLOutputElement;
   private readonly readableSwitch: HTMLButtonElement;
-  private readonly statusEl: HTMLDivElement;
+  private readonly statusEl: HTMLParagraphElement;
   private readonly presetButtons = new Map<
     PresetId,
-    { button: HTMLButtonElement; pill: HTMLSpanElement }
+    { button: HTMLButtonElement; state: HTMLSpanElement }
   >();
   private readonly positionButtons = new Map<MenuPosition, HTMLButtonElement>();
   private readonly unsubscribe: () => void;
@@ -138,19 +166,16 @@ export class AccessibleMenu {
     styleEl.textContent = MENU_STYLES;
     this.shadow.appendChild(styleEl);
 
-    this.rootEl = document.createElement("div");
-    this.rootEl.className = "sa-root pos-bottom-right";
+    this.rootEl = el("div", "sa-root pos-bottom-right");
     this.shadow.appendChild(this.rootEl);
 
     // Floating trigger button
-    this.triggerBtn = document.createElement("button");
-    this.triggerBtn.type = "button";
-    this.triggerBtn.className = "sa-trigger";
+    this.triggerBtn = button("sa-trigger");
     this.triggerBtn.setAttribute("aria-label", "Open SuperAble accessibility settings");
     this.triggerBtn.setAttribute("aria-haspopup", "dialog");
     this.triggerBtn.setAttribute("aria-expanded", "false");
     this.triggerBtn.setAttribute("aria-controls", "sa-panel");
-    this.triggerBtn.innerHTML = `${A11Y_ICON_SVG}<span>Accessibility</span>`;
+    this.triggerBtn.innerHTML = `${ICON_ACCESSIBILITY}<span>Accessibility</span>`;
     if (this.shortcut) {
       this.triggerBtn.setAttribute("aria-keyshortcuts", this.shortcut.label);
       this.triggerBtn.title = `Accessibility settings (${this.shortcut.label})`;
@@ -167,9 +192,8 @@ export class AccessibleMenu {
     });
     this.rootEl.appendChild(this.triggerBtn);
 
-    // Backdrop + modal panel
-    this.backdropEl = document.createElement("div");
-    this.backdropEl.className = "sa-backdrop";
+    // Backdrop + side sheet (docked to the trigger's side of the screen)
+    this.backdropEl = el("div", "sa-backdrop");
     this.backdropEl.hidden = true;
     this.backdropEl.addEventListener("pointerdown", (event) => {
       event.stopPropagation();
@@ -185,9 +209,8 @@ export class AccessibleMenu {
     });
     this.rootEl.appendChild(this.backdropEl);
 
-    this.panelEl = document.createElement("section");
+    this.panelEl = el("section", "sa-panel");
     this.panelEl.id = "sa-panel";
-    this.panelEl.className = "sa-panel";
     this.panelEl.setAttribute("role", "dialog");
     this.panelEl.setAttribute("aria-modal", "true");
     this.panelEl.setAttribute("aria-labelledby", "sa-title");
@@ -196,251 +219,154 @@ export class AccessibleMenu {
     });
     this.backdropEl.appendChild(this.panelEl);
 
-    // Header
-    const header = document.createElement("div");
-    header.className = "sa-header";
-
-    const titleGroup = document.createElement("div");
-    titleGroup.className = "sa-title-group";
-
-    const title = document.createElement("h2");
+    // Header: title, how to reopen, close
+    const header = el("header", "sa-header");
+    const heading = el("div", "sa-heading");
+    const title = el("h2", "sa-title", "Accessibility");
     title.id = "sa-title";
-    title.className = "sa-title";
-    title.textContent = "Accessibility";
-
-    const versionBadge = document.createElement("span");
-    versionBadge.className = "sa-badge";
-    versionBadge.textContent = `v${version}`;
-
-    titleGroup.append(title, versionBadge);
-
-    this.closeBtn = document.createElement("button");
-    this.closeBtn.type = "button";
-    this.closeBtn.className = "sa-close";
+    heading.appendChild(title);
+    if (this.shortcut) {
+      const reopen = el("p", "sa-subtitle");
+      reopen.append("Open or close anytime with ", el("kbd", "", this.shortcut.label));
+      heading.appendChild(reopen);
+    }
+    this.closeBtn = button("sa-icon-btn");
     this.closeBtn.setAttribute("aria-label", "Close accessibility settings");
-    this.closeBtn.textContent = "×";
+    this.closeBtn.innerHTML = ICON_CLOSE;
     this.closeBtn.addEventListener("click", () => {
       this.close();
     });
+    header.append(heading, this.closeBtn);
 
-    header.append(titleGroup, this.closeBtn);
-    this.panelEl.appendChild(header);
+    const body = el("div", "sa-body");
 
-    // Scrollable body
-    const body = document.createElement("div");
-    body.className = "sa-body";
-    this.panelEl.appendChild(body);
-
-    if (this.shortcut) {
-      const shortcutHint = document.createElement("p");
-      shortcutHint.className = "sa-hint sa-shortcut-hint";
-      const kbd = document.createElement("kbd");
-      kbd.textContent = this.shortcut.label;
-      shortcutHint.append("Press ", kbd, " at any time to open or close this menu.");
-      body.appendChild(shortcutHint);
-    }
-
-    // Section 1: Quick Presets
-    const presetsSection = document.createElement("div");
-    presetsSection.className = "sa-section";
-    const presetsHeading = document.createElement("h3");
-    presetsHeading.className = "sa-section-title";
-    presetsHeading.textContent = "Quick Presets";
-    presetsSection.appendChild(presetsHeading);
-
-    const presetsGrid = document.createElement("div");
-    presetsGrid.className = "sa-presets-grid";
+    // Presets: the primary choice, shown as large toggle tiles
+    const presets = this.section(
+      "sa-presets-title",
+      "Presets",
+      "Each preset turns on a group of settings. Combine as many as you need."
+    );
+    const presetGrid = el("div", "sa-presets");
     for (const preset of PRESET_DEFINITIONS) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "sa-preset-btn";
-      btn.setAttribute("aria-pressed", "false");
-
-      const textWrap = document.createElement("span");
-      textWrap.className = "sa-preset-text";
-
-      const labelEl = document.createElement("span");
-      labelEl.className = "sa-preset-label";
-      labelEl.textContent = preset.label;
-
-      const descEl = document.createElement("span");
-      descEl.className = "sa-preset-desc";
-      descEl.textContent = preset.description;
-
-      textWrap.append(labelEl, descEl);
-
-      const pill = document.createElement("span");
-      pill.className = "sa-pill";
-      pill.textContent = "Off";
-
-      btn.append(textWrap, pill);
-      btn.addEventListener("click", () => {
-        const wasOn = this.store.get().presets[preset.id];
-        this.store.togglePreset(preset.id);
-        this.announce(`${preset.label} preset ${wasOn ? "disabled" : "enabled"}`);
+      const tile = button("sa-preset");
+      tile.setAttribute("aria-pressed", "false");
+      const name = el("span", "sa-preset-name", preset.label);
+      name.id = `sa-preset-${preset.id}`;
+      const description = el("span", "sa-preset-desc", preset.description);
+      description.id = `sa-preset-${preset.id}-desc`;
+      tile.setAttribute("aria-labelledby", name.id);
+      tile.setAttribute("aria-describedby", description.id);
+      const stateRow = el("span", "sa-preset-state");
+      stateRow.setAttribute("aria-hidden", "true");
+      const check = el("span", "sa-check");
+      check.innerHTML = ICON_CHECK;
+      const state = el("span", "", "Off");
+      stateRow.append(check, state);
+      tile.append(name, description, stateRow);
+      tile.addEventListener("click", () => {
+        const enabled = !this.store.get().presets[preset.id];
+        this.store.togglePreset(preset.id, enabled);
+        this.announce(`${preset.label} ${enabled ? "on" : "off"}`);
       });
-
-      this.presetButtons.set(preset.id, { button: btn, pill });
-      presetsGrid.appendChild(btn);
+      this.presetButtons.set(preset.id, { button: tile, state });
+      presetGrid.appendChild(tile);
     }
-    presetsSection.appendChild(presetsGrid);
-    body.appendChild(presetsSection);
+    presets.appendChild(presetGrid);
 
-    // Section 2: Interface & Display
-    const displaySection = document.createElement("div");
-    displaySection.className = "sa-section";
-    const displayHeading = document.createElement("h3");
-    displayHeading.className = "sa-section-title";
-    displayHeading.textContent = "Interface & Display";
-    displaySection.appendChild(displayHeading);
+    // Display: secondary settings, shown as a plain list
+    const display = this.section("sa-display-title", "Display");
+    const rows = el("div", "sa-rows");
 
-    // UI Scale control
-    const scaleControl = document.createElement("div");
-    scaleControl.className = "sa-control";
-
-    const scaleHeader = document.createElement("div");
-    scaleHeader.className = "sa-control-row";
-
-    const scaleLabel = document.createElement("label");
-    scaleLabel.className = "sa-label";
-    scaleLabel.htmlFor = "sa-ui-scale";
-    scaleLabel.textContent = "UI Scale";
-
-    this.scaleValueEl = document.createElement("span");
-    this.scaleValueEl.className = "sa-value";
-    this.scaleValueEl.textContent = "100%";
-
-    scaleHeader.append(scaleLabel, this.scaleValueEl);
-
-    const scaleRow = document.createElement("div");
-    scaleRow.className = "sa-scale-row";
-
-    const decBtn = document.createElement("button");
-    decBtn.type = "button";
-    decBtn.className = "sa-step-btn";
-    decBtn.setAttribute("aria-label", "Decrease UI scale");
-    decBtn.textContent = "−";
-    decBtn.addEventListener("click", () => {
-      const next = Math.max(1.0, Math.round((this.store.get().ui.uiScale - 0.1) * 10) / 10);
-      this.store.update({ ui: { uiScale: next } });
-      this.announce(`UI scale set to ${Math.round(next * 100)}%`);
+    const sizeRow = el("div", "sa-row");
+    const sizeHead = el("div", "sa-row-head");
+    const sizeLabel = el("label", "sa-row-label", "Menu size");
+    sizeLabel.htmlFor = "sa-menu-size";
+    this.scaleValueEl = el("output", "sa-row-value", "100%");
+    this.scaleValueEl.setAttribute("for", "sa-menu-size");
+    // Visual only: the slider's aria-valuetext and the status line already speak the value.
+    this.scaleValueEl.setAttribute("aria-hidden", "true");
+    sizeHead.append(sizeLabel, this.scaleValueEl);
+    const stepper = el("div", "sa-stepper");
+    const smaller = button("sa-step", "−");
+    smaller.setAttribute("aria-label", "Smaller menu");
+    smaller.addEventListener("click", () => {
+      this.setScale(this.store.get().ui.uiScale - 0.1);
     });
-
-    this.scaleSlider = document.createElement("input");
-    this.scaleSlider.id = "sa-ui-scale";
+    this.scaleSlider = el("input", "sa-range");
+    this.scaleSlider.id = "sa-menu-size";
     this.scaleSlider.type = "range";
-    this.scaleSlider.className = "sa-range";
     this.scaleSlider.min = "1";
     this.scaleSlider.max = "2";
     this.scaleSlider.step = "0.1";
     this.scaleSlider.addEventListener("input", () => {
-      const value = Number.parseFloat(this.scaleSlider.value);
-      this.store.update({ ui: { uiScale: value } });
-      this.announce(`UI scale set to ${Math.round(value * 100)}%`);
+      this.setScale(Number.parseFloat(this.scaleSlider.value));
     });
-
-    const incBtn = document.createElement("button");
-    incBtn.type = "button";
-    incBtn.className = "sa-step-btn";
-    incBtn.setAttribute("aria-label", "Increase UI scale");
-    incBtn.textContent = "+";
-    incBtn.addEventListener("click", () => {
-      const next = Math.min(2.0, Math.round((this.store.get().ui.uiScale + 0.1) * 10) / 10);
-      this.store.update({ ui: { uiScale: next } });
-      this.announce(`UI scale set to ${Math.round(next * 100)}%`);
+    const bigger = button("sa-step", "+");
+    bigger.setAttribute("aria-label", "Bigger menu");
+    bigger.addEventListener("click", () => {
+      this.setScale(this.store.get().ui.uiScale + 0.1);
     });
+    stepper.append(smaller, this.scaleSlider, bigger);
+    sizeRow.append(sizeHead, stepper);
 
-    scaleRow.append(decBtn, this.scaleSlider, incBtn);
-    scaleControl.append(scaleHeader, scaleRow);
-    displaySection.appendChild(scaleControl);
-
-    // Readable Font toggle
-    const fontControl = document.createElement("div");
-    fontControl.className = "sa-control";
-
-    const fontRow = document.createElement("div");
-    fontRow.className = "sa-control-row";
-
-    const fontText = document.createElement("div");
-    const fontLabel = document.createElement("div");
-    fontLabel.id = "sa-readable-font-label";
-    fontLabel.className = "sa-label";
-    fontLabel.textContent = "Readable Font";
-    const fontHint = document.createElement("div");
-    fontHint.className = "sa-hint";
-    fontHint.textContent = "Wider letter spacing and dyslexia-friendly typography.";
-    fontText.append(fontLabel, fontHint);
-
-    this.readableSwitch = document.createElement("button");
-    this.readableSwitch.type = "button";
-    this.readableSwitch.className = "sa-switch";
+    const fontRow = el("div", "sa-row sa-row-inline");
+    const fontText = this.rowText(
+      "sa-font-label",
+      "Readable font",
+      "Wider spacing and letters that are easier to tell apart."
+    );
+    this.readableSwitch = button("sa-switch");
     this.readableSwitch.setAttribute("role", "switch");
     this.readableSwitch.setAttribute("aria-checked", "false");
-    this.readableSwitch.setAttribute("aria-labelledby", "sa-readable-font-label");
-    this.readableSwitch.textContent = "Off";
+    this.readableSwitch.setAttribute("aria-labelledby", "sa-font-label");
+    this.readableSwitch.setAttribute("aria-describedby", "sa-font-label-hint");
+    this.readableSwitch.appendChild(el("span", "sa-switch-thumb"));
     this.readableSwitch.addEventListener("click", () => {
       const next = !this.store.get().ui.readableFont;
       this.store.update({ ui: { readableFont: next } });
-      this.announce(`Readable font ${next ? "enabled" : "disabled"}`);
+      this.announce(`Readable font ${next ? "on" : "off"}`);
     });
-
     fontRow.append(fontText, this.readableSwitch);
-    fontControl.appendChild(fontRow);
-    displaySection.appendChild(fontControl);
 
-    // Menu Position selector
-    const posControl = document.createElement("div");
-    posControl.className = "sa-control";
-
-    const posLabel = document.createElement("div");
-    posLabel.className = "sa-label";
-    posLabel.textContent = "Menu Position";
-
-    const posGrid = document.createElement("div");
-    posGrid.className = "sa-position-grid";
-    posGrid.setAttribute("role", "group");
-    posGrid.setAttribute("aria-label", "Menu corner position");
-
+    const positionRow = el("div", "sa-row sa-row-inline");
+    const positionText = this.rowText(
+      "sa-position-label",
+      "Button position",
+      "Corner of the screen for the Accessibility button."
+    );
+    const corners = el("div", "sa-corners");
+    corners.setAttribute("role", "group");
+    corners.setAttribute("aria-labelledby", "sa-position-label");
     for (const pos of MENU_POSITIONS) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "sa-pos-btn";
-      btn.textContent = pos.label;
-      btn.setAttribute("aria-pressed", "false");
-      btn.addEventListener("click", () => {
+      const corner = button(`sa-corner sa-corner-${pos.value}`);
+      corner.setAttribute("aria-label", pos.label);
+      corner.setAttribute("aria-pressed", "false");
+      corner.addEventListener("click", () => {
         this.store.update({ ui: { menuPosition: pos.value } });
-        this.announce(`Menu moved to ${pos.label}`);
+        this.announce(`Button moved to ${pos.label.toLowerCase()}`);
       });
-      this.positionButtons.set(pos.value, btn);
-      posGrid.appendChild(btn);
+      this.positionButtons.set(pos.value, corner);
+      corners.appendChild(corner);
     }
+    positionRow.append(positionText, corners);
 
-    posControl.append(posLabel, posGrid);
-    displaySection.appendChild(posControl);
+    rows.append(sizeRow, fontRow, positionRow);
+    display.appendChild(rows);
 
-    body.appendChild(displaySection);
+    body.append(presets, display, el("p", "sa-meta", `SuperAble ${version}`));
 
-    // Footer
-    const footer = document.createElement("div");
-    footer.className = "sa-footer";
-
-    const resetBtn = document.createElement("button");
-    resetBtn.type = "button";
-    resetBtn.className = "sa-reset-btn";
-    resetBtn.textContent = "Reset to Defaults";
+    // Footer: reset + live status
+    const footer = el("footer", "sa-footer");
+    const resetBtn = button("sa-reset", "Reset all settings");
     resetBtn.addEventListener("click", () => {
       this.store.reset();
-      this.announce("Settings reset to defaults");
+      this.announce("All settings reset");
     });
-
-    this.statusEl = document.createElement("div");
-    this.statusEl.className = "sa-status";
+    this.statusEl = el("p", "sa-status", "Changes save automatically");
     this.statusEl.setAttribute("role", "status");
-    this.statusEl.setAttribute("aria-live", "polite");
-    this.statusEl.textContent = "Auto-saved";
-
     footer.append(resetBtn, this.statusEl);
-    this.panelEl.appendChild(footer);
+
+    this.panelEl.append(header, body, footer);
 
     // Mount into host container
     const target = container ?? document.body;
@@ -535,17 +461,45 @@ export class AccessibleMenu {
     }
 
     this.scaleSlider.value = String(config.ui.uiScale);
-    this.scaleValueEl.textContent = `${Math.round(config.ui.uiScale * 100)}%`;
+    const scaleText = `${Math.round(config.ui.uiScale * 100)}%`;
+    this.scaleValueEl.textContent = scaleText;
+    this.scaleSlider.setAttribute("aria-valuetext", scaleText);
 
     this.readableSwitch.setAttribute("aria-checked", String(config.ui.readableFont));
-    this.readableSwitch.textContent = config.ui.readableFont ? "On" : "Off";
 
     for (const [id, refs] of this.presetButtons) {
       const active = config.presets[id];
       refs.button.setAttribute("aria-pressed", String(active));
-      refs.pill.textContent = active ? "On" : "Off";
-      refs.pill.classList.toggle("is-on", active);
+      refs.state.textContent = active ? "On" : "Off";
     }
+  }
+
+  private section(id: string, title: string, hint?: string): HTMLElement {
+    const section = el("section", "sa-section");
+    section.setAttribute("aria-labelledby", id);
+    const heading = el("h3", "sa-section-title", title);
+    heading.id = id;
+    section.appendChild(heading);
+    if (hint) {
+      section.appendChild(el("p", "sa-section-hint", hint));
+    }
+    return section;
+  }
+
+  private rowText(id: string, label: string, hint: string): HTMLDivElement {
+    const wrap = el("div", "sa-row-text");
+    const labelEl = el("div", "sa-row-label", label);
+    labelEl.id = id;
+    const hintEl = el("div", "sa-row-hint", hint);
+    hintEl.id = `${id}-hint`;
+    wrap.append(labelEl, hintEl);
+    return wrap;
+  }
+
+  private setScale(value: number): void {
+    const next = Math.min(2, Math.max(1, Math.round(value * 10) / 10));
+    this.store.update({ ui: { uiScale: next } });
+    this.announce(`Menu size ${Math.round(next * 100)}%`);
   }
 
   private isFromMenu(event: Event): boolean {

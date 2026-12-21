@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { SuperAble } from "superable";
+import { mountBench } from "./bench";
 
 // --- Three.js Scene Setup ---
 const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -14,9 +15,8 @@ scene.fog = new THREE.Fog(0x87b4d4, 25, 85);
 const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 150);
 camera.rotation.order = "YXZ";
 
-// --- SuperAble SDK Integration ---
-const superAble = new SuperAble({ renderer, scene, camera, debug: true });
-console.log(`[Demo] Linked SuperAble v${superAble.version}`);
+// --- SuperAble integration: this line is all the game needs ---
+const a11y = new SuperAble({ renderer, scene, camera, debug: true });
 
 // --- Lighting ---
 const ambientLight = new THREE.AmbientLight(0xffffff, 0.7);
@@ -86,6 +86,12 @@ const keys = new Set<string>();
 window.addEventListener("keydown", (event) => {
   keys.add(event.code);
   ensureAudioContext();
+  // Test hotkeys: trigger a hostile event now instead of waiting for its timer.
+  if (!event.repeat && event.code === "KeyF") {
+    flashNow();
+  } else if (!event.repeat && event.code === "KeyB") {
+    beepNow();
+  }
 });
 
 window.addEventListener("keyup", (event) => {
@@ -97,8 +103,8 @@ window.addEventListener("blur", () => {
   keys.clear();
 });
 
-const promptEl = document.getElementById("prompt");
 const flashOverlayEl = document.getElementById("flash-overlay");
+const playButton = document.getElementById("play");
 
 function requestPointerLock(): void {
   ensureAudioContext();
@@ -106,16 +112,16 @@ function requestPointerLock(): void {
   void Promise.resolve(renderer.domElement.requestPointerLock()).catch(() => undefined);
 }
 
-promptEl?.addEventListener("click", requestPointerLock);
-renderer.domElement.addEventListener("click", () => {
-  if (document.pointerLockElement !== renderer.domElement) {
-    requestPointerLock();
-  }
-});
+playButton?.addEventListener("click", requestPointerLock);
 
+// Pause screen: visible whenever the mouse is not locked to the game.
 document.addEventListener("pointerlockchange", () => {
-  const locked = document.pointerLockElement === renderer.domElement;
-  promptEl?.classList.toggle("hidden", locked);
+  const playing = document.pointerLockElement === renderer.domElement;
+  document.body.classList.toggle("is-playing", playing);
+  // Offer "Play" to keyboard users, unless the SuperAble menu took focus.
+  if (!playing && !a11y.isMenuOpen()) {
+    playButton?.focus({ preventScroll: true });
+  }
 });
 
 document.addEventListener("mousemove", (event) => {
@@ -137,6 +143,15 @@ function ensureAudioContext(): void {
   }
   if (audioCtx.state === "suspended") {
     void audioCtx.resume();
+  }
+}
+
+function beepNow(): void {
+  ensureAudioContext();
+  if (audioCtx?.state === "running") {
+    playDirectionalBeep();
+  } else {
+    void audioCtx?.resume().then(playDirectionalBeep);
   }
 }
 
@@ -177,6 +192,11 @@ let flashShakeTimer = 0;
 let flashRemaining = 0;
 let shakeRemaining = 0;
 let beepTimer = 0;
+
+function flashNow(): void {
+  flashRemaining = FLASH_DURATION;
+  shakeRemaining = SHAKE_DURATION;
+}
 
 // --- Resize Handling ---
 window.addEventListener("resize", () => {
@@ -240,8 +260,7 @@ function animate(): void {
   flashShakeTimer += delta;
   if (flashShakeTimer >= FLASH_SHAKE_INTERVAL) {
     flashShakeTimer -= FLASH_SHAKE_INTERVAL;
-    flashRemaining = FLASH_DURATION;
-    shakeRemaining = SHAKE_DURATION;
+    flashNow();
   }
 
   if (flashRemaining > 0) {
@@ -280,3 +299,6 @@ function animate(): void {
 }
 
 animate();
+
+// Test bench on the pause screen (reads SuperAble settings; never changes the game).
+mountBench(a11y, { flash: flashNow, beep: beepNow });

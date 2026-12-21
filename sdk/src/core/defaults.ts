@@ -11,31 +11,31 @@ export interface PresetMeta {
 export const PRESET_DEFINITIONS: ReadonlyArray<PresetMeta> = [
   {
     id: "oneHand",
-    label: "One-Hand",
-    description: "Turns hold actions into toggles and eases rapid button presses.",
+    label: "One hand",
+    description: "Held actions become toggles. Rapid presses count once.",
   },
   {
     id: "lowVision",
-    label: "Low Vision",
-    description: "Enlarges UI to 150%, enables readable typography, high contrast, and outlines.",
+    label: "Low vision",
+    description: "Bigger menu, readable font, stronger contrast and outlines.",
   },
   {
     id: "photosensitivity",
     label: "Photosensitivity",
-    description: "Enables flash protection, reduces camera motion, and softens brightness.",
+    description: "Blocks flashes, calms camera motion, lowers brightness.",
   },
   {
     id: "noAudio",
-    label: "No Audio",
-    description: "Turns on the visual sound radar and on-screen closed captions.",
+    label: "No sound",
+    description: "Shows sounds as captions and on-screen direction markers.",
   },
 ];
 
 export const MENU_POSITIONS: ReadonlyArray<{ value: MenuPosition; label: string }> = [
-  { value: "top-left", label: "Top Left" },
-  { value: "top-right", label: "Top Right" },
-  { value: "bottom-left", label: "Bottom Left" },
-  { value: "bottom-right", label: "Bottom Right" },
+  { value: "top-left", label: "Top left" },
+  { value: "top-right", label: "Top right" },
+  { value: "bottom-left", label: "Bottom left" },
+  { value: "bottom-right", label: "Bottom right" },
 ];
 
 export function detectSystemReducedMotion(): boolean {
