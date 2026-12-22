@@ -61,6 +61,11 @@ export interface GameView {
 export interface SuperAbleOptions extends GameView {
   /** Log SDK lifecycle messages to the console (default: `false`). */
   debug?: boolean | undefined;
+  /**
+   * The name under which the settings are saved in `localStorage`. Give each game its own when
+   * several share one web address, so that they do not share the player's keys.
+   */
+  storageKey?: string | undefined;
   /** Webcam head-tracking: where to load its files from, if the game hosts them itself. */
   headTracking?: HeadTrackingOptions | undefined;
 }
@@ -117,7 +122,14 @@ export class SuperAble {
   private currentRenderer: WebGLRenderer | null;
   private disposed = false;
 
-  constructor({ renderer, scene, camera, debug = false, headTracking }: SuperAbleOptions = {}) {
+  constructor({
+    renderer,
+    scene,
+    camera,
+    debug = false,
+    storageKey = STORAGE_KEY,
+    headTracking,
+  }: SuperAbleOptions = {}) {
     this.currentRenderer = renderer ?? null;
     this.scene = scene ?? null;
     this.camera = camera ?? null;
@@ -134,7 +146,7 @@ export class SuperAble {
     }
     registry[ACTIVE_INSTANCE] = this;
 
-    this.store = new ConfigStore(STORAGE_KEY);
+    this.store = new ConfigStore(storageKey);
     this.pace = new Pace(this.store);
     this.cues = new AudioCues(this.store, this);
     this.audio = this.cues;

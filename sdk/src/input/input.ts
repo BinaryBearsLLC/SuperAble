@@ -1,6 +1,6 @@
 import type { ConfigStore } from "../core/store.js";
 import type { A11yConfig, DeepReadonly } from "../core/types.js";
-import { BUTTONS, CONTROLS, FIELDS, isOwnKey, isTextField } from "./controls.js";
+import { isButton, CONTROLS, isOwnKey, isTextField, usesKey } from "./controls.js";
 import {
   getGamepads,
   isGamepadCode,
@@ -74,7 +74,7 @@ interface ActionState {
   readonly axis: ActionDefinition["axis"];
   /** Where the action works; empty: everywhere. */
   readonly contexts: ReadonlyArray<string>;
-  readonly onScreen: boolean;
+  readonly onScreen: boolean | (() => boolean);
   /** Keys of this action that are down right now. */
   readonly held: Set<string>;
   /** Hold-to-toggle: whether the action is switched on. */
@@ -121,19 +121,6 @@ function targetOf(event: Event): Element | null {
   return typeof Element !== "undefined" && target instanceof Element ? target : null;
 }
 
-/** True when the key belongs to what has focus (typing in a field, pressing a button). */
-function belongsToControl(event: KeyboardEvent): boolean {
-  const target = targetOf(event);
-  if (!target) {
-    return false;
-  }
-  if (target.closest(FIELDS)) {
-    return true;
-  }
-  const activates = event.code === "Space" || event.code === "Enter";
-  return activates && target.closest(BUTTONS) !== null;
-}
-
 /**
  * Keyboard and gamepad input as game actions, with the player's remapping, hold-to-toggle and
  * anti-mashing choices applied, plus one-switch scanning and eye-gaze mode. It listens to the
@@ -158,11 +145,12 @@ export class InputAdapter implements InputModule {
   private polledAt = Number.NEGATIVE_INFINITY;
   private captureTimer: ReturnType<typeof setInterval> | null = null;
   private onScreen: ReadonlyArray<ActionInfo> | null = null;
+  /** Some action is only on screen while the game says so. */
+  private hasConditions = false;
   /** One-switch scanning: when the first action was (or would have been) lit. */
   private scanStartedAt = 0;
   /** One-switch scanning: the action the game shows as lit, since when, and the one before it. */
-  private lit: { readonly index: number; readonly since: number; readonly before: number } | null =
-    null;
+  private lit: { id: string; index: number; since: number; before: string } | null = null;
   private readonly gaze: GazePointer;
   private readonly menu: MenuNavigator;
   private readonly head: HeadTracker;
@@ -225,6 +213,9 @@ export class InputAdapter implements InputModule {
         this.actions.set(id, state);
       }
     }
+    this.hasConditions = [...this.actions.values()].some(
+      ({ onScreen }) => typeof onScreen === "function"
+    );
     this.restartScan();
     this.applyConfig();
     if (this.actions.size > 0) {
@@ -273,17 +264,19 @@ export class InputAdapter implements InputModule {
     this.poll();
     const time = now();
     let value = 0;
+    let limit = 1;
     let known = false;
     for (const state of this.actions.values()) {
       if (state.axis?.name === axis) {
         known = true;
+        limit = state.axis.look ? Math.max(limit, this.config.input.sensitivity) : limit;
         value += state.axis.value * this.amountOf(state, time);
       }
     }
     if (!known) {
       this.warnOnce(`axis:${axis}`, `Unknown axis "${axis}": no defined action declares it.`);
     }
-    return Math.max(-1, Math.min(1, value));
+    return Math.max(-limit, Math.min(limit, value));
   }
 
   public setEnabled(enabled: boolean): void {
@@ -341,11 +334,16 @@ export class InputAdapter implements InputModule {
           supportsAntiMash: state.supportsAntiMash,
           antiMash: this.usesAntiMash(state),
           contexts: state.contexts,
-          onScreen: state.onScreen,
+          onScreen: state.onScreen !== false,
         })
       )
     );
     return this.infos;
+  }
+
+  public getAction(action: string): ActionInfo | null {
+    const state = this.find(action);
+    return (state && this.getActions().find((info) => info.id === state.id)) ?? null;
   }
 
   public rebind(action: string, keys: ReadonlyArray<string>): ReadonlyArray<string> {
@@ -517,14 +515,15 @@ export class InputAdapter implements InputModule {
       return null;
     }
     this.poll();
-    const actions = this.getOnScreenList();
+    const actions = this.getOnScreenList(true);
     if (!oneSwitchEnabled || actions.length === 0) {
       return { actions, scanIndex: -1, scanProgress: 0 };
     }
     const time = now();
     const { index, progress } = this.scanAt(time, actions.length);
-    if (index !== this.lit?.index) {
-      this.lit = { index, since: time, before: this.lit?.index ?? index };
+    const { id } = actions[index]!;
+    if (id !== this.lit?.id) {
+      this.lit = { id, index, since: time, before: this.lit?.id ?? id };
     }
     return { actions, scanIndex: index, scanProgress: progress };
   }
@@ -610,7 +609,7 @@ export class InputAdapter implements InputModule {
       contexts: Object.freeze(
         contexts.filter((name): name is string => typeof name === "string" && name !== "")
       ),
-      onScreen: definition.onScreen !== false,
+      onScreen: definition.onScreen ?? true,
       held: new Set(),
       toggled: false,
       latched: false,
@@ -693,8 +692,10 @@ export class InputAdapter implements InputModule {
     if (!this.isUsable(state)) {
       return 0;
     }
+    // A key is pressed or not; one that turns the camera does it at the player's speed all the same.
+    const full = this.applySensitivity(1, state);
     if (this.isSwitchedOn(state) || time < state.tapUntil) {
-      return 1;
+      return full;
     }
     const toggles = this.usesToggle(state);
     let amount = 0;
@@ -708,36 +709,70 @@ export class InputAdapter implements InputModule {
         // A stick or trigger says how far it is pushed, also before it counts as pressed.
         amount = Math.max(amount, isAnalog(key) ? this.applySensitivity(pushed, state) : pushed);
       } else if (state.held.has(key)) {
-        return 1;
+        return full;
       }
     }
     return amount;
   }
 
   /**
-   * The player's sensitivity, for sticks and the head. Above 1 a small move is enough for full
-   * speed. Below 1 a small move does less; pushed all the way, walking keeps its full speed and
-   * looking around stays slower.
+   * The player's sensitivity. Looking around goes that much faster or slower. For everything
+   * else, above 1 a small move of a stick or the head is enough for full speed, and below 1 a
+   * small move does less; pushed all the way, walking keeps its full speed.
    */
   private applySensitivity(pushed: number, state: ActionState): number {
     const { sensitivity } = this.config.input;
-    return sensitivity >= 1 || state.axis?.look
-      ? Math.min(1, pushed * sensitivity)
-      : Math.pow(pushed, 1 / sensitivity);
+    if (state.axis?.look) {
+      return pushed * sensitivity;
+    }
+    return sensitivity >= 1 ? Math.min(1, pushed * sensitivity) : Math.pow(pushed, 1 / sensitivity);
   }
 
-  private getOnScreenList(): ReadonlyArray<ActionInfo> {
+  /**
+   * The actions on screen. `ask`: the game draws them now, so its own conditions are asked again;
+   * otherwise it is what the player saw last.
+   */
+  private getOnScreenList(ask = false): ReadonlyArray<ActionInfo> {
     if (!this.enabled || this.menu.isOpen()) {
       // The controls of the menu are the ones to use now.
       return NO_ACTIONS;
     }
-    this.onScreen ??= Object.freeze(
-      this.getActions().filter((info) => {
-        const state = this.actions.get(info.id);
-        return info.onScreen && state !== undefined && this.isUsable(state);
-      })
-    );
-    return this.onScreen;
+    if (this.onScreen === null || (ask && this.hasConditions)) {
+      const list = this.getActions().filter(({ id }) => {
+        const state = this.actions.get(id);
+        return state !== undefined && this.isUsable(state) && this.isWantedOnScreen(state);
+      });
+      const shown = this.onScreen;
+      if (list.length !== shown?.length || list.some((info, index) => info !== shown[index])) {
+        this.keepLit(list);
+        this.onScreen = Object.freeze(list);
+      }
+    }
+    return this.onScreen ?? NO_ACTIONS;
+  }
+
+  private isWantedOnScreen(state: ActionState): boolean {
+    // One that is on stays: the player could not turn it off.
+    return typeof state.onScreen === "function"
+      ? this.isSwitchedOn(state) || state.onScreen()
+      : state.onScreen;
+  }
+
+  /**
+   * Another list of actions: the lit one stays lit for the rest of its turn. If it is gone, the
+   * one in its place gets a full turn.
+   */
+  private keepLit(list: ReadonlyArray<ActionInfo>): void {
+    const { lit } = this;
+    if (!lit || list.length === 0) {
+      return;
+    }
+    const time = now();
+    const index = list.findIndex(({ id }) => id === lit.id);
+    const place = index < 0 ? lit.index % list.length : index;
+    const began = index < 0 ? time : lit.since;
+    this.scanStartedAt = began - place * this.config.input.oneSwitchIntervalMs;
+    lit.index = place;
   }
 
   /** One-switch scanning is running: the switch picks actions instead of pressing its key. */
@@ -771,16 +806,18 @@ export class InputAdapter implements InputModule {
     }
     const actions = this.getOnScreenList();
     const { lit } = this;
-    const index = lit
-      ? lit.since <= pressedAt
-        ? lit.index
-        : lit.before
-      : this.scanAt(pressedAt, actions.length).index;
-    const picked = actions[index];
-    if (picked) {
-      this.scanStartedAt = now() - index * this.config.input.oneSwitchIntervalMs;
-      this.activate(picked.id);
+    const seen = lit && (lit.since <= pressedAt ? lit.id : lit.before);
+    const id = seen ?? actions[this.scanAt(pressedAt, actions.length).index]?.id;
+    if (id === undefined) {
+      return;
     }
+    const index = actions.findIndex((info) => info.id === id);
+    if (index >= 0) {
+      const since = now();
+      this.scanStartedAt = since - index * this.config.input.oneSwitchIntervalMs;
+      this.lit = { id, index, since, before: id };
+    }
+    this.activate(id);
   }
 
   /** Keeps a press until the game reads it (`isTriggered`) or it gets too old. */
@@ -1061,19 +1098,34 @@ export class InputAdapter implements InputModule {
       }
       return;
     }
-    if (belongsToControl(event)) {
+    // The key belongs to what has the focus: typing in a field, pressing a button.
+    if (target && usesKey(target, event.code)) {
+      if (event.repeat && event.code === "Enter" && this.menu.isOpen() && isButton(target)) {
+        // Browsers press a button again and again while Enter is held: a slow finger would go
+        // through one screen after the other. A held key presses once, like a gamepad's button.
+        event.preventDefault();
+      }
       return;
     }
     const hasModifier = event.ctrlKey || event.altKey || event.metaKey;
-    // In an open menu, Tab is how a keyboard player gets from control to control.
-    const isForMenu = event.code === "Tab" && this.menu.isOpen();
-    if (PAGE_KEYS.has(event.code) && !hasModifier && !isForMenu && this.drives(event.code)) {
+    const isFree = event.code !== "Tab" || this.isOnGame(target);
+    if (PAGE_KEYS.has(event.code) && !hasModifier && isFree && this.drives(event.code)) {
       event.preventDefault();
     }
     if (!event.repeat) {
       this.press(event.code, now(), event.timeStamp);
     }
   };
+
+  /**
+   * The focus is on the game, not on something else of the page or in an open menu: from there,
+   * Tab is how a keyboard player gets on.
+   */
+  private isOnGame(target: Element | null): boolean {
+    const area = this.getArea();
+    const isGame = target === document.body || (area !== null && target?.contains(area) === true);
+    return isGame && !this.menu.isOpen();
+  }
 
   private readonly onKeyUp = (event: KeyboardEvent): void => {
     if (isOwnKey(event)) {

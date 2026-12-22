@@ -22,7 +22,7 @@ export function AccessibleFrame() {
 }
 ```
 
-With `<EffectComposer>` of `@react-three/postprocessing`, which draws at priority 1, the last line becomes `useFrame(() => a11y.visual.applyToCanvas(), 2)`.
+With `<EffectComposer>` of `@react-three/postprocessing`, which draws at priority 1, the last line becomes `useFrame(() => a11y.visual.applyToCanvas(), 2)`. Full-screen flashes are drawn in the same place, just before `applyToCanvas()`, from a scene of their own ([step 4](./SKILL.md#4-objects-motion-flashes)).
 
 The game world, in every `useFrame` that moves something:
 
@@ -69,7 +69,11 @@ export function useTag<T extends Object3D>(role: VisualTagRole) {
 
 const openMenus: Element[] = [];
 
-/** A menu that gamepads and one switch can work while it is mounted: `<div ref={useMenu()}>`. */
+/**
+ * A menu that gamepads and one switch can work while it is mounted: `<div ref={useMenu()}>`. It
+ * takes the place of `showScreen()` of the bridge: remove that one, and call
+ * `a11y.input.setContext()` where the game's state changes ("game", "paused", "menu").
+ */
 export function useMenu<T extends HTMLElement>() {
   const ref = useRef<T>(null);
   useEffect(() => {

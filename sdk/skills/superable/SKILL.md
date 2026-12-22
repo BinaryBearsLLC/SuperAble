@@ -14,7 +14,7 @@ SuperAble holds the player's accessibility settings and the rules behind them. I
 
 ## Rules
 
-1. Never write accessibility logic that SuperAble already has: no own presets, ranges, cue timing, sound directions, key remapping, menu navigation or filters. Read values from `getConfig()`, write them with `updateConfig()` and `togglePreset()`.
+1. Never write accessibility logic that SuperAble already has: no own presets, ranges, cue timing, sound directions, key remapping, gamepad menus or filters. Read values from `getConfig()`, write them with `updateConfig()` and `togglePreset()`.
 2. Never offer a setting that does nothing in this game. Add a control to the settings screen only after the step that makes it work (see [the tables](#8-the-settings-screen)).
 3. The look is the game's: colours, fonts, icons, layout, wording. Do not add a default-looking overlay to a game that has a style.
 4. Create one `SuperAble` for the page, once, and keep it. A second one replaces the first.
@@ -23,7 +23,7 @@ SuperAble holds the player's accessibility settings and the rules behind them. I
 
 ## 1. Create it and draw through it
 
-Create it in a module of its own, before there is anything to draw, and give it the renderer, scene and camera where the game makes them. Everything except drawing works from the start: settings, keys, tagged objects, sounds.
+Create it in a module of its own, before there is anything to draw, and give it the renderer, scene and camera where the game makes them. Everything except drawing works from the start: settings, keys, tagged objects, sounds. Several games on one web address (`example.com/one`, `example.com/two`): `new SuperAble({ storageKey: "one" })`, or they share the player's settings and keys.
 
 ```ts
 import { SuperAble } from "superable";
@@ -84,14 +84,15 @@ applyVolume();
 a11y.subscribe(applyVolume);
 ```
 
-- **Uses `dt`:** movement, enemies, timers of the game world, `mixer.update(dt)`, the time added to a physics engine's fixed steps. A `setTimeout` that belongs to the game world becomes a timer that counts `dt`.
+- **Uses `dt`:** movement, enemies, timers of the game world, `mixer.update(dt)`. A `setTimeout` that belongs to the game world becomes a timer that counts `dt`.
+- **Physics with fixed steps:** slow down the step too, `if (dt > 0) world.step(a11y.pace.getSpeed() / 60, dt)`. With full steps and less time, slow motion is a stutter: at a quarter of the speed nothing moves in three frames out of four.
 - **Uses the raw time:** looking around (mouse, stick, keys), menus, effects that fade on the screen. Slow motion must not make the camera sluggish.
 - **Wants a speed, not a time** (a tween library's time scale, a sound's `playbackRate`): `a11y.pace.getSpeed()`, 0 while paused, again after every settings change.
 - **The game already has volume sliders:** keep them and multiply; offer SuperAble's only for what the game has none for. Two sliders for one thing confuse.
 
 ## 3. Sounds
 
-**Every sound that tells the player something** is also reported where it is played. Skip constant background noise.
+**Every sound that tells the player something** is also reported where it is played. Skip constant background noise, and what is too far away to be heard.
 
 ```ts
 growl.play();
@@ -113,12 +114,16 @@ a11y.audio.emitCue({
 // Without a place (the player's own gun, a narrator, "Wave 3"): a caption, no direction.
 a11y.audio.emitCue({ label: "Reloading", category: "interaction" });
 
-// A new game or another level:
+// A new game or another level. One enemy that died, or goes back to a pool: clearCues(enemy).
 a11y.audio.clearCues();
 ```
 
 - Several enemies of one kind: always give `source`, or their equal sounds count as one.
 - The camera is behind or above the player's character: `a11y.listener = player;`, so directions are measured from the character.
+- The player runs past what makes the sound (a coin, a crash): give the player's object as `source`, or no place at all. A place left behind says "behind" a moment later.
+- A warning that lasts as long as the attack: cues count real time, so in slow motion give `durationMs: 1200 / a11y.pace.getSpeed()`.
+- The game already shows its speech as text: do not report that speech, or it is there twice. Keep the game's own lines longer while `captionsEnabled` is on.
+- Browsers keep sound off until the player does something. Start it on `click` too, not only on `keydown` or `pointerdown`: the key of a one-switch player presses a button of the menu and does not reach the game's own listeners.
 
 Every frame, after drawing, the game shows the active cues in its own style. Reuse elements by `cue.id`. Tell categories apart by an icon or a word, not only by colour; put captions on a solid background; name the speaker.
 
@@ -172,6 +177,24 @@ camera.add(flash);
 scene.add(camera); // what hangs on the camera is only drawn when the camera is in the scene
 ```
 
+With an `EffectComposer` that flash would be brighter than before (bloom and tone mapping work on it). Draw it over the finished picture instead, from a scene of its own:
+
+```ts
+const flashScene = new THREE.Scene();
+const flashCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 2);
+flash.position.z = -1; // the same mesh, not on the camera
+flashScene.add(flash);
+
+// Every frame:
+composer.render();
+if (flash.visible) {
+  renderer.autoClear = false;
+  renderer.render(flashScene, flashCamera);
+  renderer.autoClear = true;
+}
+a11y.visual.applyToCanvas();
+```
+
 ## 5. Keys, mouse buttons, gamepad
 
 They become actions: the game asks for actions, not keys. SuperAble listens to what is named here, applies the player's remapping and options, and keeps used keys from scrolling the page. Remove the game's own `keydown` / `mousedown` / gamepad handling of the same inputs, or they fire twice.
@@ -190,7 +213,7 @@ a11y.input.defineActions({
     axis: { name: "moveX", value: 1 },
     context: "game",
   },
-  // `look`: turns the camera or moves a cursor. A low sensitivity slows it down.
+  // `look`: turns the camera or moves a cursor, as fast as the player's sensitivity says.
   lookLeft: {
     label: "Look left",
     defaultKeys: ["ArrowLeft", "GamepadAxis2-", "HeadYaw-"],
@@ -241,11 +264,11 @@ while (a11y.input.isTriggered("breakFree")) hits += 1;
 ```
 
 - **Names:** `KeyboardEvent.code` (`"KeyW"`, `"ArrowUp"`, `"Space"`), `"MouseButton0"` left, `"MouseButton1"` middle, `"MouseButton2"` right, `"GamepadButton0"` to `"GamepadButton16"`, `"GamepadAxis0+"` / `"GamepadAxis0-"`, `"HeadYaw+"` right, `"HeadPitch+"` up, `"HeadRoll+"` tilted right, and their opposites.
-- **`supportsToggle`** is for sprint, crouch, aim. Not for walking or steering.
+- **`supportsToggle`** is for sprint, crouch, aim. Not for walking or steering. One key that jumps when pressed and glides when held can have it too, if the game calls `release("jump")` on landing: otherwise the next press only switches it off.
 - **Contexts:** `setContext()` switches toggles off and keeps held keys held. A key may do different things in different contexts. Actions without a context always work.
 - **When the game ends an action** (out of breath, a new run), `a11y.input.release("sprint")`; all of them: `release()`.
-- **Sticks:** the dead zone and the sensitivity are already in `getAxis()`. Remove the game's own.
-- **Texts such as "Press E":** build them from `getActions()` and `getKeyLabel()`, again after every settings change, so that they name the player's key.
+- **Sticks and head:** the dead zone and the sensitivity are already in `getAxis()`. Remove the game's own.
+- **Texts such as "Press E", "Hold to aim":** build them from `getAction("use")` and `getKeyLabel()`, again after every settings change, so that they name the player's key.
 - **A key that opens the settings at any time** may stay a `keydown` listener of the game.
 
 A game with mouse look needs this, so that eye trackers and head mice can play it:
@@ -266,21 +289,23 @@ const turn = a11y.input.getAxis("lookX") + a11y.input.getEdgeLook().x;
 camera.rotation.y -= turn * TURN_SPEED * rawDelta;
 ```
 
-"Playing" and "the pointer is locked" are then two different things: a game that pauses because the pointer is free would never run in eye-gaze mode, or when it was started with a gamepad.
+"Playing" and "the pointer is locked" are then two different things: a game that pauses because the pointer is free would never run in eye-gaze mode, or when it was started with a gamepad. A gamepad's press is no click for the browser: it refuses the lock and keeps the sound off. Start the game all the same, and lock the pointer and start the sound at the next click or key.
 
 ## 6. Menus without a mouse
 
-Name the menu that is open, and its buttons, switches, sliders and lists work with a gamepad (D-pad or left stick, bottom button) and with one switch, in addition to mouse and keyboard:
+Name the menu that is open, and its buttons, switches, sliders and lists work with a gamepad (D-pad or left stick, bottom button) and with one switch, in addition to the mouse and the Tab key:
 
 ```ts
 a11y.input.setMenu(pauseMenu); // an element; the innermost one when a dialog is on top
 a11y.input.setMenu(null); // playing
 ```
 
+- The game had its own menu handling for gamepads: remove it, or each press counts twice. A handler for the arrow keys stays: SuperAble does not use them in menus.
 - SuperAble moves the keyboard focus. Give `:focus` (not only `:focus-visible`) a clear style.
 - Use real `<button>`, `<input>`, `<select>`, `<summary>` with labels. A clickable `<div>` is not reached.
+- Keep "Close" or "Back" in view at every text size, outside the part that scrolls. A list scrolls when an eye-gaze pointer rests near its top or bottom.
 - A long settings screen: fold its groups (`<details>`, tabs). With one switch, a hundred controls in a row take minutes.
-- One switch: draw a frame around `getMenuScan().target`, and its `progress` if you like.
+- One switch: draw a frame around `getMenuScan().target`, and its `progress` if you like. Each press moves a slider on by a tenth, and from the end back to the start: say so next to one-switch scanning.
 - The game draws its menu in the canvas: make "up", "down" and "choose" actions of the menu's context, and it works with the gamepad and with one switch as they do.
 
 ## 7. Actions on screen
@@ -306,7 +331,7 @@ if (waiting) drawFrameAround(waiting.target, waiting.progress);
 ```
 
 - With one switch the whole game must be reachable, also starting and leaving it.
-- Fewer actions make a faster turn: `onScreen: false` hides those that others cover (walking back, looking up).
+- Fewer actions make a faster turn: `onScreen: false` hides those that others cover (walking back, looking up), and a function those of no use right now: `onScreen: () => isNearCrate`.
 - What needs aiming needs a helper that exists only on screen: an action with `defaultKeys: []`, such as "Turn to the nearest enemy".
 - The switch is Space, Enter, the gamepad's bottom button or a click on the game, unless the player picked others (`input.switchKeys`).
 
@@ -337,38 +362,38 @@ a11y.subscribe(refreshControls);
 
 Settings are checked, limited to their range and saved in `localStorage` by SuperAble. `visual.reduceMotion` follows the player's system until they choose. Offer a control only when the game did what the last column says:
 
-| Setting                           | Values                                             | Works once the game                                                             |
-| --------------------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------- |
-| `ui.uiScale`                      | 1 to 2                                             | multiplies the size of its text and controls by it (HUD, menus, captions)       |
-| `ui.readableFont`                 | on / off                                           | swaps to a plain, well-spaced font while it is on                               |
-| `paceAudio.gameSpeed`             | 0.25 to 1                                          | moves its world with `pace.getDelta()`                                          |
-| `paceAudio.masterVolume`          | 0 to 1                                             | multiplies its volumes by `audio.getGain()`                                     |
-| `paceAudio.sfxVolume`             | 0 to 1                                             | uses `getGain("sfx")`                                                           |
-| `paceAudio.musicVolume`           | 0 to 1                                             | uses `getGain("music")`                                                         |
-| `paceAudio.voiceVolume`           | 0 to 1                                             | uses `getGain("voice")`                                                         |
-| `paceAudio.captionsEnabled`       | on / off                                           | reports sounds with `emitCue()` and draws cues with `caption`                   |
-| `paceAudio.soundRadarEnabled`     | on / off                                           | reports sounds with `emitCue()` and draws cues with `radar`                     |
-| `visual.colorblindMode`           | `none`, `protanopia`, `deuteranopia`, `tritanopia` | draws through SuperAble (step 1)                                                |
-| `visual.brightness`               | 0.5 to 1.5                                         | draws through SuperAble                                                         |
-| `visual.contrast`                 | 0.5 to 1.5                                         | draws through SuperAble                                                         |
-| `visual.antiFlashEnabled`         | on / off                                           | draws through SuperAble, and its flashes are in the canvas (not HTML over it)   |
-| `visual.highContrastOutline`      | on / off                                           | draws through SuperAble and tags objects                                        |
-| `visual.reduceMotion`             | on / off                                           | asks `visual.shouldReduceMotion()` before every shake                           |
-| `input.deadzone`                  | 0 to 0.6                                           | defines actions with gamepad inputs                                             |
-| `input.sensitivity`               | 0.2 to 2.5                                         | defines actions with gamepad inputs; multiplies its own mouse look by it        |
-| `input.oneSwitchEnabled`          | on / off                                           | draws `getOnScreenActions()` and names its menus with `setMenu()`               |
-| `input.oneSwitchIntervalMs`       | 500 to 10000                                       | same                                                                            |
-| `input.switchKeys`                | list of key codes                                  | same; lets the player pick their switch with `captureKey()`                     |
-| `input.eyeGazeMode`               | on / off                                           | uses `isPointerLockAllowed()`, `getEdgeLook()` and draws `getOnScreenActions()` |
-| `input.dwellTimeMs`               | 300 to 3000                                        | same; draws the progress from `getDwell()`                                      |
-| `input.webcamHeadTrackingEnabled` | on / off                                           | binds head movements (`"HeadYaw+"`...) and shows `getHeadTracking()` next to it |
+| Setting                           | Values                                             | Works once the game                                                                 |
+| --------------------------------- | -------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `ui.uiScale`                      | 1 to 2                                             | multiplies the size of its text and controls by it (HUD, menus, captions)           |
+| `ui.readableFont`                 | on / off                                           | swaps to a plain, well-spaced font while it is on                                   |
+| `paceAudio.gameSpeed`             | 0.25 to 1                                          | moves its world with `pace.getDelta()`                                              |
+| `paceAudio.masterVolume`          | 0 to 1                                             | multiplies its volumes by `audio.getGain()`                                         |
+| `paceAudio.sfxVolume`             | 0 to 1                                             | uses `getGain("sfx")`                                                               |
+| `paceAudio.musicVolume`           | 0 to 1                                             | uses `getGain("music")`                                                             |
+| `paceAudio.voiceVolume`           | 0 to 1                                             | uses `getGain("voice")`                                                             |
+| `paceAudio.captionsEnabled`       | on / off                                           | reports sounds with `emitCue()` and draws cues with `caption`                       |
+| `paceAudio.soundRadarEnabled`     | on / off                                           | reports sounds with `emitCue()` and draws cues with `radar`                         |
+| `visual.colorblindMode`           | `none`, `protanopia`, `deuteranopia`, `tritanopia` | draws through SuperAble (step 1)                                                    |
+| `visual.brightness`               | 0.5 to 1.5                                         | draws through SuperAble                                                             |
+| `visual.contrast`                 | 0.5 to 1.5                                         | draws through SuperAble                                                             |
+| `visual.antiFlashEnabled`         | on / off                                           | draws through SuperAble, and its flashes are in the canvas (not HTML over it)       |
+| `visual.highContrastOutline`      | on / off                                           | draws through SuperAble and tags objects                                            |
+| `visual.reduceMotion`             | on / off                                           | asks `visual.shouldReduceMotion()` before every shake                               |
+| `input.deadzone`                  | 0 to 0.6                                           | defines actions with gamepad inputs                                                 |
+| `input.sensitivity`               | 0.2 to 2.5                                         | defines actions with gamepad inputs or `look` axes; multiplies its mouse look by it |
+| `input.oneSwitchEnabled`          | on / off                                           | draws `getOnScreenActions()` and names its menus with `setMenu()`                   |
+| `input.oneSwitchIntervalMs`       | 500 to 10000                                       | same                                                                                |
+| `input.switchKeys`                | list of key codes                                  | same; lets the player pick their switch with `captureKey()`                         |
+| `input.eyeGazeMode`               | on / off                                           | uses `isPointerLockAllowed()`, `getEdgeLook()` and draws `getOnScreenActions()`     |
+| `input.dwellTimeMs`               | 300 to 3000                                        | same; draws the progress from `getDwell()`                                          |
+| `input.webcamHeadTrackingEnabled` | on / off                                           | binds head movements (`"HeadYaw+"`...) and shows `getHeadTracking()` next to it     |
 
 | Preset             | Offer it only if                                                                            |
 | ------------------ | ------------------------------------------------------------------------------------------- |
 | `oneHand`          | actions with `supportsToggle` or `supportsAntiMash` go through `defineActions()`            |
 | `lowVision`        | the game draws through SuperAble, tags objects, and applies `ui.uiScale` and `readableFont` |
 | `photosensitivity` | the game draws through SuperAble and asks `shouldReduceMotion()`                            |
-| `noAudio`          | the game reports its sounds and draws captions and radar                                    |
+| `noAudio`          | the game reports its sounds and draws captions, and radar markers for those with a place    |
 
 The controls list comes from `getActions()`; a "press a key" button remaps:
 
@@ -378,7 +403,12 @@ async function remap(action: string): Promise<void> {
   const key = await a11y.input.captureKey();
   if (key) {
     const losers = a11y.input.rebind(action, [key]);
-    showMessage(losers.length > 0 ? `That key no longer does: ${losers.join(", ")}` : "Saved");
+    // Ids of actions: show the player their labels.
+    const labels = a11y.input
+      .getActions()
+      .filter(({ id }) => losers.includes(id))
+      .map(({ label }) => label);
+    showMessage(labels.length > 0 ? `That key no longer does: ${labels.join(", ")}` : "Saved");
   }
 }
 
@@ -391,7 +421,7 @@ for (const action of a11y.input.getActions()) {
 }
 ```
 
-A "Default keys" button calls `resetBindings()`, or `resetBindings(action)` for one row: it returns the actions that lose a key to it, like `rebind()`.
+A "Reset all settings" button calls `resetConfig()`, which also switches off one switch, eye gaze and head tracking: ask "Are you sure?" first, or one wrong press shuts these players out. A "Default keys" button calls `resetBindings()`, or `resetBindings(action)` for one row: it returns the actions that lose a key to it, like `rebind()`.
 
 The player's switch is picked in the same way: `updateConfig({ input: { switchKeys: [key] } })`. Call `cancelCapture()` when the screen closes while it waits for a key, and offer a "Cancel" button: not every player has an Escape key. Head-tracking: show the `status` of `getHeadTracking()`, its `stream` as a small mirrored preview, and a button that calls `calibrateHead()`.
 
@@ -399,12 +429,12 @@ The player's switch is picked in the same way: `updateConfig({ input: { switchKe
 
 Run the game and check each point; do not report a point that was not run.
 
-1. With every setting off, the game looks, sounds and plays exactly as before, and the console has no `[SuperAble]` warning. Existing text keeps its size.
+1. With every setting off, the game looks, sounds and plays exactly as before, and the console has no `[SuperAble]` warning. Existing text keeps its size. New are only the mark of the focus in menus and, on a gamepad, how a half-pushed stick feels (SuperAble's dead zone replaces the game's).
 2. Each control on the settings screen visibly changes something, and still holds after a reload.
 3. The settings screen opens and works with the keyboard alone, and with a gamepad alone, with the focus always visible.
 4. Captions and radar appear for each sound that matters, and point the right way when the camera turns.
 5. With One hand on, aim-like actions stay on after one press, and mash-like actions work by holding.
-6. With One switch on and only Space, the game can be started, played, paused and left, and the settings can be changed.
+6. With One switch on and only Space, the game can be started, played, paused and left, and the settings can be changed. The same with Eye gaze on and a pointer that only rests, never clicks, also with the text at its largest.
 7. Text added for accessibility (captions, settings, prompts) is at least 18 px at 1080p with 4.5:1 contrast. The game's older text gets there with `uiScale`, and nothing is cut off at 2.
 
 ## Limits to tell the developer about

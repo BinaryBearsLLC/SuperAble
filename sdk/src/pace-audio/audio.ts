@@ -137,8 +137,12 @@ export class AudioCues implements AudioModule {
     });
   }
 
-  public clearCues(): void {
-    this.cues.length = 0;
+  public clearCues(source?: AudioCueOptions["source"]): void {
+    for (let index = this.cues.length - 1; index >= 0; index--) {
+      if (source === undefined || this.cues[index]!.source === source) {
+        this.cues.splice(index, 1);
+      }
+    }
   }
 
   public getCues(): ReadonlyArray<ActiveCue> {

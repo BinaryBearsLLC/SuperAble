@@ -165,15 +165,25 @@ describe("presets", () => {
     expect(reloaded.get().ui.readableFont).toBe(false);
   });
 
-  it("One hand changes no stored setting (the input module reads the preset itself)", () => {
+  it("One hand works for an action switched off before, which is off again afterwards", () => {
     const store = new ConfigStore();
-    store.update({ input: { holdToToggle: { sprint: false } } });
-    const before = store.get().input;
+    const input = {
+      holdToToggle: { sprint: false, "aim.down": false, crouch: true },
+      antiMashing: { push: false, pull: false },
+    };
+    store.update({ input });
 
     store.togglePreset("oneHand");
+    // Without a choice of the player's, the input module asks the preset.
+    expect(store.get().input.holdToToggle).toEqual({ crouch: true });
+    expect(store.get().input.antiMashing).toEqual({});
 
-    expect(store.get().presets.oneHand).toBe(true);
-    expect(store.get().input).toEqual(before);
+    // What the player chooses meanwhile stays, also after a reload.
+    store.update({ input: { antiMashing: { pull: true } } });
+    const reloaded = new ConfigStore();
+    reloaded.togglePreset("oneHand", false);
+    expect(reloaded.get().input.holdToToggle).toEqual(input.holdToToggle);
+    expect(reloaded.get().input.antiMashing).toEqual({ push: false, pull: true });
   });
 
   it("photosensitivity limits flashes, calms motion and lowers brightness", () => {

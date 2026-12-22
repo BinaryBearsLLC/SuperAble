@@ -23,8 +23,8 @@ export interface ActionDefinition {
   mashRate?: number | undefined;
   /**
    * Makes the action one direction of an axis, read with `getAxis(name)`. `look: true` for the
-   * axes that turn the camera or move a cursor: a lower sensitivity slows them down, while
-   * walking keeps its full speed.
+   * axes that turn the camera or move a cursor: the player's sensitivity makes them faster or
+   * slower, with keys too, while walking keeps its full speed.
    */
   axis?:
     | { readonly name: string; readonly value: -1 | 1; readonly look?: boolean | undefined }
@@ -36,9 +36,10 @@ export interface ActionDefinition {
   context?: string | ReadonlyArray<string> | undefined;
   /**
    * `false` keeps the action off the screen for players who cannot press its key (one-switch
-   * scanning, eye gaze): see `getOnScreenActions`. Default `true`.
+   * scanning, eye gaze): see `getOnScreenActions`. Default `true`. A function is asked each time
+   * the game draws them: `() => isNearDoor`. An action that is switched on stays on screen.
    */
-  onScreen?: boolean | undefined;
+  onScreen?: boolean | (() => boolean) | undefined;
 }
 
 /** An action as a game's controls screen should show it (see `InputModule.getActions`). */
@@ -56,7 +57,7 @@ export interface ActionInfo {
   readonly antiMash: boolean;
   /** The contexts the action works in; empty when it always works. */
   readonly contexts: ReadonlyArray<string>;
-  /** Offered on screen to one-switch and eye-gaze players (see `getOnScreenActions`). */
+  /** Can be on screen for one-switch and eye-gaze players (see `getOnScreenActions`). */
   readonly onScreen: boolean;
 }
 
@@ -66,7 +67,7 @@ export interface ActionInfo {
  */
 export interface OnScreenActions {
   /**
-   * The actions to show, in order: those usable now, minus the ones defined `onScreen: false`.
+   * The actions to show, in order: those usable now that are wanted on screen (`onScreen`).
    * Empty when there is nothing to offer (a menu is open, for example). The same array until
    * that changes.
    */
@@ -138,7 +139,8 @@ export interface InputModule {
   isTriggered(action: string): boolean;
   /**
    * Value of an axis in [-1, 1], from the actions that declare it, with the player's dead zone
-   * and sensitivity applied: do not apply them again.
+   * and sensitivity applied: do not apply them again. An axis with `look: true` goes up to the
+   * sensitivity (2.5 at most): the player turns that much faster.
    */
   getAxis(axis: string): number;
   /**
@@ -149,6 +151,8 @@ export interface InputModule {
   setEnabled(enabled: boolean): void;
   /** The actions, in the order they were defined, with their current keys and options. */
   getActions(): ReadonlyArray<ActionInfo>;
+  /** One of them, for a text such as "Press E" or "Hold to aim". `null` when it is not defined. */
+  getAction(action: string): ActionInfo | null;
   /**
    * Tells SuperAble which part of the game the player is in (e.g. `"game"`, `"menu"`): only
    * the actions of that context, and those without one, work. `null` (the default) makes every
@@ -216,7 +220,7 @@ export interface InputModule {
   isPointerLockAllowed(): boolean;
   /**
    * Eye-gaze mode: how fast to turn the camera, from where the pointer is. `x` is positive to
-   * the right, `y` positive upwards, both from -1 to 1; zero away from the edges of the game
+   * the right, `y` positive upwards, both from -1 to 1 times the player's sensitivity; zero away from the edges of the game
    * canvas, over the game's own buttons, and when the mode is off.
    */
   getEdgeLook(): { readonly x: number; readonly y: number };

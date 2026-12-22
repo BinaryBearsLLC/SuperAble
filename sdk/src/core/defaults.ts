@@ -127,7 +127,8 @@ export function createDefaultConfig(): A11yConfig {
 /** One setting changed by a preset: where it lives and the value the preset wants. */
 interface PresetEffect {
   path: readonly string[];
-  value: boolean | number;
+  /** `undefined`: takes the key out of a map. */
+  value: boolean | number | undefined;
 }
 
 /**
@@ -146,13 +147,19 @@ export type PresetBackups = Partial<Record<PresetId, PresetBackupEntry[]>>;
 
 export const PRESET_IDS: ReadonlyArray<PresetId> = PRESET_DEFINITIONS.map((preset) => preset.id);
 
+const ONE_HAND_MAPS = ["holdToToggle", "antiMashing"] as const;
+
 function getPresetEffects(presetId: PresetId, config: DeepReadonly<A11yConfig>): PresetEffect[] {
   switch (presetId) {
     case "oneHand":
-      // Changes no stored setting: while it is on, the input module turns on hold-to-toggle
-      // and anti-mashing for every action that supports them, unless the player chose
-      // otherwise for that action (`input.holdToToggle` / `input.antiMashing`).
-      return [];
+      // While it is on, the input module turns on hold-to-toggle and anti-mashing for every
+      // action that supports them, unless the player turns one off meanwhile. One that was off
+      // from before is forgotten here (until the preset goes off): the preset would do nothing.
+      return ONE_HAND_MAPS.flatMap((name) =>
+        Object.entries(config.input[name])
+          .filter(([, isOn]) => !isOn)
+          .map(([action]) => ({ path: ["input", name, action], value: undefined }))
+      );
     case "lowVision":
       return [
         { path: ["ui", "uiScale"], value: Math.max(config.ui.uiScale, 1.5) },
@@ -174,9 +181,16 @@ function getPresetEffects(presetId: PresetId, config: DeepReadonly<A11yConfig>):
   }
 }
 
-/** Setting paths a preset is allowed to touch (used to validate persisted backups). */
-export function getPresetPaths(presetId: PresetId): string[] {
-  return getPresetEffects(presetId, createDefaultConfig()).map((effect) => effect.path.join("."));
+/** Whether a preset may touch this setting (used to validate persisted backups). */
+export function isPresetPath(presetId: PresetId, path: readonly string[]): boolean {
+  if (presetId === "oneHand") {
+    return (
+      path.length === 3 && path[0] === "input" && ONE_HAND_MAPS.some((name) => name === path[1])
+    );
+  }
+  return getPresetEffects(presetId, createDefaultConfig()).some(
+    (effect) => effect.path.join(".") === path.join(".")
+  );
 }
 
 function getAtPath(root: unknown, path: readonly string[]): unknown {

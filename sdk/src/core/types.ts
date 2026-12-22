@@ -59,7 +59,7 @@ export interface A11yInputConfig {
   antiMashing: Record<string, boolean>;
   /** Analog stick radial deadzone (0.0 to 0.6) to filter tremor/drift. */
   deadzone: number;
-  /** Pointer / analog sensitivity multiplier (0.2 to 2.5). */
+  /** Sensitivity of sticks, head movements, looking around and the edge look (0.2 to 2.5). */
   sensitivity: number;
   /** Enable one-switch scanning: actions and menu controls light up one after the other. */
   oneSwitchEnabled: boolean;

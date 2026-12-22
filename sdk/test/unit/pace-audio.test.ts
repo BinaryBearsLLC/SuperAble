@@ -226,6 +226,20 @@ describe("cue direction from the player's character", () => {
     expect(cueDirection(camera, { x: -5, y: 0, z: 1 }, character)?.word).toBe("right");
   });
 
+  it.each([0, -8])("a map with +z up the screen, with the camera at z %i", (z) => {
+    const camera = new PerspectiveCamera();
+    camera.up.set(0, 0, 1);
+    camera.position.set(0, 20, z);
+    camera.lookAt(0, 0, 0);
+    camera.updateMatrixWorld();
+    const word = (place: number, height: number): string | undefined =>
+      cueDirection(camera, { x: 0, y: height, z: place }, character)?.word;
+
+    // Whatever the height: characters often have their origin at their feet.
+    expect([-1, 0, 1].map((height) => word(5, height))).toEqual(["ahead", "ahead", "ahead"]);
+    expect([-1, 0, 1].map((height) => word(-5, height))).toEqual(["behind", "behind", "behind"]);
+  });
+
   it("a 2D game in the xy plane: ahead is up the screen", () => {
     const camera = new OrthographicCamera(-8, 8, 5, -5);
     camera.position.z = 10;
@@ -235,12 +249,18 @@ describe("cue direction from the player's character", () => {
     expect(cueDirection(camera, { x: 0, y: -4, z: 0 }, character)?.word).toBe("behind");
     expect(cueDirection(camera, { x: 1, y: 5, z: 0.1 }, character)?.word).toBe("ahead");
     expect(cueDirection(camera, { x: 4, y: 0, z: 0 }, character)?.angle).toBeCloseTo(Math.PI / 2);
+    // Sprites on other layers (drawn in front or behind), also from the middle of the screen.
+    expect(cueDirection(camera, { x: 0, y: 4, z: 0.5 }, character)?.word).toBe("ahead");
+    expect(cueDirection(camera, { x: 0, y: -4, z: -3 }, character)?.word).toBe("behind");
+    expect(cueDirection(camera, { x: 0, y: -4, z: 0 })?.word).toBe("behind");
   });
 
-  it("a 2D game seen from the side, whose camera looks along the ground", () => {
+  it("a level camera behind the character: height still does not count", () => {
     const camera = cameraAt(0, 0, 10);
-    expect(cueDirection(camera, { x: 4, y: 0, z: 0 }, character)?.word).toBe("right");
-    expect(cueDirection(camera, { x: -4, y: 2, z: 0 }, character)?.word).toBe("left");
+    for (const z of [-1, -0.1, 0, 0.1, 1]) {
+      expect(cueDirection(camera, { x: 2, y: 4, z }, character)?.word).toBe("right");
+      expect(cueDirection(camera, { x: -2, y: -4, z }, character)?.word).toBe("left");
+    }
   });
 
   it("follows a11y.listener wherever it stands in the scene", () => {
@@ -349,6 +369,22 @@ describe("audio cues", () => {
     a11y.audio.clearCues();
 
     expect(a11y.audio.getCues()).toEqual([]);
+  });
+
+  it("clearCues with a source forgets only what that one announced", () => {
+    const a11y = createSdk();
+    a11y.togglePreset("noAudio");
+    const [drone, other] = [new Object3D(), new Object3D()];
+    for (const source of [drone, other]) {
+      a11y.audio.emitCue({ label: "Drone aims", source, category: "danger" });
+      a11y.audio.emitCue({ label: "Drone hums", source, category: "danger" });
+    }
+
+    a11y.audio.clearCues(drone);
+
+    expect(a11y.audio.getCues()).toHaveLength(2);
+    // The line of text is still there: the other drone aims too.
+    expect(a11y.audio.getCues().every((cue) => cue.caption)).toBe(true);
   });
 
   it("says once what is wrong with a cue, also while captions are off", () => {

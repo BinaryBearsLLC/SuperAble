@@ -167,7 +167,7 @@ describe("gamepad", () => {
       forward: ACTIONS.forward!,
       up: {
         label: "Up",
-        defaultKeys: ["GamepadAxis1-"],
+        defaultKeys: ["GamepadAxis1-", "ArrowUp"],
         axis: { name: "y", value: 1, look: true },
       },
     });
@@ -182,6 +182,21 @@ describe("gamepad", () => {
     setAxis(pad, 1, -0.5);
     expect(a11y.input.getAxis("move")).toBeCloseTo(0.25);
     expect(a11y.input.getAxis("y")).toBeCloseTo(0.25);
+
+    // Keys turn the camera at the same speed as a stick pushed fully, and walk at full speed.
+    setAxis(pad, 1, 0);
+    key("keydown", "ArrowUp");
+    key("keydown", "KeyW");
+    expect(a11y.input.getAxis("y")).toBe(0.5);
+    expect(a11y.input.getAxis("move")).toBe(1);
+
+    // A high one turns faster than the game's own speed, and never walks faster.
+    a11y.updateConfig({ input: { sensitivity: 2 } });
+    expect(a11y.input.getAxis("y")).toBe(2);
+    expect(a11y.input.getAxis("move")).toBe(1);
+    key("keyup", "ArrowUp");
+    setAxis(pad, 1, -0.75);
+    expect(a11y.input.getAxis("y")).toBeCloseTo(1.5);
   });
 
   it("a stick is never a toggle: it stops when it is let go", () => {
@@ -548,7 +563,8 @@ describe("contexts", () => {
 
     // Start is "Pause" in the game and "Play" in the menu: nobody loses it.
     expect(input.rebind("play", ["GamepadButton9"])).toEqual([]);
-    const pause = input.getActions().find((action) => action.id === "pause");
+    const pause = input.getAction("pause");
+    expect(input.getActions()).toContain(pause);
     expect(pause?.keys).toEqual(["Escape", "GamepadButton9"]);
     expect(pause?.contexts).toEqual(["game"]);
   });
@@ -582,6 +598,38 @@ describe("on-screen actions", () => {
 
     a11y.input.setContext("menu");
     expect(ids()).toEqual(["play"]);
+  });
+
+  it("are there only while the game's condition holds, or while they are on", () => {
+    let isNearCrate = false;
+    const a11y = createSdk({
+      jump: { label: "Jump", defaultKeys: ["Space"] },
+      use: { label: "Use", defaultKeys: ["KeyE"], onScreen: () => isNearCrate },
+      climb: {
+        label: "Climb",
+        defaultKeys: ["KeyC"],
+        supportsToggle: true,
+        onScreen: () => isNearCrate,
+      },
+    });
+    a11y.updateConfig({ input: { eyeGazeMode: true } });
+    const actions = () => a11y.input.getOnScreenActions()?.actions;
+    const ids = () => actions()?.map((action) => action.id);
+
+    expect(ids()).toEqual(["jump"]);
+    expect(actions()).toBe(actions());
+
+    isNearCrate = true;
+    expect(ids()).toEqual(["jump", "use", "climb"]);
+    expect(actions()).toBe(actions());
+
+    // Without its button, the player could not stop climbing.
+    a11y.input.activate("climb");
+    isNearCrate = false;
+    expect(ids()).toEqual(["jump", "climb"]);
+    a11y.input.activate("climb");
+    expect(ids()).toEqual(["jump"]);
+    expect(a11y.input.getAction("use")?.onScreen).toBe(true);
   });
 
   it("activate taps a press action", () => {
@@ -680,8 +728,8 @@ describe("on-screen actions", () => {
 });
 
 describe("one-switch scanning", () => {
-  function scanning(): SuperAble {
-    const a11y = createSdk();
+  function scanning(actions?: Record<string, ActionDefinition>): SuperAble {
+    const a11y = createSdk(actions);
     a11y.input.setContext("game");
     a11y.updateConfig({ input: { oneSwitchEnabled: true, oneSwitchIntervalMs: 1000 } });
     return a11y;
@@ -740,6 +788,40 @@ describe("one-switch scanning", () => {
     expect(input.getOnScreenActions()?.scanIndex).toBe(4);
     pressSwitch(pressedAt);
     expect(input.isTriggered("jump")).toBe(true);
+  });
+
+  it("actions that come and go leave the lit one lit", () => {
+    let isNearCrate = false;
+    const { input } = scanning({
+      use: { label: "Use", defaultKeys: ["KeyU"], onScreen: () => isNearCrate },
+      jump: { label: "Jump", defaultKeys: ["KeyJ"] },
+      shoot: { label: "Shoot", defaultKeys: ["KeyF"] },
+    });
+    const lit = () => {
+      const screen = input.getOnScreenActions()!;
+      return [screen.actions[screen.scanIndex]?.id, Number(screen.scanProgress.toFixed(2))];
+    };
+    expect(lit()).toEqual(["jump", 0]);
+    wait(1000);
+    expect(lit()).toEqual(["shoot", 0]);
+    wait(400);
+
+    isNearCrate = true;
+    expect(lit()).toEqual(["shoot", 0.4]);
+    wait(600);
+    expect(lit()).toEqual(["use", 0]);
+    wait(700);
+
+    // The one in its place gets a whole turn. A press meant for the one that just left does
+    // nothing else instead.
+    isNearCrate = false;
+    expect(lit()).toEqual(["jump", 0]);
+    wait(999);
+    expect(lit()).toEqual(["jump", 1]);
+    wait(1);
+    expect(lit()).toEqual(["shoot", 0]);
+    key("keydown", "Enter");
+    expect(input.isTriggered("shoot")).toBe(true);
   });
 
   it("the switch keys stop doing their own action", () => {
@@ -909,7 +991,7 @@ describe("eye-gaze mode", () => {
 
     a11y.updateConfig({ input: { sensitivity: 2 } });
     movePointer(canvas, 950, 250);
-    expect(a11y.input.getEdgeLook().x).toBe(1);
+    expect(a11y.input.getEdgeLook().x).toBeCloseTo(1.5, 5);
   });
 
   it("does not turn the camera over the game's buttons, or when the mode is off", () => {

@@ -6,8 +6,8 @@ import {
   STORAGE_KEY,
   applyPresetChange,
   createDefaultConfig,
-  getPresetPaths,
   getReducedMotionQuery,
+  isPresetPath,
 } from "./defaults.js";
 import type { PresetBackupEntry, PresetBackups } from "./defaults.js";
 import type {
@@ -100,14 +100,13 @@ function sanitizeBackups(raw: unknown, config: DeepReadonly<A11yConfig>): Preset
     if (!config.presets[id] || !Array.isArray(entries)) {
       continue;
     }
-    const allowedPaths = new Set(getPresetPaths(id));
     const valid: PresetBackupEntry[] = [];
     for (const entry of entries) {
       if (
         isPlainObject(entry) &&
         Array.isArray(entry.path) &&
         entry.path.every((part) => typeof part === "string") &&
-        allowedPaths.has(entry.path.join("."))
+        isPresetPath(id, entry.path)
       ) {
         valid.push({ path: entry.path, before: entry.before, applied: entry.applied });
       }

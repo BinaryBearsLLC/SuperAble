@@ -17,6 +17,7 @@ export interface Point {
 interface CameraLike {
   matrixWorldInverse?: { elements: ArrayLike<number> } | undefined;
   up?: Point | undefined;
+  isOrthographicCamera?: boolean | undefined;
 }
 interface ObjectLike {
   matrixWorld?: { elements: ArrayLike<number> } | undefined;
@@ -63,7 +64,8 @@ function toUnit({ x, y, z }: Point): Vector {
  * enemy behind stays behind while the player looks at the floor. Without a `listener` the player
  * is the camera (first person). With one (the character of a third-person or top-down game), it
  * is measured from the character: "ahead" is up the screen, "right" is right on the screen,
- * however steeply the camera looks down.
+ * however steeply the camera looks down. An orthographic camera that looks along the ground
+ * shows a 2D game (or one seen from the side): there "ahead" is up the screen too.
  */
 export function cueDirection(
   camera: unknown,
@@ -90,12 +92,13 @@ export function cueDirection(
   const up = listener ? groundUp(cameraUp, toUnit(listenerUp), forward) : cameraUp;
   const tilt = dot(right, up);
   const inView = (): CueDirection | null => toDirection(dot(offset, right), dot(offset, forward));
+  if (view?.isOrthographicCamera === true && Math.abs(dot(forward, up)) < 0.05) {
+    // A 2D game, or one seen from the side: everything happens on the plane of the screen.
+    return toDirection(dot(offset, right), dot(offset, top));
+  }
   if (!listener && (Math.abs(tilt) > LEANING || dot(top, up) < -1e-6)) {
     // Banking or upside down (a plane, a spaceship): there is no ground, only the view.
     return inView();
-  }
-  if (listener && isOnScreenPlane(offset, up, forward)) {
-    return toDirection(dot(offset, right), dot(offset, top));
   }
   // The camera's right, without what points up or down; ahead is at a right angle to both.
   const along: Vector = [right[0] - tilt * up[0], right[1] - tilt * up[1], right[2] - tilt * up[2]];
@@ -129,21 +132,14 @@ function fromCamera(
 
 /**
  * Which way is up in the world. The camera says it, except in a game seen from above whose
- * camera was told that north is up (`camera.up.set(0, 0, -1)`): there the character knows. A
- * camera whose up is +z means a world where z is up, as the rest of Three.js takes it.
+ * camera was told that north is up (`camera.up.set(0, 0, -1)`): there the character knows. Such
+ * a camera looks straight down or north, while one in a world where z is up looks down along z.
  */
 function groundUp(cameraUp: Vector, listenerUp: Vector, forward: Vector): Vector {
-  const isNorth = Math.abs(dot(cameraUp, listenerUp)) < 0.1 && cameraUp[2] < 0.9;
+  const isOther = Math.abs(dot(cameraUp, listenerUp)) < 0.1;
   const looksDown = dot(forward, listenerUp) < -0.5;
-  return isNorth && looksDown ? listenerUp : cameraUp;
-}
-
-/** A 2D game: the camera looks straight at the plane in which everything is. */
-function isOnScreenPlane(offset: Vector, up: Vector, forward: Vector): boolean {
-  return (
-    Math.abs(dot(forward, up)) < 0.05 &&
-    Math.abs(dot(offset, forward)) < 0.05 * Math.hypot(...offset)
-  );
+  const isNorth = cameraUp[2] < 0.9 || dot(forward, cameraUp) > -0.05;
+  return isOther && looksDown && isNorth ? listenerUp : cameraUp;
 }
 
 function toDirection(right: number, ahead: number): CueDirection | null {

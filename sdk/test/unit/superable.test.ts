@@ -83,6 +83,20 @@ describe("settings API", () => {
     expect(listener).toHaveBeenCalledTimes(3);
   });
 
+  it("a storage key of its own keeps two games on one web address apart", () => {
+    const first = createSdk({ storageKey: "game-one" });
+    first.input.defineActions({ jump: { label: "Jump", defaultKeys: ["Space"] } });
+    first.input.rebind("jump", ["KeyJ"]);
+    first.dispose();
+
+    const second = createSdk({ storageKey: "game-two" });
+    expect(second.getConfig().input.keyBindings).toEqual({});
+    second.dispose();
+
+    const again = createSdk({ storageKey: "game-one" });
+    expect(again.getConfig().input.keyBindings).toEqual({ jump: ["KeyJ"] });
+  });
+
   it("lists the presets a menu should offer, all of them available", () => {
     const presets = createSdk().getPresets();
 

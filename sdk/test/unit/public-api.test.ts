@@ -54,7 +54,7 @@ describe("public API", () => {
 
   it("exports the documented types", () => {
     expectTypeOf<keyof SuperAbleOptions>().toEqualTypeOf<
-      "renderer" | "scene" | "camera" | "debug" | "headTracking"
+      "renderer" | "scene" | "camera" | "debug" | "storageKey" | "headTracking"
     >();
     // A game may start SuperAble before it can draw.
     expectTypeOf<object>().toExtend<SuperAbleOptions>();
@@ -92,6 +92,7 @@ describe("public API", () => {
     expectTypeOf<InputModule["defineActions"]>()
       .parameter(0)
       .toEqualTypeOf<Readonly<Record<string, ActionDefinition>>>();
+    expectTypeOf<InputModule["getAction"]>().returns.toEqualTypeOf<ActionInfo | null>();
     expectTypeOf<InputModule["getActions"]>().returns.toEqualTypeOf<ReadonlyArray<ActionInfo>>();
     expectTypeOf<InputModule["captureKey"]>().returns.toEqualTypeOf<Promise<string | null>>();
     expectTypeOf<

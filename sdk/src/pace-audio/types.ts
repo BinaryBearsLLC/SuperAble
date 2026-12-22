@@ -94,11 +94,14 @@ export interface AudioModule {
    * about the same direction), its cue starts again at the new place.
    */
   emitCue(cue: AudioCueOptions): void;
-  /** Forgets the active cues: when the player restarts, or leaves a level. */
-  clearCues(): void;
   /**
-   * The cues to show right now, in the order their sounds began (at most 32). Call it every frame and draw them your way:
-   * captions from `label`/`speaker`, radar markers from `direction`. Empty when the player has
+   * Forgets the active cues: when the player restarts, or leaves a level. With a `source`, only
+   * the cues of that one: the enemy died before the attack it announced, or goes back to a pool.
+   */
+  clearCues(source?: AudioCueOptions["source"]): void;
+  /**
+   * The cues to show right now, in the order their sounds began (at most 32). Call it every
+   * frame and draw them your way: captions from `label`/`speaker`, radar markers from `direction`. Empty when the player has
    * both captions and the sound radar off.
    */
   getCues(): ReadonlyArray<ActiveCue>;

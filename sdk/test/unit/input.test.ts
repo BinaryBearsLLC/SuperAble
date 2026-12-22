@@ -238,6 +238,27 @@ describe("keys that belong to the page", () => {
     expect(input.isTriggered("jump")).toBe(false);
     expect(input.isActive("forward")).toBe(true);
   });
+
+  it.each([
+    ['<input type="range">', ["KeyJ", "Escape"]],
+    ['<input type="radio">', ["KeyJ", "Escape"]],
+    ['<input type="checkbox">', ["KeyJ", "Escape", "ArrowUp"]],
+    ["<select></select>", ["Escape"]],
+    ['<div role="slider" tabindex="0"></div>', ["KeyJ", "Escape"]],
+    ["<textarea></textarea>", []],
+    ['<input type="number">', []],
+  ])("%s keeps only the keys it uses", (html, free) => {
+    const keys = ["KeyJ", "Escape", "ArrowUp", "Space", "Enter"];
+    const { input } = createSdk(
+      Object.fromEntries(keys.map((code) => [code, { label: code, defaultKeys: [code] }]))
+    );
+    document.body.innerHTML = html;
+    const control = document.body.firstElementChild!;
+
+    keys.forEach((code) => press(code, control));
+
+    expect(keys.filter((code) => input.isActive(code))).toEqual(free);
+  });
 });
 
 describe("remapping", () => {
@@ -404,6 +425,13 @@ describe("remapping", () => {
     expect(press("Tab").defaultPrevented).toBe(false);
     input.setMenu(null);
     release("Tab");
+    // From a button of the page, or a dialog the game did not name, Tab goes on as ever.
+    document.body.innerHTML = '<div role="dialog" tabindex="-1"><button>Resume</button></div>';
+    const dialog = document.body.firstElementChild!;
+    for (const place of [dialog, dialog.firstElementChild!]) {
+      expect(press("Tab", place).defaultPrevented).toBe(false);
+      release("Tab", place);
+    }
     input.rebind("map", ["KeyM"]);
     expect(press("Tab").defaultPrevented).toBe(false);
   });

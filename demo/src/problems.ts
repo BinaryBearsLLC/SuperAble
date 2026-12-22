@@ -58,8 +58,7 @@ const delta = a11y.pace.getDelta(rawDelta);`,
     impact: "Holding a key is hard with one hand or limited strength.",
     fix: "Hold-to-toggle and key remapping",
     howTo: "In the Accessibility tab, turn on One hand, or Sprint: press once under Controls.",
-    isOn: (_config, a11y) =>
-      a11y.input.getActions().some((action) => action.id === "sprint" && action.toggle),
+    isOn: (_config, a11y) => a11y.input.getAction("sprint")?.toggle === true,
     code: `// Once: the game's actions and keys.
 a11y.input.defineActions({
   sprint: {
@@ -81,8 +80,7 @@ if (a11y.input.isActive("sprint")) {
     impact: "Rapid presses hurt or are impossible with limited strength or stamina.",
     fix: "Anti-mashing: hold instead",
     howTo: "In the Accessibility tab, turn on One hand, or Push the enemy back: hold.",
-    isOn: (_config, a11y) =>
-      a11y.input.getActions().some((action) => action.id === "push" && action.antiMash),
+    isOn: (_config, a11y) => a11y.input.getAction("push")?.antiMash === true,
     code: `// Once, with the other actions:
 push: {
   label: "Push the enemy back",

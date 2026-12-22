@@ -76,9 +76,9 @@ Small edits, no change to the gameplay code.
 3. **Volume** (step 2). Multiply the volumes the game sets by `a11y.audio.getGain("sfx")`, `"music"` or `"voice"`, and set them again in `onSettingsChange()`.
 4. **Flashes** (step 4). Move HTML flashes into the scene, at the same strength.
 5. **Settings screen** (step 8). Add it to the menu the game already has, in its style, plus a way in before the game starts. In this tier: game speed, volumes the game has no slider for, colour filter, brightness, contrast, limit flashes, text size and readable font (once applied to the game's text).
-6. **Menus** (step 6). Call `showScreen()` of the bridge where the game opens and closes them.
+6. **Menus** (step 6). Call `showScreen()` of the bridge where the game opens and closes them. If the game reads the gamepad for its menus, remove that part now: both would move and press. The press that closes a menu must not also act in the game (jump, skip the intro): let the old input code ignore it until it is released.
 
-Check: with every setting at its default the game is unchanged; each control does what it says; settings hold after a reload; a gamepad works the menus.
+Check: with every setting at its default the game is unchanged; each control does what it says; settings hold after a reload; a gamepad works the menus. (A game that only plays while the pointer is locked cannot be started with a gamepad alone before tier 3: browsers refuse the lock without a click or key.)
 
 ### Tier 2: sounds, objects, motion
 

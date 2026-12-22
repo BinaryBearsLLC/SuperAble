@@ -67,6 +67,7 @@ interface FixtureWindow {
       setMenu(menu: Element | null): void;
       setEnabled(enabled: boolean): void;
       isTriggered(action: string): boolean;
+      getDwell(): object | null;
       getMenuScan(): { target: Element; progress: number } | null;
       getOnScreenActions(): { actions: unknown[]; scanIndex: number } | null;
       captureKey(): Promise<string | null>;
@@ -406,6 +407,33 @@ test.describe("with one switch", () => {
   });
 });
 
+test("a held Enter presses a button of the menu once, and still writes lines of text", async ({
+  page,
+}) => {
+  await openTwoScreens(page);
+  await page.evaluate(() => {
+    document.getElementById("erase")!.addEventListener("click", () => {
+      document.getElementById("yes")!.focus();
+    });
+    document.getElementById("root")!.insertAdjacentHTML("beforeend", "<textarea></textarea>");
+  });
+  await page.locator("#erase").focus();
+  // Playwright repeats a key that is pressed again before it is let go.
+  for (let i = 0; i < 4; i += 1) {
+    await page.keyboard.down("Enter");
+  }
+  await page.keyboard.up("Enter");
+  expect(await focused(page)).toBe("yes");
+  expect(await log(page)).toEqual(["click:erase"]);
+
+  await page.locator("textarea").focus();
+  for (let i = 0; i < 3; i += 1) {
+    await page.keyboard.down("Enter");
+  }
+  await page.keyboard.up("Enter");
+  await expect(page.locator("textarea")).toHaveValue("\n\n\n");
+});
+
 test.describe("with an eye-gaze pointer", () => {
   test.beforeEach(async ({ page }) => {
     await page.evaluate(() => {
@@ -433,5 +461,49 @@ test.describe("with an eye-gaze pointer", () => {
     await expect(page.locator("#filter")).toHaveValue("Red");
     await page.waitForTimeout(600);
     await expect(page.locator("#filter")).toHaveValue("Red");
+  });
+
+  test("a long list scrolls from its edges, and nothing is pressed on the way", async ({
+    page,
+  }) => {
+    // A settings screen with a smooth list of twelve rows, a "Close" that sticks to its bottom.
+    await page.evaluate(() => {
+      const row = (index: number) => `<button id="row${index}" class="row">Row ${index}</button>`;
+      document.body.innerHTML = `
+        <style>
+          #list { position: fixed; inset: 40px auto auto 40px; width: 300px; height: 400px;
+                  overflow-y: auto; scroll-behavior: smooth; }
+          .row, #close { display: block; width: 280px; height: 60px; margin: 0 0 10px; }
+          #close { position: sticky; bottom: 0; width: 100px; height: 80px; }
+        </style>
+        <div id="list">${Array.from({ length: 12 }, (_, i) => row(i)).join("")}
+          <button id="close">Close</button></div>`;
+    });
+    const top = () => page.evaluate(() => document.querySelector("#list")!.scrollTop);
+    const pressed = () => page.evaluate(() => window.log.join());
+
+    // The middle: no scrolling, the row is pressed.
+    await page.mouse.move(250, 210);
+    await expect.poll(pressed).toBe("click:row2");
+    expect(await top()).toBe(0);
+
+    // The bottom edge, beside "Close": down to the end, where the last row can be pressed.
+    await page.mouse.move(250, 435);
+    await expect.poll(top, { timeout: 10_000 }).toBeGreaterThan(200);
+    expect(await page.evaluate(() => window.sdk.input.getDwell())).toBeNull();
+    expect(await pressed()).toBe("click:row2");
+    const end = await page.evaluate(() => {
+      const list = document.querySelector("#list")!;
+      return list.scrollHeight - list.clientHeight;
+    });
+    await expect.poll(top, { timeout: 10_000 }).toBeGreaterThan(end - 2);
+
+    // Half way up again: "Close" does not move with the list, so it is pressed, not scrolled.
+    await page.mouse.move(250, 45);
+    await expect.poll(top, { timeout: 10_000 }).toBeLessThan(end - 100);
+    await page.mouse.move(90, 420);
+    const before = await top();
+    await expect.poll(pressed).toBe("click:row2,click:close");
+    expect(await top()).toBe(before);
   });
 });

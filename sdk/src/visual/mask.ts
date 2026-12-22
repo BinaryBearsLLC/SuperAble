@@ -43,6 +43,17 @@ interface Shader {
 
 const MOST_MATERIALS = 200;
 
+/** What is written there goes through a function of its class, which may keep it for good. */
+function hasSetter(object: object, name: string): boolean {
+  for (let at: object | null = object; at; at = Object.getPrototypeOf(at) as object | null) {
+    const property = Object.getOwnPropertyDescriptor(at, name);
+    if (property) {
+      return !("value" in property);
+    }
+  }
+  return false;
+}
+
 /** A value the game sets, and not one it works out each time it is read. */
 function isPlain(uniform: { value: unknown }): boolean {
   return Object.getOwnPropertyDescriptor(uniform, "value")?.writable === true;
@@ -97,6 +108,21 @@ function shapesItself(material: Material): boolean {
   );
 }
 
+/** Three.js's own shader with holes cut out: a fence, leaves, hair. */
+function hasHoles(material: Material): boolean {
+  const { displacementMap, isShaderMaterial } = material as {
+    displacementMap?: unknown;
+    isShaderMaterial?: boolean;
+  };
+  return (
+    (material.alphaTest > 0 || material.alphaHash) &&
+    !isSeeThrough(material) &&
+    !isShaderMaterial &&
+    !displacementMap &&
+    !changesShader(material)
+  );
+}
+
 /** The game (or a library) adds its own code to one of Three.js's materials. */
 function changesShader(material: Material): boolean {
   return material.onBeforeCompile !== Material.prototype.onBeforeCompile;
@@ -134,7 +160,13 @@ export class TagMask {
   private readonly solid: Drawable[] = [];
   /** Materials of the game drawn as they are, for their shape. */
   private readonly shaped = new Set<Material>();
-  private readonly tagged: Array<{ object: Drawable; role: VisualTagRole }> = [];
+  /** In the place of what a list of materials leaves out. Never drawn, so it holds nothing. */
+  private readonly nothing = new MeshBasicMaterial({ visible: false });
+  private readonly tagged: Array<{
+    object: Drawable;
+    material: Material | Material[];
+    role: VisualTagRole;
+  }> = [];
 
   constructor(private readonly host: PassHost) {}
 
@@ -190,9 +222,9 @@ export class TagMask {
       for (const object of this.solid) {
         object.layers.mask = 0;
       }
-      for (const { object, role } of this.tagged) {
+      for (const { object, material, role } of this.tagged) {
         object.layers.mask = camera.layers.mask;
-        object.material = this.getFlat(object.material, role);
+        object.material = this.getFlat(material, role);
       }
       renderer.render(scene, camera);
       return target;
@@ -292,9 +324,14 @@ export class TagMask {
     const isShown = (one: Material): boolean => !isInvisible(one) && one.colorWrite;
     if (role !== undefined && hasShape && some(material, isShown)) {
       if (layers.test(camera.layers)) {
-        this.tagged.push({ object, role });
+        this.tagged.push({ object, material, role });
       }
-      layers.mask = 0;
+      if (some(material, hasHoles)) {
+        // Its bars hide what is behind them, its holes do not.
+        object.material = this.shape(material, hasHoles);
+      } else {
+        layers.mask = 0;
+      }
       return;
     }
     if (object.isSprite || every(material, isSeeThrough)) {
@@ -306,23 +343,28 @@ export class TagMask {
       object.material = this.getFlat(material, null);
       return;
     }
-    // Changed only once everything is sorted: a tagged object may have the same material.
+    object.material = this.shape(material, (one) => !isSeeThrough(one));
+  }
+
+  /** The game's own materials, of a list only those that are `wanted`, to draw their shape. */
+  private shape(
+    material: Material | Material[],
+    wanted: (one: Material) => boolean
+  ): Material | Material[] {
     if (Array.isArray(material)) {
-      object.material = material.map((one) => (isSeeThrough(one) ? this.getFlat(one, null) : one));
-      material.filter((one) => !isSeeThrough(one)).forEach((one) => this.shaped.add(one));
-    } else {
-      this.shaped.add(material);
+      return material.map((one) =>
+        wanted(one) ? (this.shape(one, wanted) as Material) : this.nothing
+      );
     }
+    // Changed only once everything is sorted: a tagged object may have the same material.
+    this.shaped.add(material);
+    return material;
   }
 
   /** A material of the game, for its shape only, until the end of this draw. */
   private borrow(material: Material, renderer: WebGLRenderer): void {
-    const { colorWrite } = material;
-    material.colorWrite = false;
-    this.undo.push(() => {
-      material.colorWrite = colorWrite;
-    });
-    if (!changesShader(material)) {
+    this.replace(material, "colorWrite", false);
+    if (!changesShader(material) || hasSetter(material, "onBeforeCompile")) {
       return;
     }
     // Drawing to a texture may take another build of the shader, for which Three.js asks the game
@@ -370,7 +412,9 @@ export class TagMask {
     }
     const side: Side =
       original.side === DoubleSide || original.side === BackSide ? original.side : FrontSide;
-    const seeThrough = isSeeThrough(original);
+    // Several objects can be seen in one place: through glass, or through the holes of a fence.
+    const cut = role !== null && hasHoles(original);
+    const seeThrough = isSeeThrough(original) || cut;
     const visible = role === null ? !seeThrough : !isInvisible(original);
     const { depthTest, polygonOffset, polygonOffsetFactor, polygonOffsetUnits } = original;
     const planes = original.clippingPlanes?.length ? original.clippingPlanes : null;
@@ -381,6 +425,7 @@ export class TagMask {
       visible,
       seeThrough,
       depthTest,
+      cut,
       planes && original.uuid,
       polygonOffset && `${polygonOffsetFactor}/${polygonOffsetUnits}`,
     ]
@@ -392,9 +437,14 @@ export class TagMask {
       material.visible = visible;
       material.depthTest = depthTest;
       // A sign on a wall, in the same plane: without it, parts of the sign would be in the wall.
-      material.polygonOffset = polygonOffset;
-      material.polygonOffsetFactor = polygonOffsetFactor;
-      material.polygonOffsetUnits = polygonOffsetUnits;
+      material.polygonOffset = polygonOffset || cut;
+      material.polygonOffsetFactor = polygonOffset ? polygonOffsetFactor : 0;
+      material.polygonOffsetUnits = polygonOffset ? polygonOffsetUnits : 0;
+      if (cut) {
+        // Just in front of its own bars, which are there already.
+        material.polygonOffsetFactor -= 1;
+        material.polygonOffsetUnits -= 1;
+      }
       if (role !== null && seeThrough) {
         // What is tagged behind tagged glass is still seen, and keeps its line: both count.
         material.transparent = true;

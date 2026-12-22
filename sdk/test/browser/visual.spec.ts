@@ -158,6 +158,46 @@ const FIXTURE = `<!doctype html>
             ];
           }
         },
+        /** A gate in front of the middle (pixels 100-220): open on the left, solid on the right. */
+        addGate: (left = 0) => {
+          const pixels = new Uint8Array([left, left, left, 255, 255, 255, 255, 255]);
+          const alphaMap = new THREE.DataTexture(pixels, 2, 1);
+          alphaMap.needsUpdate = true;
+          const gate = window.addPlane({ w: 6, h: 6, z: 3, alphaMap, alphaTest: 0.5 });
+          return gate;
+        },
+        /** A wall behind, of a library that keeps what is written to onBeforeCompile (troika). */
+        addDerived: () => {
+          const wall = window.addPlane({ w: 3, h: 3, x: 5 });
+          let kept;
+          const compile = (shader) => kept?.(shader);
+          Object.defineProperty(wall.material, "onBeforeCompile", {
+            get: () => compile,
+            set: (next) => {
+              kept = next;
+            },
+          });
+          return () => kept !== undefined;
+        },
+        /** How many pixels of the picture pass the test. */
+        countPixels: (test) => {
+          const gl = renderer.getContext();
+          const { drawingBufferWidth: width, drawingBufferHeight: height } = gl;
+          const out = new Uint8Array(width * height * 4);
+          renderer.setRenderTarget(null);
+          gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, out);
+          let count = 0;
+          for (let i = 0; i < out.length; i += 4) count += test(out[i], out[i + 1], out[i + 2]) ? 1 : 0;
+          return count;
+        },
+        /** How many pixels have the colour of a line, looking at the scene from the side. */
+        countLine: (color) => {
+          sdk.camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 100);
+          sdk.camera.position.set(7, 3, 9);
+          sdk.camera.lookAt(0, 0, 0);
+          sdk.render();
+          return window.countPixels((...rgb) => rgb.every((value, i) => Math.abs(value - color[i]) < 3));
+        },
         /** A lamp lit through a value the game added to Three.js's shader (pixel 260, 90). */
         addLamp: (keeps) => {
           const lamp = window.addPlane({ w: 3, h: 3, x: 5 });
@@ -185,13 +225,7 @@ const FIXTURE = `<!doctype html>
           wall.rotation.set(0.3, 0.6, 0.2);
           const offset = { polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 };
           const button = window.addPlane({ w: 3, h: 3, x: 0.37, y: 0.21, grey: 0, parent: wall, ...offset });
-          const count = () => {
-            let black = 0;
-            for (let y = 0; y < 180; y += 4) {
-              for (let x = 0; x < 320; x += 4) black += Math.max(...window.pixel(x, y)) < 3 ? 1 : 0;
-            }
-            return black;
-          };
+          const count = () => window.countPixels((r, g, b) => Math.max(r, g, b) < 3);
           return { button, count };
         },
         /** Average brightness (linear) of the pixels of one row, from x1 to x2. */
@@ -363,6 +397,9 @@ interface FixtureWindow {
   addInstance: () => FixtureObject;
   addShaderWall: () => FixtureObject;
   addOpening: (kind: string) => void;
+  addGate: (left?: number) => FixtureObject;
+  addDerived: () => () => boolean;
+  countLine: (color: Bytes) => number;
   addLamp: (keeps: string) => (value: number) => void;
   addWallButton: () => { button: FixtureObject; count: () => number };
   createCamera: (x: number) => unknown;
@@ -999,6 +1036,55 @@ test.describe("outlines around tagged objects", () => {
     expectColor(lines.doorFirst, shown([0.2, 0.2, 0.2]));
   });
 
+  test("the bars of a tagged gate hide an enemy's line, its holes do not", async ({ page }) => {
+    const colors = await page.evaluate(() => {
+      const { addGate, pixel, sdk, square } = game();
+      sdk.visual.tag(square, "enemy");
+      sdk.visual.tag(addGate(), "interactive");
+      sdk.render();
+      return {
+        hole: pixel(118, 90),
+        bars: pixel(202, 90),
+        // The gate itself has one line, around the whole of it.
+        around: pixel(98, 90),
+        within: pixel(158, 40),
+      };
+    });
+
+    expectColor(colors.hole, VERMILLION);
+    expectColor(colors.bars, shown([0.2, 0.2, 0.2]));
+    expectColor(colors.around, [240, 228, 66]);
+    expectColor(colors.within, shown(BACKGROUND));
+  });
+
+  test("a cut-out material seen at an angle has the line of a plain one", async ({ page }) => {
+    const counts = await page.evaluate(() => {
+      const { addGate, addPlane, countLine, scene, sdk } = game();
+      const cut = addGate(255);
+      sdk.visual.tag(cut, "enemy");
+      const result = { cut: countLine([213, 94, 0]), plain: 0 };
+      scene.remove(cut);
+      sdk.visual.tag(addPlane({ w: 6, h: 6, z: 3 }), "enemy");
+      result.plain = countLine([213, 94, 0]);
+      return result;
+    });
+
+    expect(counts.plain).toBeGreaterThan(500);
+    expect(counts.cut).toBe(counts.plain);
+  });
+
+  test("a material that keeps what is written to its hooks is left alone", async ({ page }) => {
+    const changed = await page.evaluate(() => {
+      const isChanged = game().addDerived();
+      game().sdk.visual.tag(game().square, "enemy");
+      game().sdk.render();
+      return isChanged();
+    });
+
+    expect(changed).toBe(false);
+    expectColor((await leftEdge(page)).line!, VERMILLION);
+  });
+
   test("copies of a model share a material: only the tagged one has a line", async ({ page }) => {
     const lines = await page.evaluate(() => {
       const { addPlane, pixel, scene, sdk, square } = game();
@@ -1055,7 +1141,7 @@ test.describe("outlines around tagged objects", () => {
       return { plain, outlined: count() };
     });
 
-    expect(pixels.plain).toBeGreaterThan(80);
+    expect(pixels.plain).toBeGreaterThan(1000);
     // Black is the button and, around the line, its dark edge: never less than the button.
     expect(pixels.outlined).toBeGreaterThanOrEqual(pixels.plain);
   });
@@ -1626,6 +1712,25 @@ test("the line is as wide when the game counts in pixels of the screen", async (
 
   // The default width: 3 CSS pixels.
   expect(width).toBe(6);
+});
+
+test("a small picture that the page enlarges has a whole line with its edge", async ({ page }) => {
+  const row = await page.evaluate(() => {
+    const { addSquare, readRow, renderer, sdk, setBackground } = game();
+    setBackground(0.5, 0.5, 0.5);
+    renderer.setSize(160, 90, false);
+    renderer.domElement.style.width = "1280px";
+    renderer.domElement.style.height = "720px";
+    sdk.visual.tag(addSquare(), "enemy");
+    sdk.updateConfig({ visual: { highContrastOutline: true } });
+    sdk.render();
+    // The square starts at pixel 60.
+    return readRow(45).slice(57, 60);
+  });
+
+  expect(row[0]).toBeGreaterThan(180);
+  expect(row[1]).toBeLessThan(60);
+  expect(row[2]).toBe(213);
 });
 
 test("the picture stays sharp when the pixel ratio does not divide the canvas evenly", async ({

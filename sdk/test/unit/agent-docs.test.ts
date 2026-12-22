@@ -41,6 +41,8 @@ declare global {
   const npc: Three.Object3D;
   const player: Three.Object3D;
   const line: { text: string; name: string };
+  const flash: Three.Mesh;
+  const composer: { render(): void };
   const actionBar: HTMLElement;
   const pauseMenu: HTMLElement;
   const isPaused: boolean;
@@ -172,6 +174,7 @@ describe("the guides that ship with the package", () => {
       "setEffects",
       "getWorldPosition",
       "useFrame",
+      "step",
       "invalidate",
       "setViewport",
     ]) {

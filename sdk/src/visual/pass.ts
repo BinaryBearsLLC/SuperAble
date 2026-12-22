@@ -280,8 +280,9 @@ export class SuperAblePass implements VisualPass {
     // Widths are in CSS pixels, as the player sees the canvas; the picture may have more or fewer.
     const shownWidth = renderer.domElement.clientWidth;
     const lineScale = shownWidth > 0 ? width / shownWidth : scale;
-    const line = this.width * lineScale;
-    const edge = EDGE_WIDTH * lineScale;
+    // Never thinner than the pixels of a game that draws a small picture and enlarges it.
+    const line = Math.max(1, this.width * lineScale);
+    const edge = Math.max(1, EDGE_WIDTH * lineScale);
     const reach = Math.min(MAX_REACH, Math.ceil(line + edge + 1));
     this.texel.set(1 / width, 1 / height);
     setUniform(this.composite, "uWidth", line);

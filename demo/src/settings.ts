@@ -597,8 +597,7 @@ export class SettingsScreen {
     if (actions.length === 0) {
       return [];
     }
-    const find = (id: string): ActionInfo | undefined =>
-      this.a11y.input.getActions().find((action) => action.id === id);
+    const find = (id: string): ActionInfo | undefined => this.a11y.input.getAction(id) ?? undefined;
     const fields: HTMLElement[] = [];
 
     for (const { id, label } of actions) {

@@ -1,8 +1,12 @@
 import { adjust, CONTROLS, isEnabled, isSlider, isTextField, setSliderAt } from "./controls.js";
+import { findScroll } from "./scroll.js";
 import type { DwellState } from "./types.js";
 
 /** Share of the canvas, on each side, where the pointer turns the camera. */
 const EDGE_BAND = 0.2;
+
+/** A list moves on by no more than this in one step, also after a slow frame. */
+const MAX_SCROLL_STEP_MS = 100;
 
 /** On a slider, a pointer that moves less than this share of its width is resting. */
 const REST_SHARE = 0.05;
@@ -10,6 +14,19 @@ const REST_PIXELS = 16;
 
 function now(): number {
   return typeof performance !== "undefined" ? performance.now() : Date.now();
+}
+
+/** The innermost element at this place, also inside a game UI built in a shadow tree. */
+function elementAt(x: number, y: number): Element | null {
+  let element = document.elementFromPoint(x, y);
+  while (element?.shadowRoot) {
+    const inner = element.shadowRoot.elementFromPoint(x, y);
+    if (!inner || inner === element) {
+      break;
+    }
+    element = inner;
+  }
+  return element;
 }
 
 /** The control under the pointer, or null. A control inside a label counts as its label. */
@@ -30,8 +47,8 @@ function findControl(target: EventTarget | null): HTMLElement | null {
 
 /**
  * Eye-gaze mode (eye trackers and head mice drive the system pointer): turns the camera from
- * the edges of the game canvas instead of locking the pointer, and clicks the control the
- * pointer rests on. It listens to the pointer only between `start()` and `stop()`.
+ * the edges of the game canvas instead of locking the pointer, scrolls a list from its top and
+ * bottom, and clicks the control the pointer rests on. It listens to the pointer only between `start()` and `stop()`.
  */
 export class GazePointer {
   private running = false;
@@ -46,6 +63,11 @@ export class GazePointer {
   /** The current target was clicked: it needs the pointer to leave before the next click. */
   private clicked = false;
   private timer: ReturnType<typeof setTimeout> | null = null;
+  /** The next step of a list that is scrolling. */
+  private scrollFrame = 0;
+  private scrolledAt = 0;
+  /** Pixels still to go: browsers round the position of a list, or hold it at a snap point. */
+  private scrollRest = 0;
 
   constructor(
     private readonly getArea: () => Element | null,
@@ -88,7 +110,7 @@ export class GazePointer {
           : position > 1 - EDGE_BAND
             ? (position - (1 - EDGE_BAND)) / EDGE_BAND
             : 0;
-      return Math.max(-1, Math.min(1, pull * sensitivity));
+      return Math.max(-1, Math.min(1, pull)) * sensitivity;
     };
     return {
       x: edge((this.x - rect.left) / rect.width),
@@ -160,8 +182,50 @@ export class GazePointer {
     // The real element under the pointer, also inside a game UI built in a shadow tree.
     const target = event.composedPath()[0] ?? event.target;
     this.overArea = target !== null && target === this.getArea();
-    this.setTarget(findControl(target));
+    this.restOn(target instanceof Element ? target : null);
   };
+
+  /**
+   * Near the top or bottom of a list that has more to show, the list scrolls and nothing is
+   * clicked: the player follows a control to the middle. Everywhere else the dwell runs.
+   */
+  private restOn(target: Element | null): void {
+    const control = findControl(target);
+    const scroll = target && !this.overArea ? findScroll(target, this.y, control !== null) : null;
+    this.setTarget(scroll ? null : control);
+    if (!scroll) {
+      this.stopScrolling();
+    } else if (this.scrollFrame === 0) {
+      this.scrolledAt = now();
+      this.scrollFrame = requestAnimationFrame(this.scroll);
+    }
+  }
+
+  private readonly scroll = (): void => {
+    this.scrollFrame = 0;
+    const target = elementAt(this.x, this.y);
+    const scroll = target && findScroll(target, this.y, findControl(target) !== null);
+    if (scroll) {
+      const time = now();
+      const seconds = Math.min(time - this.scrolledAt, MAX_SCROLL_STEP_MS) / 1000;
+      this.scrollRest += scroll.speed * seconds;
+      const before = scroll.list.scrollTop;
+      // Not the smooth scrolling a style sheet may ask for: it would start again in every frame.
+      scroll.list.scrollBy({ top: this.scrollRest, behavior: "instant" });
+      this.scrollRest -= scroll.list.scrollTop - before;
+      this.scrolledAt = time;
+      this.scrollFrame = requestAnimationFrame(this.scroll);
+    } else {
+      // The list is at its end: what is under the pointer can be clicked now.
+      this.restOn(target);
+    }
+  };
+
+  private stopScrolling(): void {
+    cancelAnimationFrame(this.scrollFrame);
+    this.scrollFrame = 0;
+    this.scrollRest = 0;
+  }
 
   /** The player clicked by other means: the dwell must not click a second time. */
   private readonly onDown = (): void => {
@@ -175,6 +239,7 @@ export class GazePointer {
    */
   private readonly onBlur = (): void => {
     this.overArea = false;
+    this.stopScrolling();
     if (!this.clicked) {
       this.setTarget(null);
     }
@@ -183,6 +248,7 @@ export class GazePointer {
   /** The pointer left the page: nothing is under it any more. */
   private readonly onLeave = (): void => {
     this.overArea = false;
+    this.stopScrolling();
     this.setTarget(null);
   };
 }

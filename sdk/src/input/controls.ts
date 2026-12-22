@@ -14,11 +14,14 @@ export const CONTROLS =
   `button, a[href], summary, select, textarea, input:not([type="hidden"]), ` +
   `${BUTTON_ROLES}, ${ARROW_ROLES}`;
 /** Space and Enter press these. */
-export const BUTTONS = `button, a[href], summary, ${BUTTON_ROLES}`;
-/** These use the letter and arrow keys while they have focus. */
-export const FIELDS =
+const BUTTONS = `button, a[href], summary, ${BUTTON_ROLES}`;
+/** These use more keys than Space and Enter while they have focus. */
+const FIELDS =
   'input, textarea, select, [contenteditable=""], [contenteditable="true"], [role="textbox"], ' +
   `[role="combobox"], [role="listbox"], ${ARROW_ROLES}`;
+/** These change their value with the arrow keys and Home, End, Page Up and Page Down. */
+const VALUES = 'input[type="range"], input[type="radio"], [role="slider"]';
+const VALUE_KEYS = /^(Arrow|Home$|End$|Page)/;
 /** The player types in these: a click only gives them focus. */
 const TEXT_FIELDS =
   'textarea, input:not([type="checkbox"]):not([type="radio"]):not([type="range"])' +
@@ -30,6 +33,29 @@ const SLIDER_MOVE = 0.1;
 
 export function isTextField(control: Element): boolean {
   return control.matches(TEXT_FIELDS);
+}
+
+/** Space and Enter press it, or something it is part of. */
+export function isButton(target: Element): boolean {
+  return target.closest(FIELDS) === null && target.closest(BUTTONS) !== null;
+}
+
+/** True when what has the focus needs this key itself; the others still drive the game. */
+export function usesKey(target: Element, code: string): boolean {
+  const field = target.closest(FIELDS);
+  const presses = code === "Space" || code === "Enter";
+  if (field === null) {
+    return presses && isButton(target);
+  }
+  if (field.matches(VALUES)) {
+    return presses || VALUE_KEYS.test(code);
+  }
+  if (field.matches("input") && !isTextField(field)) {
+    return presses;
+  }
+  // Letters are text, or jump to a choice of a list. A list closes with Escape by itself, before
+  // the page hears of it.
+  return !(field.matches("select") && code === "Escape");
 }
 
 export function isSlider(control: Element): control is HTMLInputElement {
