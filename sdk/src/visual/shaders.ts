@@ -55,7 +55,12 @@ vec3 saGrade(vec3 display) {
   // Darker: everything is dimmed, white too. Brighter: dark areas come up, white stays white.
   c = uBrightness <= 1.0 ? c * uBrightness : pow(c, vec3(1.0 / uBrightness));
   #ifdef SA_CONTRAST
-    c = saToLinear(max((saToDisplay(c) - 0.5) * uContrast + 0.5, 0.0));
+    vec3 fromMiddle = clamp(saToDisplay(c), 0.0, 1.0) - 0.5;
+    // Above 1, a curve that ends in black and white: dark places keep their detail.
+    vec3 spread = uContrast < 1.0
+      ? abs(fromMiddle) * uContrast
+      : 0.5 - 0.5 * pow(max(1.0 - 2.0 * abs(fromMiddle), 0.0), vec3(uContrast));
+    c = saToLinear(0.5 + sign(fromMiddle) * spread);
   #endif
   return min(c, 1.0);
 }
@@ -75,7 +80,9 @@ vec3 saGradeTexel(vec4 texel, float cover) {
 /**
  * Flash limiter, per pixel. The levels are brightness and saturated red. `tShown` keeps what
  * was shown at the last frame (two levels of 16 bits); `tShare` how much of a rise each region
- * lets through now. A pixel that did not get brighter is never touched.
+ * lets through now. A pixel that did not get brighter or redder is never touched. Too much red
+ * is taken out by fading the colour towards a grey of the same brightness: making it darker
+ * would turn a red flash into a dark one.
  */
 const LIMIT = /* glsl */ `
 uniform sampler2D tShown;
@@ -98,11 +105,11 @@ vec2 saUnpack(vec4 bytes) {
   return vec2(b.r * 256.0 + b.g, b.b * 256.0 + b.a) / 65535.0 * vec2(1.0, ${number(RED_WEIGHT)});
 }
 
-// The part of the pixel's light that was there at the last frame already: 1 if it did not rise.
-float saKept(vec2 levels, vec2 before) {
-  vec2 ratio = before / max(levels, 0.00001);
+// The part of the pixel's brightness (x) and redness (y) that was there at the last frame
+// already: 1 if it did not rise.
+vec2 saKept(vec2 levels, vec2 before) {
   vec2 rose = step(before + 0.0001, levels);
-  return min(1.0, min(mix(1.0, ratio.x, rose.x), mix(1.0, ratio.y, rose.y)));
+  return min(vec2(1.0), mix(vec2(1.0), before / max(levels, 0.00001), rose));
 }
 `;
 
@@ -138,7 +145,9 @@ void main() {
         vec4 texel = texture2D(tDiffuse, at / uSize);
         float cover = saCover(texel);
         vec2 levels = saLevels(saGradeTexel(texel, cover) * cover);
-        sum += vec4(levels, levels * saKept(levels, before)) * inside;
+        vec2 kept = saKept(levels, before);
+        // What is dimmed loses red too.
+        sum += vec4(levels, levels * kept * vec2(1.0, kept.x)) * inside;
       }
     }
   }
@@ -341,15 +350,22 @@ void main() {
 }
 `;
 
-/** What to multiply the pixel's light `c` (its cover included) by. */
+/** The pixel's light `c` (its cover included), with the rise its region may show. */
 const LIMIT_PIXEL = /* glsl */ `
 uniform sampler2D tShare;
 uniform sampler2D tWhole;
 
-float saLimit(vec3 c) {
-  float kept = saKept(saLevels(c), saUnpack(texture2D(tShown, vUv)));
+vec3 saLimit(vec3 c) {
+  vec2 levels = saLevels(c);
+  vec2 kept = saKept(levels, saUnpack(texture2D(tShown, vUv)));
   float share = texture2D(tShare, vUv).r * texture2D(tWhole, vec2(0.5)).r;
-  return mix(kept, 1.0, clamp(share, 0.0, 1.0));
+  vec2 part = mix(kept, vec2(1.0), clamp(share, 0.0, 1.0));
+  if (part.y < 1.0) {
+    // Between a grey of brightness x (red minus green minus blue: -x) and the colour itself.
+    float red = levels.y / ${number(RED_WEIGHT)};
+    c = mix(vec3(levels.x), c, (red * part.y + levels.x) / (red + levels.x));
+  }
+  return c * part.x;
 }
 `;
 
@@ -364,7 +380,7 @@ void main() {
   vec4 texel = texture2D(tDiffuse, vUv);
   float cover = saCover(texel);
   vec3 c = saGradeTexel(texel, cover) * cover;
-  gl_FragColor = saPack(saLevels(c * saLimit(c)));
+  gl_FragColor = saPack(saLevels(saLimit(c)));
 }
 `;
 
@@ -388,12 +404,12 @@ uniform vec2 uTexel;
 varying vec2 vUv;
 
 void main() {
-  vec3 nearest = vec3(1.0);
+  vec4 nearest = vec4(1.0);
   for (int i = -SA_REACH; i <= SA_REACH; i++) {
-    vec3 tagged = step(0.5, texture2D(tMask, vUv + vec2(float(i) * uTexel.x, 0.0)).rgb);
-    nearest = min(nearest, mix(vec3(1.0), vec3(abs(float(i)) / float(SA_REACH + 1)), tagged));
+    vec4 tagged = step(0.5, texture2D(tMask, vUv + vec2(float(i) * uTexel.x, 0.0)));
+    nearest = min(nearest, mix(vec4(1.0), vec4(abs(float(i)) / float(SA_REACH + 1)), tagged));
   }
-  gl_FragColor = vec4(nearest, 1.0);
+  gl_FragColor = nearest;
 }
 `;
 
@@ -411,15 +427,21 @@ ${LIMIT_PIXEL}
   uniform vec2 uTexel;
   uniform float uWidth;
   uniform float uEdgeWidth;
-  uniform vec3 uLine[3];
-  uniform vec3 uEdge[3];
+  uniform vec3 uLine[4];
+  uniform vec3 uEdge[4];
 
-  vec3 saPick(vec3 strength, vec3 a, vec3 b, vec3 c) {
-    return strength.r >= strength.g && strength.r >= strength.b ? a : (strength.g >= strength.b ? b : c);
+  float saMost(vec4 v) {
+    return max(max(v.r, v.g), max(v.b, v.a));
   }
 
-  float saMost(vec3 v) {
-    return max(v.r, max(v.g, v.b));
+  // Every role at once, which no object has: something else was drawn over the scene here.
+  bool saIsInset(vec4 near) {
+    return saMost(near) < 0.001;
+  }
+
+  vec3 saPick(vec4 strength, vec3 a, vec3 b, vec3 c, vec3 d) {
+    float most = saMost(strength);
+    return strength.r >= most ? a : (strength.g >= most ? b : (strength.b >= most ? c : d));
   }
 #endif
 
@@ -429,29 +451,33 @@ void main() {
   vec3 c = saGradeTexel(texel, cover);
   float alpha = texel.a;
   #ifdef SA_FLASH
-    c *= saLimit(c * cover);
+    if (cover > 0.0) {
+      c = saLimit(c * cover) / cover;
+    }
   #endif
   vec3 display = saToDisplay(c) * cover;
   #ifdef SA_OUTLINE
     // Outlines, step 2: from the distances along the rows to the distance to each role's
     // nearest object. Around it: a line in the role's colour, then a thin edge that contrasts
     // with the line, so it shows on any background.
-    vec3 nearest = vec3(100000.0);
+    vec4 nearest = vec4(100000.0);
     for (int i = -SA_REACH; i <= SA_REACH; i++) {
       float dy = float(i);
-      vec3 dx = floor(texture2D(tSpread, vUv + vec2(0.0, dy * uTexel.y)).rgb * float(SA_REACH + 1) + 0.5);
+      vec4 near = texture2D(tSpread, vUv + vec2(0.0, dy * uTexel.y));
+      vec4 dx = floor((saIsInset(near) ? vec4(1.0) : near) * float(SA_REACH + 1) + 0.5);
       nearest = min(nearest, dx * dx + dy * dy);
     }
-    vec3 far = sqrt(nearest);
-    vec3 inside = 1.0 - step(0.5, far);
+    vec4 far = sqrt(nearest);
+    vec4 inside = 1.0 - step(0.5, far);
     // No line over the object itself, nor over one of a role that matters more.
-    vec3 free = 1.0 - vec3(inside.r, max(inside.r, inside.g), saMost(inside));
-    vec3 line = clamp(uWidth + 1.0 - far, 0.0, 1.0) * free;
-    vec3 edge = clamp(uWidth + uEdgeWidth + 1.0 - far, 0.0, 1.0) * free;
-    if (saMost(edge) > 0.0) {
+    float taken = max(inside.r, inside.g);
+    vec4 free = 1.0 - vec4(inside.r, taken, max(taken, inside.b), saMost(inside));
+    vec4 line = clamp(uWidth + 1.0 - far, 0.0, 1.0) * free;
+    vec4 edge = clamp(uWidth + uEdgeWidth + 1.0 - far, 0.0, 1.0) * free;
+    if (saMost(edge) > 0.0 && !saIsInset(texture2D(tSpread, vUv))) {
       c = saToLinear(display);
-      c = mix(c, saPick(edge, uEdge[0], uEdge[1], uEdge[2]), saMost(edge));
-      c = mix(c, saPick(line, uLine[0], uLine[1], uLine[2]), saMost(line));
+      c = mix(c, saPick(edge, uEdge[0], uEdge[1], uEdge[2], uEdge[3]), saMost(edge));
+      c = mix(c, saPick(line, uLine[0], uLine[1], uLine[2], uLine[3]), saMost(line));
       display = saToDisplay(c);
       alpha = mix(alpha, 1.0, saMost(edge));
     }

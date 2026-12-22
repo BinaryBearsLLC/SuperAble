@@ -1,0 +1,353 @@
+import { expect, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
+import { IMPORT_MAP, serveFixture } from "./fixture.js";
+
+/**
+ * A game's HTML menu worked with a gamepad and with a single switch, in a real browser (focus,
+ * layout, native controls): `input.setMenu()`. And sliders and lists under an eye-gaze pointer.
+ */
+
+const FIXTURE = `<!doctype html>
+<html>
+  <head>${IMPORT_MAP}
+    <style>
+      body { margin: 0; }
+      canvas { display: block; width: 100%; height: 200px; }
+      :focus { outline: none; }
+      :focus-visible { outline: 4px solid rgb(255, 0, 0); }
+      #menu > :not([hidden]) { display: block; width: 400px; height: 30px; margin: 10px; }
+    </style>
+  </head>
+  <body>
+    <canvas id="game"></canvas>
+    <div id="menu" tabindex="-1">
+      <button id="resume">Resume</button>
+      <button id="gone" hidden>Hidden</button>
+      <button id="off" disabled>Disabled</button>
+      <label>Volume <input id="volume" type="range" min="0" max="1" step="0.01" value="0.95" /></label>
+      <select id="filter" aria-label="Filter"><option>None</option><option disabled>No</option><option>Red</option></select>
+      <div role="radiogroup" aria-label="Size">
+        <label><input id="small" type="radio" name="size" value="s" /> S</label>
+        <label><input id="medium" type="radio" name="size" value="m" checked /> M</label>
+        <label><input id="large" type="radio" name="size" value="l" /> L</label>
+      </div>
+      <input id="name" type="text" aria-label="Name" />
+      <details><summary id="more">More</summary><button id="inside">Inside</button></details>
+      <label><input id="captions" type="checkbox" role="switch" /> Captions</label>
+    </div>
+    <button id="outside">Outside the menu</button>
+    <script type="module">
+      import { SuperAble } from "/superable.js";
+      window.log = [];
+      const note = (event) => window.log.push(event.type + ":" + event.target.id);
+      for (const type of ["click", "change"]) document.addEventListener(type, note);
+      const pad = {
+        connected: true,
+        mapping: "standard",
+        axes: [0, 0, 0, 0],
+        buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })),
+      };
+      window.pad = pad;
+      navigator.getGamepads = () => [pad];
+      window.sdk = new SuperAble();
+      sdk.attach({ renderer: { domElement: document.getElementById("game") } });
+      sdk.input.defineActions({
+        jump: { label: "Jump", defaultKeys: ["Space", "GamepadButton0"] },
+        duck: { label: "Duck", defaultKeys: ["KeyC", "GamepadButton13"] },
+      });
+    </script>
+  </body>
+</html>`;
+
+interface FixtureWindow {
+  sdk: {
+    updateConfig(patch: unknown): void;
+    input: {
+      setMenu(menu: Element | null): void;
+      setEnabled(enabled: boolean): void;
+      isTriggered(action: string): boolean;
+      getMenuScan(): { target: Element; progress: number } | null;
+      getOnScreenActions(): { actions: unknown[]; scanIndex: number } | null;
+      captureKey(): Promise<string | null>;
+    };
+  };
+  pad: { axes: number[]; buttons: Array<{ pressed: boolean; value: number }> };
+  log: string[];
+}
+
+/** For use inside `page.evaluate`, where only `window` is at hand. */
+declare const window: Window & FixtureWindow;
+
+const openMenu = (page: Page): Promise<void> =>
+  page.evaluate(() => {
+    window.sdk.input.setMenu(document.getElementById("menu"));
+  });
+
+const focused = (page: Page): Promise<string | undefined> =>
+  page.evaluate(() => document.activeElement?.id);
+
+/** Until the focus is there (checked every frame: the scan does not wait). */
+const reaches = async (page: Page, id: string): Promise<void> => {
+  await page.waitForFunction((wanted) => document.activeElement?.id === wanted, id);
+};
+
+const log = (page: Page): Promise<string[]> => page.evaluate(() => window.log.splice(0));
+
+const BUTTONS = { press: 0, up: 12, down: 13, left: 14, right: 15 } as const;
+
+/** Presses and lets go of a gamepad button, each long enough for a frame to see it. */
+async function tap(page: Page, button: keyof typeof BUTTONS): Promise<void> {
+  await page.evaluate(async (index) => {
+    const frames = async (): Promise<void> => {
+      for (let i = 0; i < 2; i += 1) {
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+      }
+    };
+    window.pad.buttons[index] = { pressed: true, value: 1 };
+    await frames();
+    window.pad.buttons[index] = { pressed: false, value: 0 };
+    await frames();
+  }, BUTTONS[button]);
+}
+
+test.beforeEach(async ({ page }) => {
+  await serveFixture(page, FIXTURE);
+  await page.waitForFunction(() => "sdk" in window);
+});
+
+test.describe("with a gamepad", () => {
+  test("the D-pad visits the controls in order, as the Tab key does", async ({ page }) => {
+    // Without a menu, the buttons are the game's.
+    await tap(page, "down");
+    expect(await focused(page)).toBe("");
+    await openMenu(page);
+
+    const visited: Array<string | undefined> = [];
+    for (let i = 0; i < 7; i += 1) {
+      await tap(page, "down");
+      visited.push(await focused(page));
+    }
+    // One stop for the radio buttons; nothing hidden, disabled, folded away, or to type in.
+    const order = ["resume", "volume", "filter", "medium", "more", "captions"];
+    expect(visited).toEqual([...order, "resume"]);
+
+    await tap(page, "up");
+    expect(await focused(page)).toBe("captions");
+  });
+
+  test("the focus ring shows, also after a click with the mouse", async ({ page }) => {
+    await openMenu(page);
+    await page.mouse.click(200, 225);
+    await tap(page, "down");
+
+    expect(await focused(page)).toBe("volume");
+    const outline = await page
+      .locator("#volume")
+      .evaluate((element) => getComputedStyle(element).outlineColor);
+    expect(outline).toBe("rgb(255, 0, 0)");
+  });
+
+  test("the bottom button presses; left and right change values", async ({ page }) => {
+    await openMenu(page);
+    await page.locator("#resume").focus();
+    await tap(page, "press");
+    expect(await log(page)).toEqual(["click:resume"]);
+
+    await page.locator("#volume").focus();
+    await tap(page, "left");
+    await expect(page.locator("#volume")).toHaveValue("0.85");
+    await tap(page, "right");
+    await tap(page, "right");
+    await tap(page, "right");
+    await expect(page.locator("#volume")).toHaveValue("1");
+    expect(await log(page)).toEqual(["change:volume", "change:volume", "change:volume"]);
+
+    await page.locator("#filter").focus();
+    await tap(page, "right");
+    await expect(page.locator("#filter")).toHaveValue("Red");
+
+    await page.locator("#medium").focus();
+    await tap(page, "right");
+    await expect(page.locator("#large")).toBeChecked();
+    expect(await focused(page)).toBe("large");
+
+    await page.locator("#captions").focus();
+    await tap(page, "press");
+    await expect(page.locator("#captions")).toBeChecked();
+  });
+
+  test("the game's own actions wait until the menu closes", async ({ page }) => {
+    // Many games switch input off behind a menu: the menu still answers.
+    await page.evaluate(() => {
+      window.sdk.input.setEnabled(false);
+    });
+    await openMenu(page);
+    await tap(page, "down");
+    expect(await focused(page)).toBe("resume");
+
+    // The press that closes the menu is not a jump.
+    const jumped = await page.evaluate(async () => {
+      const { sdk, pad } = window;
+      const frame = (): Promise<unknown> =>
+        new Promise((resolve) => requestAnimationFrame(resolve));
+      document.getElementById("resume")!.addEventListener("click", () => {
+        sdk.input.setMenu(null);
+        sdk.input.setEnabled(true);
+      });
+      const seen: boolean[] = [];
+      for (const pressed of [true, true, false, true]) {
+        pad.buttons[0] = { pressed, value: pressed ? 1 : 0 };
+        await frame();
+        await frame();
+        seen.push(sdk.input.isTriggered("jump"));
+      }
+      return seen;
+    });
+    expect(jumped).toEqual([false, false, false, true]);
+  });
+
+  test("the stick moves too, one control at a time, and repeats while it is held", async ({
+    page,
+  }) => {
+    await openMenu(page);
+    await page.locator("#resume").focus();
+    await page.evaluate(() => {
+      // Down, not quite straight: the volume must not change on the way.
+      window.pad.axes = [0.6, 0.8, 0, 0];
+    });
+    await reaches(page, "volume");
+    await reaches(page, "captions");
+    await page.evaluate(() => {
+      window.pad.axes = [0, 0, 0, 0];
+    });
+    await expect(page.locator("#volume")).toHaveValue("0.95");
+  });
+});
+
+test.describe("with one switch", () => {
+  test.beforeEach(async ({ page }) => {
+    await page.evaluate(() => {
+      window.sdk.updateConfig({ input: { oneSwitchEnabled: true, oneSwitchIntervalMs: 500 } });
+    });
+  });
+
+  test("the controls light up one after the other, and the switch presses the lit one", async ({
+    page,
+  }) => {
+    await openMenu(page);
+    await reaches(page, "resume");
+    const scan = await page.evaluate(() => {
+      const state = window.sdk.input.getMenuScan();
+      return { id: state?.target.id, offered: window.sdk.input.getOnScreenActions() };
+    });
+    // The menu is what the switch works on now, not the game's actions.
+    expect(scan).toMatchObject({ id: "resume", offered: { actions: [], scanIndex: -1 } });
+
+    await reaches(page, "captions");
+    await page.keyboard.press("Space");
+    // Once: the browser itself must not press the focused control as well.
+    await expect(page.locator("#captions")).toBeChecked();
+    expect(await log(page)).toEqual(["click:captions", "change:captions"]);
+  });
+
+  test("a press on a slider or a list goes one step on, then starts over", async ({ page }) => {
+    await page.evaluate(() => {
+      window.sdk.updateConfig({ input: { oneSwitchIntervalMs: 5000 } });
+    });
+    await openMenu(page);
+    await page.locator("#volume").focus();
+    await page.keyboard.press("Enter");
+    await expect(page.locator("#volume")).toHaveValue("1");
+    await page.keyboard.press("Enter");
+    await expect(page.locator("#volume")).toHaveValue("0");
+
+    await page.locator("#filter").focus();
+    await page.keyboard.press("Space");
+    await expect(page.locator("#filter")).toHaveValue("Red");
+    await page.keyboard.press("Space");
+    await expect(page.locator("#filter")).toHaveValue("None");
+
+    await page.locator("#large").check();
+    await page.keyboard.press("Space");
+    await expect(page.locator("#small")).toBeChecked();
+  });
+
+  test("a click next to the controls is a switch press", async ({ page }) => {
+    await page.evaluate(() => {
+      window.sdk.updateConfig({ input: { oneSwitchIntervalMs: 5000 } });
+    });
+    await openMenu(page);
+    await reaches(page, "resume");
+
+    await page.mouse.click(1000, 500);
+    expect(await log(page)).toContain("click:resume");
+    // The click took the focus away: it comes back to the lit control.
+    await reaches(page, "resume");
+  });
+
+  test("goes on when the game draws its menu again", async ({ page }) => {
+    await openMenu(page);
+    await reaches(page, "filter");
+    await page.evaluate(() => {
+      const menu = document.getElementById("menu")!;
+      menu.innerHTML = String(menu.innerHTML);
+    });
+
+    await reaches(page, "more");
+  });
+
+  test("stands still while the player picks a new key", async ({ page }) => {
+    await openMenu(page);
+    await reaches(page, "filter");
+    const captured = page.evaluate(() => window.sdk.input.captureKey());
+    await page.waitForTimeout(1200);
+    expect(await focused(page)).toBe("filter");
+
+    await page.keyboard.press("KeyJ");
+    expect(await captured).toBe("KeyJ");
+    await reaches(page, "medium");
+  });
+
+  test("closing the menu gives the switch back to the game", async ({ page }) => {
+    await openMenu(page);
+    await reaches(page, "volume");
+    await page.evaluate(() => {
+      window.sdk.input.setMenu(null);
+    });
+
+    expect(await page.evaluate(() => window.sdk.input.getMenuScan())).toBeNull();
+    const offered = await page.evaluate(() => window.sdk.input.getOnScreenActions());
+    expect(offered).toMatchObject({ scanIndex: 0 });
+    await page.waitForTimeout(1200);
+    expect(await focused(page)).toBe("volume");
+  });
+});
+
+test.describe("with an eye-gaze pointer", () => {
+  test.beforeEach(async ({ page }) => {
+    await page.evaluate(() => {
+      window.sdk.updateConfig({ input: { eyeGazeMode: true, dwellTimeMs: 300 } });
+    });
+  });
+
+  test("a slider goes where the pointer rests, again and again", async ({ page }) => {
+    const box = (await page.locator("#volume").boundingBox())!;
+    const y = box.y + box.height / 2;
+    await page.mouse.move(box.x + box.width / 2, y);
+    await expect(page.locator("#volume")).toHaveValue("0.5");
+
+    await page.mouse.move(box.x + 1, y);
+    await expect(page.locator("#volume")).toHaveValue("0");
+    await page.mouse.move(box.x + box.width - 1, y);
+    await expect(page.locator("#volume")).toHaveValue("1");
+    expect(await log(page)).toEqual(["change:volume", "change:volume", "change:volume"]);
+  });
+
+  test("a list goes to its next choice", async ({ page }) => {
+    const box = (await page.locator("#filter").boundingBox())!;
+    await page.mouse.move(box.x + 50, box.y + 10);
+    await expect(page.locator("#filter")).toHaveValue("Red");
+    await page.waitForTimeout(600);
+    await expect(page.locator("#filter")).toHaveValue("Red");
+  });
+});

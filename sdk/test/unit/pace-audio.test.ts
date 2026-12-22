@@ -1,4 +1,4 @@
-import { PerspectiveCamera } from "three";
+import { Group, Object3D, PerspectiveCamera } from "three";
 import type { Scene, WebGLRenderer } from "three";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { STORAGE_KEY } from "../../src/core/defaults.js";
@@ -32,8 +32,10 @@ describe("pace", () => {
     const a11y = createSdk();
     expect(a11y.pace.getDelta(0.016)).toBeCloseTo(0.016);
 
+    expect(a11y.pace.getSpeed()).toBe(1);
     a11y.updateConfig({ paceAudio: { gameSpeed: 0.5 } });
 
+    expect(a11y.pace.getSpeed()).toBe(0.5);
     expect(a11y.pace.getDelta(0.016)).toBeCloseTo(0.008);
     expect(a11y.pace.getDelta(-1)).toBe(0);
     expect(a11y.pace.getDelta(Number.NaN)).toBe(0);
@@ -47,10 +49,25 @@ describe("pace", () => {
     expect(a11y.pace.togglePause()).toBe(true);
     expect(a11y.pace.isPaused()).toBe(true);
     expect(a11y.pace.getDelta(0.016)).toBe(0);
+    expect(a11y.pace.getSpeed()).toBe(0);
     expect(listener).toHaveBeenCalledOnce();
 
     expect(a11y.pace.togglePause()).toBe(false);
     expect(a11y.pace.getDelta(0.016)).toBeCloseTo(0.016);
+  });
+
+  it("setPaused follows the game's own pause, and tells listeners only when it changes", () => {
+    const a11y = createSdk();
+    const listener = vi.fn();
+    a11y.subscribe(listener);
+
+    a11y.pace.setPaused(true);
+    a11y.pace.setPaused(true);
+    expect(a11y.pace.isPaused()).toBe(true);
+
+    a11y.pace.setPaused(false);
+    expect(a11y.pace.isPaused()).toBe(false);
+    expect(listener).toHaveBeenCalledTimes(2);
   });
 
   it("never starts paused after a reload", () => {
@@ -121,7 +138,165 @@ describe("cue direction", () => {
   });
 });
 
+describe("cue direction from the player's character", () => {
+  const cameraAt = (x: number, y: number, z: number): PerspectiveCamera => {
+    const camera = new PerspectiveCamera();
+    camera.position.set(x, y, z);
+    camera.lookAt(0, 0, 0);
+    camera.updateMatrixWorld();
+    return camera;
+  };
+  const character = { x: 0, y: 0, z: 0 };
+
+  it("a camera behind and above the character: ahead is away from the camera", () => {
+    const camera = cameraAt(0, 8, 8);
+
+    expect(cueDirection(camera, { x: 0, y: 0, z: -3 }, character)?.word).toBe("ahead");
+    // Between the character and the camera: the camera alone would call it ahead.
+    expect(cueDirection(camera, { x: 0, y: 0, z: 3 })?.word).toBe("ahead");
+    expect(cueDirection(camera, { x: 0, y: 0, z: 3 }, character)?.word).toBe("behind");
+    expect(cueDirection(camera, { x: -3, y: 0, z: 0 }, character)?.word).toBe("left");
+    // Height does not count: a bird above the character's right shoulder is on the right.
+    expect(cueDirection(camera, { x: 3, y: 9, z: 0 }, character)?.word).toBe("right");
+  });
+
+  it("a camera straight above: ahead is up the screen", () => {
+    const camera = new PerspectiveCamera();
+    camera.position.set(0, 20, 0);
+    camera.rotation.set(-Math.PI / 2, 0, 0);
+    camera.updateMatrixWorld();
+
+    expect(cueDirection(camera, { x: 0, y: 0, z: -3 }, character)?.word).toBe("ahead");
+    expect(cueDirection(camera, { x: 0, y: 0, z: 3 }, character)?.word).toBe("behind");
+    expect(cueDirection(camera, { x: 3, y: 0, z: 0 }, character)?.angle).toBeCloseTo(Math.PI / 2);
+  });
+
+  it("a 2D game seen from the side, whose camera looks along the ground", () => {
+    const camera = cameraAt(0, 0, 10);
+    expect(cueDirection(camera, { x: 4, y: 0, z: 0 }, character)?.word).toBe("right");
+    expect(cueDirection(camera, { x: -4, y: 2, z: 0 }, character)?.word).toBe("left");
+  });
+
+  it("follows a11y.listener wherever it stands in the scene", () => {
+    const a11y = createSdk(cameraAt(0, 8, 8));
+    a11y.togglePreset("noAudio");
+    a11y.audio.emitCue({ ...beep, position: { x: 5, y: 0, z: 0 } });
+    const player = new Object3D();
+    const level = new Group().add(player);
+    level.position.x = 10;
+    level.updateMatrixWorld();
+
+    a11y.listener = player;
+    expect(a11y.audio.getCues()[0]?.direction?.word).toBe("left");
+
+    a11y.listener = null;
+    expect(a11y.audio.getCues()[0]?.direction?.word).toBe("ahead");
+  });
+});
+
 describe("audio cues", () => {
+  it("a sound without a place has a caption and no marker", () => {
+    const a11y = createSdk();
+    a11y.togglePreset("noAudio");
+
+    a11y.audio.emitCue({ label: "Sad music", category: "environment" });
+
+    expect(a11y.audio.getCues()).toMatchObject([
+      { label: "Sad music", position: null, direction: null, caption: true, radar: false },
+    ]);
+  });
+
+  it("follows the object that makes the sound", () => {
+    const a11y = createSdk();
+    a11y.togglePreset("noAudio");
+    const enemy = new Object3D();
+    enemy.position.x = 5;
+
+    // Reported before the enemy was ever drawn: its place counts all the same.
+    a11y.audio.emitCue({ label: "Growl", source: enemy, category: "danger" });
+    expect(a11y.audio.getCues()[0]?.direction?.word).toBe("right");
+
+    enemy.position.x = -5;
+    enemy.updateMatrixWorld();
+    expect(a11y.audio.getCues()[0]).toMatchObject({
+      position: { x: -5, y: 0, z: 0 },
+      direction: { word: "left" },
+    });
+  });
+
+  it("the same sound from two sources: two markers, one line of text", () => {
+    const a11y = createSdk();
+    a11y.togglePreset("noAudio");
+    const [one, two] = [new Object3D(), new Object3D()];
+    one.position.x = -5;
+    two.position.x = 5;
+
+    a11y.audio.emitCue({ label: "Footsteps", source: one, category: "danger" });
+    a11y.audio.emitCue({ label: "Footsteps", source: two, category: "danger" });
+    const before = a11y.audio.getCues();
+    a11y.audio.emitCue({ label: "Footsteps", source: one, category: "danger" });
+
+    const cues = a11y.audio.getCues();
+    expect(cues.map((cue) => cue.direction?.word)).toEqual(["left", "right"]);
+    expect(cues.map((cue) => cue.radar)).toEqual([true, true]);
+    expect(cues.map((cue) => cue.caption)).toEqual([true, false]);
+    // A repeated sound keeps its place and its id: what the game draws does not jump.
+    expect(cues.map((cue) => cue.id)).toEqual(before.map((cue) => cue.id));
+  });
+
+  it("without a Three.js object, an id tells the sources apart", () => {
+    const a11y = createSdk();
+    a11y.togglePreset("noAudio");
+    const steps = (source: string, x: number): void => {
+      const position = { x, y: 0, z: -5 };
+      a11y.audio.emitCue({ label: "Footsteps", source, position, category: "danger" });
+    };
+
+    steps("bot-1", 0);
+    steps("bot-2", 1);
+    steps("bot-1", 20);
+
+    expect(a11y.audio.getCues().map((cue) => cue.position?.x)).toEqual([20, 1]);
+  });
+
+  it("without a source, sounds from clearly different directions stay apart", () => {
+    const a11y = createSdk();
+    a11y.togglePreset("noAudio");
+    const chirp = (x: number, z: number): void => {
+      a11y.audio.emitCue({ label: "Chirp", position: { x, y: 0, z }, category: "danger" });
+    };
+
+    chirp(10, -5);
+    chirp(-10, -5);
+    chirp(0.5, 20);
+    // Nearly the same way as the third one, on the other side of "behind": it moved.
+    chirp(-0.5, 20);
+
+    expect(a11y.audio.getCues().map((cue) => cue.position?.x)).toEqual([10, -10, -0.5]);
+  });
+
+  it("clearCues forgets what is on screen", () => {
+    const a11y = createSdk();
+    a11y.togglePreset("noAudio");
+    a11y.audio.emitCue(beep);
+
+    a11y.audio.clearCues();
+
+    expect(a11y.audio.getCues()).toEqual([]);
+  });
+
+  it("says once what is wrong with a cue, also while captions are off", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const a11y = createSdk();
+
+    a11y.audio.emitCue({ ...beep, category: "loud" as never });
+    a11y.audio.emitCue({ ...beep, category: "loud" as never });
+    a11y.audio.emitCue({ category: "danger" } as never);
+
+    expect(warn).toHaveBeenCalledTimes(2);
+    expect(String(warn.mock.calls[0]?.[0])).toContain("danger, interaction, environment, dialogue");
+  });
+
   it("are ignored until the player turns captions or the radar on", () => {
     const a11y = createSdk();
 
@@ -165,6 +340,7 @@ describe("audio cues", () => {
   });
 
   it("keeps the speaker, restarts a repeated sound and drops invalid cues", () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const a11y = createSdk();
     a11y.updateConfig({ paceAudio: { captionsEnabled: true } });
 
@@ -193,7 +369,7 @@ describe("audio cues", () => {
     a11y.audio.emitCue({ ...beep, position });
     position.x = -5;
 
-    expect(a11y.audio.getCues()[0]?.position.x).toBe(5);
+    expect(a11y.audio.getCues()[0]?.position?.x).toBe(5);
   });
 
   it("lasts its own duration, and its time stops while the game is paused", () => {

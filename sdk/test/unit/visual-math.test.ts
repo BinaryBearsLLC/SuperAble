@@ -92,8 +92,13 @@ describe("brightness and contrast", () => {
     expect(gradeColor([middle, middle, middle], more)[0]).toBeCloseTo(middle, 6);
     expect(gradeColor([0.6, 0.6, 0.6], more)[0]).toBeGreaterThan(0.6);
     expect(gradeColor([0.05, 0.05, 0.05], more)[0]).toBeLessThan(0.05);
-    // Never below black.
-    expect(gradeColor([0.001, 0.001, 0.001], more)[0]).toBe(0);
+    // Black and white stay, and dark places keep their detail: no two of them become the same.
+    expect(gradeColor([0, 0, 0], more)[0]).toBeCloseTo(0, 6);
+    expect(gradeColor([1, 1, 1], more)[0]).toBeCloseTo(1, 6);
+    const night = [0.001, 0.003, 0.006].map((value) => gradeColor([value, value, value], more)[0]);
+    expect(night[0]).toBeGreaterThan(0);
+    expect(night[1]).toBeGreaterThan(night[0]! * 1.5);
+    expect(night[2]).toBeGreaterThan(night[1]! * 1.5);
   });
 
   it("less contrast pulls them together", () => {

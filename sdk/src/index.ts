@@ -1,6 +1,6 @@
-import type { Camera, Scene, WebGLRenderer } from "three";
+import type { Camera, Object3D, Scene, WebGLRenderer } from "three";
 import { version as PACKAGE_VERSION } from "../package.json";
-import { PRESET_DEFINITIONS, STORAGE_KEY } from "./core/defaults.js";
+import { PRESET_DEFINITIONS, SETTING_RANGES, STORAGE_KEY } from "./core/defaults.js";
 import { ConfigStore } from "./core/store.js";
 import type {
   A11yConfig,
@@ -15,6 +15,8 @@ import type {
   DeepReadonly,
   PresetId,
   PresetInfo,
+  SettingRange,
+  SettingRanges,
 } from "./core/types.js";
 import { InputAdapter } from "./input/input.js";
 import type {
@@ -38,14 +40,25 @@ import type {
   CueDirectionWord,
   PaceModule,
 } from "./pace-audio/types.js";
-import type { OutlineStyle, VisualModule, VisualPass, VisualTagRole } from "./visual/types.js";
+import type {
+  CanvasArea,
+  OutlineStyle,
+  VisualModule,
+  VisualPass,
+  VisualTagRole,
+} from "./visual/types.js";
 import { Visual } from "./visual/visual.js";
 
-export interface SuperAbleOptions {
-  renderer: WebGLRenderer;
-  scene: Scene;
+/** What the game draws with (see `SuperAble.attach`). */
+export interface GameView {
+  renderer?: WebGLRenderer | undefined;
+  scene?: Scene | undefined;
   /** The camera the player looks through: sound directions and outlines are measured from it. */
-  camera: Camera;
+  camera?: Camera | undefined;
+}
+
+/** Everything can be left out: a game that has no renderer yet calls `attach` when it has. */
+export interface SuperAbleOptions extends GameView {
   /** Log SDK lifecycle messages to the console (default: `false`). */
   debug?: boolean | undefined;
   /** Webcam head-tracking: where to load its files from, if the game hosts them itself. */
@@ -72,11 +85,15 @@ const PRESETS: ReadonlyArray<PresetInfo> = Object.freeze(
 export class SuperAble {
   /** SDK version, read from package.json at build time. */
   public readonly version: string = PACKAGE_VERSION;
-  public readonly renderer: WebGLRenderer;
   /** The scene in use: assign another one when the game switches scenes. */
-  public scene: Scene;
+  public scene: Scene | null;
   /** The camera the player looks through: assign another one when the game switches cameras. */
-  public camera: Camera;
+  public camera: Camera | null;
+  /**
+   * The player's character, in a game seen from outside or from above: sound directions are
+   * then measured from it. Null (the default): from the camera.
+   */
+  public listener: Object3D | null = null;
   /** Slow motion and global pause: scale your frame delta with `pace.getDelta()`. */
   public readonly pace: PaceModule;
   /** Volume channels, captions and sound radar: report sounds with `audio.emitCue()`. */
@@ -97,12 +114,13 @@ export class SuperAble {
   private readonly inputAdapter: InputAdapter;
   private readonly visualModule: Visual;
   private readonly debug: boolean;
+  private currentRenderer: WebGLRenderer | null;
   private disposed = false;
 
-  constructor({ renderer, scene, camera, debug = false, headTracking }: SuperAbleOptions) {
-    this.renderer = renderer;
-    this.scene = scene;
-    this.camera = camera;
+  constructor({ renderer, scene, camera, debug = false, headTracking }: SuperAbleOptions = {}) {
+    this.currentRenderer = renderer ?? null;
+    this.scene = scene ?? null;
+    this.camera = camera ?? null;
     this.debug = debug;
 
     const registry = globalThis as InstanceRegistry;
@@ -118,22 +136,42 @@ export class SuperAble {
 
     this.store = new ConfigStore(STORAGE_KEY);
     this.pace = new Pace(this.store);
-    this.cues = new AudioCues(this.store, () => this.camera);
+    this.cues = new AudioCues(this.store, this);
     this.audio = this.cues;
     // Eye-gaze mode measures the pointer against the game canvas.
     this.inputAdapter = new InputAdapter(
       this.store,
       () => {
-        const canvas: unknown = (renderer as { domElement?: unknown } | null)?.domElement;
+        const canvas: unknown = this.renderer?.domElement;
         return typeof Element !== "undefined" && canvas instanceof Element ? canvas : null;
       },
       headTracking ?? {}
     );
     this.input = this.inputAdapter;
-    this.visualModule = new Visual(this.store, renderer, this);
+    this.visualModule = new Visual(this.store, this);
     this.visual = this.visualModule;
 
     this.log("SDK initialized");
+  }
+
+  /** The renderer in use, or null until the game has given one (see `attach`). */
+  public get renderer(): WebGLRenderer | null {
+    return this.currentRenderer;
+  }
+
+  /**
+   * Gives SuperAble the renderer, scene and camera, or new ones: what is left out stays. For
+   * games that start SuperAble before they can draw (settings, input and tagged objects work
+   * from the start), and for those that make a new renderer later.
+   */
+  public attach({ renderer, scene, camera }: GameView): void {
+    if (renderer && renderer !== this.currentRenderer) {
+      // Its graphics memory belongs to the renderer that is going away.
+      this.visualModule.forgetRenderer();
+      this.currentRenderer = renderer;
+    }
+    this.scene = scene ?? this.scene;
+    this.camera = camera ?? this.camera;
   }
 
   /** Current settings as a frozen snapshot (cheap: safe to read every frame). */
@@ -157,6 +195,11 @@ export class SuperAble {
   /** The presets, in menu order, with their name, description and availability. */
   public getPresets(): ReadonlyArray<PresetInfo> {
     return PRESETS;
+  }
+
+  /** What every numeric setting accepts (min, max, step), for the game's sliders and steppers. */
+  public getRanges(): SettingRanges {
+    return SETTING_RANGES;
   }
 
   /**
@@ -188,6 +231,7 @@ export class SuperAble {
     this.cues.dispose();
     this.inputAdapter.dispose();
     this.visualModule.dispose();
+    this.store.dispose();
 
     const registry = globalThis as InstanceRegistry;
     if (registry[ACTIVE_INSTANCE] === this) {
@@ -211,6 +255,7 @@ export type {
   AudioCueCategory,
   AudioCueOptions,
   AudioModule,
+  CanvasArea,
   CueDirectionWord,
   DwellState,
   HeadTrackingOptions,
@@ -235,4 +280,6 @@ export type {
   DeepReadonly,
   PresetId,
   PresetInfo,
+  SettingRange,
+  SettingRanges,
 };

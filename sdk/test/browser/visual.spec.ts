@@ -249,7 +249,9 @@ interface FixtureWindow {
     visual: {
       tag: (object: unknown, role: string) => void;
       untag: (object: unknown) => void;
-      applyToCanvas: () => void;
+      applyToCanvas: (options?: {
+        insets?: Array<{ x: number; y: number; width: number; height: number }> | undefined;
+      }) => void;
       getPasses: () => Array<{ enabled: boolean; dispose: () => void }>;
       shouldReduceMotion: () => boolean;
       setOutlineStyle: (style: unknown) => void;
@@ -677,6 +679,37 @@ test.describe("flash limiter", () => {
     expect(Math.max(...reds.slice(90))).toBeLessThan(byte(0.06));
   });
 
+  test("a red flash on a dim scene does not become a dark blink", async ({ page }) => {
+    // The colours of the first game it was tried in: a brown room, and red over it at 55%.
+    const lights = await page.evaluate(() => {
+      const linear = (value: number): number =>
+        value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+      const show = (color: number[]): { light: number; red: number } => {
+        game().clock += 16;
+        const [r = 0, g = 0, b = 0] = color.map((value) => linear(value / 255));
+        game().setBackground(r, g, b);
+        game().sdk.render();
+        const [red = 0, green = 0, blue = 0] = game()
+          .pixel(160, 90)
+          .map((value) => linear(value / 255));
+        return { light: 0.2126 * red + 0.7152 * green + 0.0722 * blue, red: red - green - blue };
+      };
+      return Array.from({ length: 70 }, (_, frame) =>
+        show(frame < 10 || frame >= 60 ? [77, 56, 63] : [175, 45, 42])
+      );
+    });
+
+    const room = lights[9]!;
+    const during = lights.slice(10, 60);
+    expect(Math.min(...during.map(({ light }) => light))).toBeGreaterThan(room.light * 0.95);
+    // The red comes in step by step, and is all there in the end.
+    expect(during[0]!.red).toBeLessThan(0.02);
+    during.slice(1).forEach(({ red }, index) => {
+      expect(red).toBeGreaterThan(during[index]!.red - 0.003);
+    });
+    expect(during.at(-1)!.red).toBeCloseTo(0.374, 1);
+  });
+
   test("a frame after a long stall is limited too", async ({ page }) => {
     await frames(page, [0, 0, 0]);
 
@@ -1023,6 +1056,58 @@ test.describe("outlines around tagged objects", () => {
     expectColor(pixels.left, VERMILLION);
     expectColor(pixels.edge, [0, 0, 0], 8);
     expectColor(pixels.goal, SKY_BLUE);
+  });
+
+  test("the player's character has its own colour, under the line of an enemy", async ({
+    page,
+  }) => {
+    const pixels = await page.evaluate(() => {
+      const { sdk, pixel } = game();
+      sdk.visual.tag(game().square, "player");
+      const enemy = game().addPlane({ w: 1, h: 1, z: 1, grey: 0.02 });
+      sdk.visual.tag(enemy, "enemy");
+      sdk.updateConfig({ visual: { highContrastOutline: true } });
+      sdk.render();
+      return { player: pixel(118, 90), edge: pixel(116, 90), enemy: pixel(148, 90) };
+    });
+
+    expectColor(pixels.player, [255, 255, 255]);
+    expectColor(pixels.edge, [0, 0, 0], 8);
+    expectColor(pixels.enemy, VERMILLION);
+  });
+
+  test("no outline crosses a minimap drawn over the main view", async ({ page }) => {
+    const result = await page.evaluate(() => {
+      const { sdk, renderer, scene, camera, pixel, readState } = game();
+      sdk.visual.tag(game().square, "enemy");
+      sdk.updateConfig({ visual: { highContrastOutline: true } });
+      const draw = (
+        insets?: Array<{ x: number; y: number; width: number; height: number }>
+      ): void => {
+        renderer.render(scene, camera);
+        sdk.visual.applyToCanvas({ insets });
+      };
+      draw();
+      const without = [pixel(118, 60), pixel(118, 120)];
+      const before = readState();
+      // The lower left corner of the canvas: 125 across, 70 up (pixels are counted from the top).
+      draw([{ x: 0, y: 0, width: 125, height: 70 }]);
+      return {
+        without,
+        with: [pixel(118, 60), pixel(118, 109), pixel(118, 110), pixel(118, 120)],
+        stateKept: JSON.stringify(readState()) === JSON.stringify(before),
+      };
+    });
+
+    for (const color of result.without) {
+      expectColor(color, VERMILLION);
+    }
+    const [above, last, first, inside] = result.with;
+    expectColor(above!, VERMILLION);
+    expectColor(last!, VERMILLION);
+    expectColor(first!, shown(BACKGROUND));
+    expectColor(inside!, shown(BACKGROUND));
+    expect(result.stateKept).toBe(true);
   });
 
   test("copies of an InstancedMesh are outlined whatever their colour", async ({ page }) => {
@@ -1450,13 +1535,17 @@ test("reduced motion follows the player's setting and the system's", async ({ pa
 
   expect(await read()).toBe(false);
 
+  // The browser tells the page at its next frame.
   await page.emulateMedia({ reducedMotion: "reduce" });
-  expect(await read()).toBe(true);
-
+  await expect.poll(read).toBe(true);
   await page.emulateMedia({ reducedMotion: "no-preference" });
-  expect(await read()).toBe(false);
+  await expect.poll(read).toBe(false);
+
+  // What the player chooses in the game counts more.
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect.poll(read).toBe(true);
   await page.evaluate(() => {
-    game().sdk.updateConfig({ visual: { reduceMotion: true } });
+    game().sdk.updateConfig({ visual: { reduceMotion: false } });
   });
-  expect(await read()).toBe(true);
+  expect(await read()).toBe(false);
 });

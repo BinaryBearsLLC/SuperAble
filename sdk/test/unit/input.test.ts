@@ -314,6 +314,74 @@ describe("remapping", () => {
     await expect(second).resolves.toBeNull();
   });
 
+  it("a prompt that closes in another way gives the next key back to the game", async () => {
+    const { input } = createSdk();
+
+    const cancelled = input.captureKey();
+    input.cancelCapture();
+    await expect(cancelled).resolves.toBeNull();
+
+    const left = input.captureKey();
+    input.setContext("game");
+    await expect(left).resolves.toBeNull();
+
+    press("Space");
+    expect(input.isTriggered("jump")).toBe(true);
+  });
+
+  it("a mashed action gives every press, also when the game lags; the others give one", () => {
+    const { input } = createSdk();
+    const count = (action: string): number => {
+      let presses = 0;
+      while (input.isTriggered(action)) {
+        presses += 1;
+      }
+      return presses;
+    };
+
+    for (let i = 0; i < 3; i += 1) {
+      press("KeyE");
+      release("KeyE");
+      press("Space");
+      release("Space");
+    }
+    expect(count("push")).toBe(3);
+    expect(count("jump")).toBe(1);
+
+    // Not without end: a game that stood still does not get a flood.
+    for (let i = 0; i < 50; i += 1) {
+      press("KeyE");
+      release("KeyE");
+    }
+    expect(count("push")).toBeLessThanOrEqual(5);
+  });
+
+  it("keys that drive an action do not scroll the page; elsewhere they still do", () => {
+    const { input } = createSdk();
+
+    expect(press("Space").defaultPrevented).toBe(true);
+    // Tab moves the focus and F5 reloads, whatever the game binds: only scrolling is stopped.
+    expect(press("KeyW").defaultPrevented).toBe(false);
+    expect(press("ArrowDown").defaultPrevented).toBe(false);
+
+    input.setEnabled(false);
+    expect(press("Space").defaultPrevented).toBe(false);
+  });
+
+  it("tells the developer about key names that do not exist", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { input } = createSdk();
+    const names = ["w", "Mouse0", "Left", "GamepadA"];
+    input.defineActions({
+      go: { label: "Go", defaultKeys: [...names, "KeyG", "F12", "IntlBackslash", "HeadYaw+"] },
+      hit: { label: "Hit", defaultKeys: ["MouseButton2", "AudioVolumeUp", "NumpadAdd", "Period"] },
+    });
+
+    expect(warn.mock.calls.map(([message]) => /called "(.*?)"/.exec(String(message))?.[1])).toEqual(
+      names
+    );
+  });
+
   it("names keys for the controls screen", () => {
     const { input } = createSdk();
 

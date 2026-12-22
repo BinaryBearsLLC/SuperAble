@@ -1,17 +1,12 @@
+import { adjust, CONTROLS, isEnabled, isSlider, isTextField, setSliderAt } from "./controls.js";
 import type { DwellState } from "./types.js";
 
 /** Share of the canvas, on each side, where the pointer turns the camera. */
 const EDGE_BAND = 0.2;
 
-/** What a resting pointer may click: real controls, by element or ARIA role. */
-const CONTROLS =
-  'button, a[href], summary, select, textarea, input:not([type="hidden"]):not([type="range"]), ' +
-  '[role="button"], [role="switch"], [role="checkbox"], [role="radio"], [role="tab"], ' +
-  '[role="menuitem"], [role="link"], [role="option"]';
-/** Controls a click does nothing useful on: they get focus instead. */
-const FOCUS_ONLY =
-  'select, textarea, input:not([type="checkbox"]):not([type="radio"]):not([type="button"])' +
-  ':not([type="submit"]):not([type="reset"])';
+/** On a slider, a pointer that moves less than this share of its width is resting. */
+const REST_SHARE = 0.05;
+const REST_PIXELS = 16;
 
 function now(): number {
   return typeof performance !== "undefined" ? performance.now() : Date.now();
@@ -22,15 +17,15 @@ function findControl(target: EventTarget | null): HTMLElement | null {
   if (typeof HTMLElement === "undefined" || !(target instanceof Element)) {
     return null;
   }
-  const control = target.closest(CONTROLS) ?? target.closest("label");
-  if (!(control instanceof HTMLElement)) {
-    return null;
-  }
-  if (control.matches(":disabled") || control.closest('[aria-disabled="true"]')) {
-    return null;
-  }
-  const label = control.closest("label");
-  return label ?? control;
+  const direct = target.closest<HTMLElement>(CONTROLS);
+  const label = (direct ?? target).closest("label");
+  const own = direct ?? label?.control ?? null;
+  // A slider and a list answer to where the pointer is, not to a click on their name.
+  const control =
+    own && (isSlider(own) || own instanceof HTMLSelectElement) ? direct : (label ?? direct);
+  return control instanceof HTMLElement && isEnabled(control) && (!own || isEnabled(own))
+    ? control
+    : null;
 }
 
 /**
@@ -46,6 +41,8 @@ export class GazePointer {
   private overArea = false;
   private target: HTMLElement | null = null;
   private startedAt = 0;
+  /** Where the pointer came to rest, to tell a new place on a slider from a trembling pointer. */
+  private restX = 0;
   /** The current target was clicked: it needs the pointer to leave before the next click. */
   private clicked = false;
   private timer: ReturnType<typeof setTimeout> | null = null;
@@ -109,9 +106,10 @@ export class GazePointer {
   }
 
   private setTarget(target: HTMLElement | null): void {
-    if (target === this.target) {
+    if (target === this.target && !this.hasMovedAlong(target)) {
       return;
     }
+    this.restX = this.x;
     this.clearTimer();
     this.target = target;
     this.clicked = false;
@@ -119,6 +117,15 @@ export class GazePointer {
       this.startedAt = now();
       this.timer = setTimeout(this.click, this.getDwellMs());
     }
+  }
+
+  /** The pointer went to another place on the same slider. */
+  private hasMovedAlong(target: HTMLElement | null): boolean {
+    return (
+      target !== null &&
+      isSlider(target) &&
+      Math.abs(this.x - this.restX) > Math.max(REST_PIXELS, target.clientWidth * REST_SHARE)
+    );
   }
 
   private clearTimer(): void {
@@ -138,9 +145,11 @@ export class GazePointer {
     if (!target.isConnected) {
       return;
     }
-    if (target.matches(FOCUS_ONLY)) {
+    if (isSlider(target)) {
+      setSliderAt(target, this.x);
+    } else if (isTextField(target)) {
       target.focus();
-    } else {
+    } else if (!(target instanceof HTMLSelectElement) || !adjust(target, 1, true)) {
       target.click();
     }
   };

@@ -108,7 +108,10 @@ export interface Grade {
   readonly matrix: Matrix3;
   /** 0.5 to 1.5: below 1 dims the whole picture, above 1 lifts the dark areas. */
   readonly brightness: number;
-  /** 0.5 to 1.5: spreads colours away from (or towards) middle grey. */
+  /**
+   * 0.5 to 1.5: spreads colours away from middle grey (or towards it). Above 1 along a curve that
+   * ends in black and white, so that nothing dark or bright melts together there.
+   */
   readonly contrast: number;
 }
 
@@ -123,8 +126,12 @@ export function gradeColor(color: Rgb, { matrix, brightness, contrast }: Grade):
     // Darker: everything is dimmed, white too. Brighter: dark areas come up, white stays white.
     value = brightness <= 1 ? value * brightness : Math.pow(value, 1 / brightness);
     if (contrast !== 1) {
-      const display = (linearToSrgb(value) - 0.5) * contrast + 0.5;
-      value = srgbToLinear(Math.max(0, display));
+      const fromMiddle = linearToSrgb(Math.min(1, value)) - 0.5;
+      const spread =
+        contrast < 1
+          ? Math.abs(fromMiddle) * contrast
+          : 0.5 - 0.5 * Math.pow(1 - 2 * Math.abs(fromMiddle), contrast);
+      value = srgbToLinear(0.5 + Math.sign(fromMiddle) * spread);
     }
     return value;
   }) as unknown as Rgb;

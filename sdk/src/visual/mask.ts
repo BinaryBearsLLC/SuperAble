@@ -16,12 +16,12 @@ import {
 import type { Camera, Material, Scene, Side, Vector4, WebGLRenderer } from "three";
 import type { VisualTagRole } from "./types.js";
 
-export const ROLES: ReadonlyArray<VisualTagRole> = ["enemy", "interactive", "goal"];
+export const ROLES: ReadonlyArray<VisualTagRole> = ["enemy", "interactive", "goal", "player"];
 
 /** What the pass needs to know about the game. */
 export interface PassHost {
   /** The scene and camera in use now (the game may switch them). */
-  readonly view: { readonly scene: Scene; readonly camera: Camera };
+  readonly view: { readonly scene: Scene | null; readonly camera: Camera | null };
   /** The tagged objects with their roles. */
   readonly tags: ReadonlyMap<Object3D, VisualTagRole>;
 }
@@ -83,7 +83,7 @@ function some(material: Material | Material[], test: (material: Material) => boo
 }
 
 /**
- * Draws the tagged objects of the scene as flat shapes, one colour channel per role, hidden
+ * Draws the tagged objects of the scene as flat shapes, one channel of the picture per role, hidden
  * where something solid is in front of them. The game's objects are borrowed for two draws
  * (first what can hide, then what is tagged) and put back exactly as they were.
  */
@@ -114,6 +114,9 @@ export class TagMask {
     viewport: Vector4 | null
   ): WebGLRenderTarget | null {
     const { scene, camera } = this.host.view;
+    if (!scene || !camera) {
+      return null;
+    }
     const target = this.getTarget(width, height);
     if (this.flat.size > MOST_MATERIALS) {
       // A game that keeps making new cut-open objects leaves unused ones behind.
@@ -130,7 +133,7 @@ export class TagMask {
     const clearAlpha = renderer.getClearAlpha();
     renderer.getClearColor(this.clearColor);
     try {
-      this.visit(scene, undefined);
+      this.visit(scene, undefined, camera);
       if (this.tagged.length === 0) {
         return null;
       }
@@ -207,17 +210,17 @@ export class TagMask {
   }
 
   /** Sorts what is on show into solid, tagged and left out; an inner tag wins over an outer one. */
-  private visit(object: Object3D, outerRole: VisualTagRole | undefined): void {
+  private visit(object: Object3D, outerRole: VisualTagRole | undefined, camera: Camera): void {
     if (!object.visible) {
       return;
     }
     const role = this.host.tags.get(object) ?? outerRole;
     this.silence(object);
     if ((object as Partial<Drawable>).material !== undefined) {
-      this.sort(object as Drawable, role);
+      this.sort(object as Drawable, role, camera);
     }
     for (const child of object.children) {
-      this.visit(child, role);
+      this.visit(child, role, camera);
     }
   }
 
@@ -249,7 +252,7 @@ export class TagMask {
     }
   }
 
-  private sort(object: Drawable, role: VisualTagRole | undefined): void {
+  private sort(object: Drawable, role: VisualTagRole | undefined, camera: Camera): void {
     const { material, layers } = object;
     this.borrowed.push(object);
     this.materials.push(material);
@@ -257,7 +260,7 @@ export class TagMask {
     const hasShape = Boolean(object.isMesh || object.isLine) && !some(material, isFatLine);
     const isShown = (one: Material): boolean => !isInvisible(one) && one.colorWrite;
     if (role !== undefined && hasShape && some(material, isShown)) {
-      if (layers.test(this.host.view.camera.layers)) {
+      if (layers.test(camera.layers)) {
         this.tagged.push({ object, role });
       }
       layers.mask = 0;
@@ -335,7 +338,7 @@ function createFlatMaterial(role: VisualTagRole | null, side: Side): MeshBasicMa
     blendDst: OneFactor,
   });
   const index = role === null ? -1 : ROLES.indexOf(role);
-  const channels = [0, 1, 2].map((channel) => (channel === index ? "1.0" : "0.0")).join(", ");
+  const channels = [0, 1, 2, 3].map((channel) => (channel === index ? "1.0" : "0.0")).join(", ");
   // Three.js's own vertex shader (skinning, morphing, instancing), and a plain fragment shader.
   material.onBeforeCompile = (shader) => {
     shader.fragmentShader = /* glsl */ `
@@ -345,7 +348,7 @@ function createFlatMaterial(role: VisualTagRole | null, side: Side): MeshBasicMa
       void main() {
         #include <clipping_planes_fragment>
         #include <logdepthbuf_fragment>
-        gl_FragColor = vec4(${channels}, 1.0);
+        gl_FragColor = vec4(${channels});
       }`;
   };
   material.customProgramCacheKey = () => `superable-mask:${channels}`;

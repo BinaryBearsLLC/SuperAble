@@ -427,7 +427,7 @@ describe("webcam head-tracking", () => {
 
     await expect(captured).resolves.toBe("HeadRoll+");
     expect(a11y.input.getKeyLabel("HeadRoll+")).toBe("Tilt head right");
-    expect(a11y.input.getKeyLabel("HeadPitch-")).toBe("Head down");
+    expect(a11y.input.getKeyLabel("HeadPitch-")).toBe("Lower head");
     // The head movement replaces the action's head movement, not its key.
     a11y.input.rebind("lookRight", ["HeadRoll+"]);
     const lookRight = a11y.input.getActions().find((action) => action.id === "lookRight");

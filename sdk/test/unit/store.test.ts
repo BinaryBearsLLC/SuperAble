@@ -43,6 +43,32 @@ describe("update", () => {
     expect(store.get().visual.contrast).toBe(1);
   });
 
+  it("tells the developer about settings that do not exist, once each", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const store = new ConfigStore();
+
+    for (let i = 0; i < 2; i += 1) {
+      store.update({ visual: { nope: 3 }, sound: {} } as never);
+    }
+
+    expect(warn.mock.calls.map(([message]) => /"(.*?)"/.exec(String(message))?.[1])).toEqual([
+      "visual.nope",
+      "sound",
+    ]);
+    warn.mockRestore();
+  });
+
+  it("keeps the player's switch keys, and never leaves them without one", () => {
+    const store = new ConfigStore();
+    expect(store.get().input.switchKeys).toEqual(["Space", "Enter", "GamepadButton0"]);
+
+    store.update({ input: { switchKeys: ["KeyB", "KeyB", ""] } });
+    expect(store.get().input.switchKeys).toEqual(["KeyB"]);
+
+    store.update({ input: { switchKeys: [] } });
+    expect(store.get().input.switchKeys).toEqual(["Space", "Enter", "GamepadButton0"]);
+  });
+
   it("merges map fields key by key and removes keys set to undefined", () => {
     const store = new ConfigStore();
 

@@ -160,7 +160,7 @@ describe("tags", () => {
     sdk.visual.tag(null as unknown as Mesh, "enemy");
 
     expect(warn).toHaveBeenCalledTimes(3);
-    expect(String(warn.mock.calls[0]?.[0])).toContain("enemy, interactive, goal");
+    expect(String(warn.mock.calls[0]?.[0])).toContain("enemy, interactive, goal, player");
     expect(sdk.visual.getPasses()[0]?.enabled).toBe(false);
   });
 });
@@ -170,7 +170,7 @@ describe("outline style", () => {
     const style = createSdk().visual.getOutlineStyle();
 
     expect(style).toEqual({
-      colors: { enemy: "#d55e00", interactive: "#f0e442", goal: "#56b4e9" },
+      colors: { enemy: "#d55e00", interactive: "#f0e442", goal: "#56b4e9", player: "#ffffff" },
       width: 3,
     });
     expect(Object.isFrozen(style)).toBe(true);
@@ -185,7 +185,7 @@ describe("outline style", () => {
     sdk.visual.setOutlineStyle({ width: 5 });
 
     expect(sdk.visual.getOutlineStyle()).toEqual({
-      colors: { enemy: "#ff00ff", interactive: "#f0e442", goal: "#ffffff" },
+      colors: { enemy: "#ff00ff", interactive: "#f0e442", goal: "#ffffff", player: "#ffffff" },
       width: 5,
     });
     expect(sdk.visual.getOutlineStyle()).not.toBe(before);
@@ -215,6 +215,7 @@ describe("outline style", () => {
       enemy: "#d55e00",
       interactive: "#f0e442",
       goal: "#00ff00",
+      player: "#ffffff",
     });
     expect(warn).toHaveBeenCalledOnce();
     expect(String(warn.mock.calls[0]?.[0])).toContain('"enemy"');
@@ -264,45 +265,125 @@ describe("outline style", () => {
 });
 
 describe("reduced motion", () => {
-  function stubSystemSetting(reduce: { matches: boolean }): void {
+  /** The system's "reduce motion" setting, which the test can change while the game runs. */
+  function stubSystemSetting(matches: boolean): { set(matches: boolean): void } {
+    const query = Object.assign(new EventTarget(), { matches });
     vi.stubGlobal(
       "matchMedia",
-      vi.fn(() => reduce)
+      vi.fn(() => query)
     );
+    return {
+      set: (next) => {
+        query.matches = next;
+        query.dispatchEvent(new Event("change"));
+      },
+    };
   }
 
-  it("follows the player's setting", () => {
-    stubSystemSetting({ matches: false });
+  it("follows the system until the player chooses, and tells the game when it changes", () => {
+    const system = stubSystemSetting(false);
     const sdk = createSdk();
-
+    const listener = vi.fn();
+    sdk.subscribe(listener);
     expect(sdk.visual.shouldReduceMotion()).toBe(false);
 
-    sdk.updateConfig({ visual: { reduceMotion: true } });
+    system.set(true);
+
     expect(sdk.visual.shouldReduceMotion()).toBe(true);
+    expect(sdk.getConfig().visual.reduceMotion).toBe(true);
+    expect(listener).toHaveBeenCalledOnce();
+
+    system.set(false);
+    expect(sdk.visual.shouldReduceMotion()).toBe(false);
   });
 
-  it("follows the system setting, also when it changes while the game runs", () => {
-    const system = { matches: false };
-    stubSystemSetting(system);
+  it("keeps the player's own choice, whatever the system says", () => {
+    const system = stubSystemSetting(true);
+    const sdk = createSdk();
+
+    sdk.updateConfig({ visual: { reduceMotion: false } });
+    expect(sdk.visual.shouldReduceMotion()).toBe(false);
+
+    system.set(false);
+    system.set(true);
+    expect(sdk.visual.shouldReduceMotion()).toBe(false);
+    // Also after a reload.
+    sdk.dispose();
+    expect(createSdk().visual.shouldReduceMotion()).toBe(false);
+  });
+
+  it("does not take the system's setting for the player's choice when it saves", () => {
+    const system = stubSystemSetting(true);
+    const sdk = createSdk();
+    sdk.updateConfig({ ui: { uiScale: 1.5 } });
+    sdk.dispose();
+
+    system.set(false);
+
+    expect(createSdk().visual.shouldReduceMotion()).toBe(false);
+  });
+
+  it("goes back to the system's setting when the settings are reset", () => {
+    stubSystemSetting(true);
     const sdk = createSdk();
     sdk.updateConfig({ visual: { reduceMotion: false } });
 
-    expect(sdk.visual.shouldReduceMotion()).toBe(false);
+    sdk.resetConfig();
 
-    system.matches = true;
-    expect(sdk.visual.shouldReduceMotion()).toBe(true);
-    // The player's own switch cannot take away what the system asks for.
-    sdk.updateConfig({ visual: { reduceMotion: false } });
     expect(sdk.visual.shouldReduceMotion()).toBe(true);
   });
 
-  it("is turned on by the photosensitivity preset", () => {
-    stubSystemSetting({ matches: false });
+  it("is turned on by the photosensitivity preset, and back off with it", () => {
+    const system = stubSystemSetting(false);
     const sdk = createSdk();
 
     sdk.togglePreset("photosensitivity");
-
     expect(sdk.visual.shouldReduceMotion()).toBe(true);
+    system.set(true);
+    system.set(false);
+    expect(sdk.visual.shouldReduceMotion()).toBe(true);
+
+    sdk.togglePreset("photosensitivity");
+    expect(sdk.visual.shouldReduceMotion()).toBe(false);
+  });
+});
+
+describe("a renderer that comes later", () => {
+  it("render() says so once, and draws from attach() on", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const sdk = new SuperAble();
+    instances.push(sdk);
+    const enemy = new Mesh();
+    sdk.visual.tag(enemy, "enemy");
+    expect(sdk.renderer).toBeNull();
+
+    sdk.render();
+    sdk.render();
+    sdk.visual.applyToCanvas();
+    expect(warn).toHaveBeenCalledOnce();
+    expect(warn.mock.calls[0]?.[0]).toContain("attach()");
+
+    const renderer = createRenderer();
+    const scene = new Scene();
+    const camera = {} as Camera;
+    sdk.attach({ renderer: renderer as unknown as WebGLRenderer, scene, camera });
+    sdk.render();
+
+    expect(renderer.render).toHaveBeenCalledWith(scene, camera);
+    // What was tagged before still counts.
+    sdk.updateConfig({ visual: { highContrastOutline: true } });
+    expect(sdk.visual.getPasses()[0]?.enabled).toBe(true);
+  });
+
+  it("attach() keeps what it is not given", () => {
+    const sdk = createSdk();
+    const { renderer, scene } = sdk;
+    const camera = {} as Camera;
+
+    sdk.attach({ camera });
+
+    expect(sdk).toMatchObject({ renderer, scene });
+    expect(sdk.camera).toBe(camera);
   });
 });
 

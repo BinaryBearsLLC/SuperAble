@@ -1,4 +1,5 @@
 import {
+  Color,
   DataTexture,
   Matrix3,
   NearestFilter,
@@ -17,7 +18,7 @@ import type { PassHost } from "./mask.js";
 import type { ScreenDraw } from "./screen.js";
 import { createShader, ScreenTriangle, setDefines, setUniform } from "./screen.js";
 import { COMPOSITE_SHADER, SPREAD_SHADER } from "./shaders.js";
-import type { OutlineStyle, VisualPass } from "./types.js";
+import type { CanvasArea, OutlineStyle, VisualPass } from "./types.js";
 
 /** Width of the contrasting edge next to an outline, in CSS pixels. */
 const EDGE_WIDTH = 1.5;
@@ -78,6 +79,7 @@ export class SuperAblePass implements VisualPass {
   /** Stands in for the outlines when no tagged object is on show. */
   private nothingNear: DataTexture | null = null;
   private readonly cssSize = new Vector2();
+  private readonly clearColor = new Color();
 
   private flash = false;
   private flashSupported: boolean | undefined;
@@ -147,7 +149,8 @@ export class SuperAblePass implements VisualPass {
   /**
    * Draws `input` (a finished picture of `width` × `height` pixels, in display colours) with
    * the player's settings into `output`. `viewport`: the part of the picture that the game
-   * draws its scene to, in pixels; null for all of it.
+   * draws its scene to, in pixels; null for all of it. `insets`: where it drew something else
+   * over that.
    */
   public draw(
     renderer: WebGLRenderer,
@@ -155,7 +158,8 @@ export class SuperAblePass implements VisualPass {
     output: WebGLRenderTarget | null,
     width: number,
     height: number,
-    viewport: Vector4 | null
+    viewport: Vector4 | null,
+    insets: ReadonlyArray<CanvasArea> = []
   ): void {
     if (width < 1 || height < 1) {
       return;
@@ -195,7 +199,7 @@ export class SuperAblePass implements VisualPass {
         defines.SA_FLASH = "";
       }
       if (this.outline) {
-        const reach = this.drawOutlines(renderer, draw, width, height, viewport);
+        const reach = this.drawOutlines(renderer, draw, width, height, viewport, insets);
         defines.SA_OUTLINE = "";
         defines.SA_REACH = String(reach);
       }
@@ -225,6 +229,7 @@ export class SuperAblePass implements VisualPass {
     this.spreadTarget = null;
     this.nothingNear?.dispose();
     this.nothingNear = null;
+    this.flashSupported = undefined;
   }
 
   /** False on the rare graphics cards that cannot hold the flash limiter's state. */
@@ -240,13 +245,34 @@ export class SuperAblePass implements VisualPass {
     return this.flashSupported;
   }
 
+  /** Marks the insets, where what the game drew covers the tagged objects: no outlines there. */
+  private clearInsets(
+    renderer: WebGLRenderer,
+    target: WebGLRenderTarget,
+    insets: ReadonlyArray<CanvasArea>,
+    scale: number
+  ): void {
+    const clearAlpha = renderer.getClearAlpha();
+    renderer.getClearColor(this.clearColor);
+    renderer.setClearColor(0x000000, 0);
+    target.scissorTest = true;
+    for (const { x, y, width, height } of insets) {
+      target.scissor.set(x, y, width, height).multiplyScalar(scale).round();
+      renderer.setRenderTarget(target);
+      renderer.clear(true, false, false);
+    }
+    target.scissorTest = false;
+    renderer.setClearColor(this.clearColor, clearAlpha);
+  }
+
   /** Finds the tagged objects in the picture; returns how many pixels away a line can reach. */
   private drawOutlines(
     renderer: WebGLRenderer,
     draw: ScreenDraw,
     width: number,
     height: number,
-    viewport: Vector4 | null
+    viewport: Vector4 | null,
+    insets: ReadonlyArray<CanvasArea>
   ): number {
     // Widths are in CSS pixels; the picture may have more pixels than that, or fewer.
     renderer.getSize(this.cssSize);
@@ -279,6 +305,7 @@ export class SuperAblePass implements VisualPass {
     setDefines(this.spread, { SA_REACH: String(reach) });
     setUniform(this.spread, "tMask", mask.texture);
     draw(this.spread, this.spreadTarget);
+    this.clearInsets(renderer, this.spreadTarget, insets, scale);
     setUniform(this.composite, "tSpread", this.spreadTarget.texture);
     return reach;
   }

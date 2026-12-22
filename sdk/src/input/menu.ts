@@ -1,0 +1,234 @@
+import { adjust, CONTROLS, getStops, pressControl } from "./controls.js";
+import type { DwellState } from "./types.js";
+
+/** Gamepad inputs that work a menu, in the standard layout: D-pad, left stick, bottom button. */
+const PRESS = "GamepadButton0";
+const DIRECTIONS: Readonly<Record<string, "up" | "down" | "left" | "right">> = {
+  GamepadButton12: "up",
+  GamepadButton13: "down",
+  GamepadButton14: "left",
+  GamepadButton15: "right",
+  "GamepadAxis1-": "up",
+  "GamepadAxis1+": "down",
+  "GamepadAxis0-": "left",
+  "GamepadAxis0+": "right",
+};
+/** A direction held down moves again after this time, and then this often (ms). */
+const REPEAT_AFTER_MS = 500;
+const REPEAT_EVERY_MS = 150;
+
+function now(): number {
+  return typeof performance !== "undefined" ? performance.now() : Date.now();
+}
+
+export interface MenuHost {
+  /** Reads the gamepads: new presses come back through `press`. */
+  poll(): void;
+  /** How long one-switch scanning keeps a control lit (ms), or null while it is off. */
+  getScanMs(): number | null;
+  /** The player is choosing a new key: the menu must stand still. */
+  isBusy(): boolean;
+}
+
+/**
+ * Lets the player work an HTML menu of the game with a gamepad or a single switch. It moves the
+ * keyboard focus from control to control, so the game's own focus style shows where the player
+ * is, and it draws nothing. It runs only while a menu is open.
+ */
+export class MenuNavigator {
+  private root: Element | null = null;
+  private frame: number | null = null;
+  /** The control in use: the one with the focus, or that had it last. */
+  private current: HTMLElement | null = null;
+  /** Its place among the stops, for when the game draws the menu again with new elements. */
+  private index = 0;
+  private since = 0;
+  /** One-switch scanning: the control lit before this one. */
+  private before: HTMLElement | null = null;
+  private held: { readonly code: string; repeatAt: number } | null = null;
+
+  constructor(private readonly host: MenuHost) {}
+
+  public isOpen(): boolean {
+    return this.root !== null;
+  }
+
+  public isScanning(): boolean {
+    return this.root !== null && this.host.getScanMs() !== null;
+  }
+
+  public open(root: Element | null): void {
+    if (root === this.root) {
+      return;
+    }
+    this.root = root;
+    this.current = this.before = this.held = null;
+    this.index = 0;
+    if (root && this.frame === null) {
+      this.frame = requestAnimationFrame(this.onFrame);
+    } else if (!root && this.frame !== null) {
+      cancelAnimationFrame(this.frame);
+      this.frame = null;
+    }
+  }
+
+  /** The gamepad inputs that work the menu: they do nothing else while it is open. */
+  public takes(code: string): boolean {
+    return this.root !== null && (code === PRESS || code in DIRECTIONS);
+  }
+
+  /** `isDown`: whether another gamepad input is pressed too. */
+  public press(code: string, isDown: (code: string) => boolean): void {
+    if (code === PRESS) {
+      const control = this.find();
+      if (control) {
+        pressControl(control);
+      } else {
+        this.move(0);
+      }
+      return;
+    }
+    // A stick pushed down is rarely pushed straight down: up and down win.
+    if (code.startsWith("GamepadAxis0") && (isDown("GamepadAxis1-") || isDown("GamepadAxis1+"))) {
+      return;
+    }
+    this.held = { code, repeatAt: now() + REPEAT_AFTER_MS };
+    this.go(code);
+  }
+
+  public release(code: string): void {
+    if (this.held?.code === code) {
+      this.held = null;
+    }
+  }
+
+  /**
+   * One-switch scanning: presses the lit control, which stays lit for one more turn. Lit is
+   * what the player saw when they pressed, also if the scan has moved on since.
+   */
+  public pick(pressedAt: number): void {
+    const control = pressedAt < this.since && this.before ? this.before : this.find();
+    if (!control) {
+      return;
+    }
+    this.focus(control);
+    this.since = now();
+    this.before = null;
+    pressControl(control);
+  }
+
+  public getScan(): DwellState | null {
+    const interval = this.host.getScanMs();
+    const target = interval === null ? null : this.find();
+    return interval !== null && target
+      ? { target, progress: Math.min(1, (now() - this.since) / interval) }
+      : null;
+  }
+
+  private readonly onFrame = (): void => {
+    this.frame = requestAnimationFrame(this.onFrame);
+    this.host.poll();
+    if (!this.root) {
+      return;
+    }
+    if (this.host.isBusy()) {
+      this.since = now();
+      this.held = null;
+      return;
+    }
+    const time = now();
+    if (this.held && time >= this.held.repeatAt) {
+      this.held.repeatAt = time + REPEAT_EVERY_MS;
+      this.go(this.held.code);
+    }
+    const interval = this.host.getScanMs();
+    if (interval === null) {
+      return;
+    }
+    const lit = this.current;
+    const control = this.find();
+    if (!control) {
+      this.move(0);
+    } else if (control !== lit) {
+      // Someone moved the focus (a helper, the game): the scan goes on from there.
+      this.since = time;
+    } else if (time - this.since >= interval) {
+      this.before = control;
+      this.move(1);
+    } else if (!this.focused()?.matches(CONTROLS)) {
+      // A click next to the controls took the focus away.
+      this.focus(control);
+    }
+  };
+
+  private go(code: string): void {
+    const direction = DIRECTIONS[code];
+    const control = this.find();
+    if (!direction) {
+      return;
+    }
+    const step = direction === "down" || direction === "right" ? 1 : -1;
+    const sideways = direction === "left" || direction === "right";
+    if (!control) {
+      this.move(0);
+    } else if (!(sideways && adjust(control, step))) {
+      this.move(step);
+    }
+  }
+
+  /** Focus to the control that many places on; past the last one it starts over. */
+  private move(by: number): void {
+    const stops = this.root ? getStops(this.root) : [];
+    const count = stops.length;
+    const current = this.find();
+    let next = Math.min(this.index, count - 1) + by;
+    if (current && stops.includes(current)) {
+      next = stops.indexOf(current) + by;
+    } else {
+      // The focus is on something else in the menu (often the whole dialog, just opened).
+      const focused = this.focused();
+      if (focused && this.root?.contains(focused)) {
+        const passed = stops.filter(
+          (stop) => stop.compareDocumentPosition(focused) & Node.DOCUMENT_POSITION_FOLLOWING
+        );
+        next = by < 0 ? passed.length - 1 : passed.length;
+      }
+    }
+    this.index = count > 0 ? (next + count) % count : 0;
+    this.since = now();
+    const stop = stops[this.index];
+    if (stop) {
+      this.focus(stop);
+    }
+  }
+
+  /** The control in use, or null when there is none yet (or it is gone). */
+  private find(): HTMLElement | null {
+    const focused = this.focused();
+    if (
+      focused &&
+      focused !== this.current &&
+      this.root?.contains(focused) &&
+      focused.matches(CONTROLS)
+    ) {
+      this.current = focused;
+      this.index = Math.max(0, getStops(this.root).indexOf(focused));
+    }
+    return this.current?.isConnected && this.root?.contains(this.current) ? this.current : null;
+  }
+
+  /** What has the keyboard focus now; null when nothing special has. */
+  private focused(): HTMLElement | null {
+    const tree = this.root?.getRootNode() as Document | ShadowRoot | undefined;
+    const active = tree?.activeElement;
+    return active instanceof HTMLElement && active !== document.body ? active : null;
+  }
+
+  private focus(control: HTMLElement): void {
+    this.current = control;
+    if (this.focused() !== control) {
+      // The ring must show, whatever the browser thinks the player last used.
+      control.focus({ focusVisible: true } as FocusOptions);
+    }
+  }
+}

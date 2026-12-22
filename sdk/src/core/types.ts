@@ -61,13 +61,19 @@ export interface A11yInputConfig {
   deadzone: number;
   /** Pointer / analog sensitivity multiplier (0.2 to 2.5). */
   sensitivity: number;
-  /** Enable One-Switch automatic action scanning bar. */
+  /** Enable one-switch scanning: actions and menu controls light up one after the other. */
   oneSwitchEnabled: boolean;
-  /** Scanning highlight interval in milliseconds (500 to 3000). */
+  /** How long each one stays lit, in milliseconds (500 to 10000). */
   oneSwitchIntervalMs: number;
+  /**
+   * What the player's switch sends: `KeyboardEvent.code` values or gamepad buttons (default
+   * Space, Enter and the gamepad's bottom button). A click on the game canvas always counts.
+   * While there is something to scan, they do nothing else.
+   */
+  switchKeys: string[];
   /** Enable Eye-Gaze / No-Pointer-Lock mode with edge look and dwell clicking. */
   eyeGazeMode: boolean;
-  /** Dwell-to-click confirmation duration in milliseconds (300 to 800). */
+  /** How long the pointer rests on a control before it is clicked, in milliseconds (300 to 3000). */
   dwellTimeMs: number;
   /** Enable lazy-loaded webcam head-tracking via @mediapipe/tasks-vision (default: false). */
   webcamHeadTrackingEnabled: boolean;
@@ -84,7 +90,10 @@ export interface A11yVisualConfig {
   highContrastOutline: boolean;
   /** Limit how often and how fast areas of the screen get brighter (photosensitivity). */
   antiFlashEnabled: boolean;
-  /** Reduce or disable camera shake and high-motion visual effects. */
+  /**
+   * Reduce or disable camera shake and high-motion visual effects. Follows the player's system
+   * (`prefers-reduced-motion`) until the player chooses in the game.
+   */
   reduceMotion: boolean;
 }
 
@@ -94,6 +103,33 @@ export interface A11yConfig {
   paceAudio: A11yPaceAudioConfig;
   input: A11yInputConfig;
   visual: A11yVisualConfig;
+}
+
+/** What a numeric setting accepts, for the game's sliders and steppers. */
+export interface SettingRange {
+  readonly min: number;
+  readonly max: number;
+  /** A step that makes a difference the player can notice. */
+  readonly step: number;
+}
+
+/** The ranges of every numeric setting, laid out like `A11yConfig` (see `SuperAble.getRanges`). */
+export interface SettingRanges {
+  readonly ui: { readonly uiScale: SettingRange };
+  readonly paceAudio: {
+    readonly gameSpeed: SettingRange;
+    readonly masterVolume: SettingRange;
+    readonly sfxVolume: SettingRange;
+    readonly musicVolume: SettingRange;
+    readonly voiceVolume: SettingRange;
+  };
+  readonly input: {
+    readonly deadzone: SettingRange;
+    readonly sensitivity: SettingRange;
+    readonly oneSwitchIntervalMs: SettingRange;
+    readonly dwellTimeMs: SettingRange;
+  };
+  readonly visual: { readonly brightness: SettingRange; readonly contrast: SettingRange };
 }
 
 /**

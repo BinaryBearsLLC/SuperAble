@@ -1,5 +1,6 @@
 import type { ConfigStore } from "../core/store.js";
 import type { A11yConfig, DeepReadonly } from "../core/types.js";
+import { BUTTONS, CONTROLS, FIELDS, isTextField } from "./controls.js";
 import {
   getGamepads,
   isGamepadCode,
@@ -9,8 +10,10 @@ import {
   RELEASE_AT,
 } from "./gamepad.js";
 import { GazePointer } from "./gaze.js";
-import { describeKey } from "./keys.js";
+import { describeKey, isKnownCode } from "./keys.js";
 import type { KeyboardLayout } from "./keys.js";
+import { MenuNavigator } from "./menu.js";
+import { isMouseCode, readMouseButtons } from "./mouse.js";
 import type {
   ActionDefinition,
   ActionInfo,
@@ -32,17 +35,32 @@ const PRESS_TTL_FRAMES = 3;
 /** Whatever the frames say, a press never counts after this time (ms). */
 const PRESS_LIMIT_MS = 5000;
 const DEFAULT_MASH_RATE = 8;
+/** Presses of a mashed action that wait to be read, at most: a game that lags stays playable. */
+const MAX_PRESSES = 5;
 /** How long an action stays on after `activate()` when it is a press, not a hold (ms). */
 const TAP_MS = 150;
 /** Gamepads are read at most once per this time, whatever the number of questions (ms). */
 const POLL_EVERY_MS = 1;
 /** While waiting for a new key, gamepads are checked this often (ms). */
 const CAPTURE_POLL_MS = 50;
-/**
- * One-switch scanning: what the player's single switch may send. Switch interfaces act as a
- * keyboard (Space or Enter), a gamepad button or a mouse click (handled in `onPointerDown`).
- */
-const SWITCH_KEYS: ReadonlyArray<string> = ["Space", "Enter", "GamepadButton0"];
+/** Keys that scroll the page (or open the browser's search bar) unless the game says no. */
+const PAGE_KEYS: ReadonlySet<string> = new Set([
+  "Space",
+  "ArrowUp",
+  "ArrowDown",
+  "ArrowLeft",
+  "ArrowRight",
+  "PageUp",
+  "PageDown",
+  "Home",
+  "End",
+  "Slash",
+  "Quote",
+]);
+const MOUSE_EVENTS = ["pointerdown", "pointermove", "pointerup", "pointercancel"] as const;
+/** What the browser does with the other mouse buttons: its menu, scrolling, page back. */
+const MOUSE_DEFAULTS = ["mousedown", "mouseup", "click", "auxclick", "contextmenu"] as const;
+const NO_ACTIONS: ReadonlyArray<ActionInfo> = Object.freeze([]);
 
 interface ActionState {
   readonly id: string;
@@ -52,8 +70,9 @@ interface ActionState {
   readonly supportsAntiMash: boolean;
   /** Time between the presses made while the key is held with anti-mashing on (ms). */
   readonly mashIntervalMs: number;
-  readonly axis: { readonly name: string; readonly value: -1 | 1 } | undefined;
-  readonly context: string | null;
+  readonly axis: ActionDefinition["axis"];
+  /** Where the action works; empty: everywhere. */
+  readonly contexts: ReadonlyArray<string>;
   readonly onScreen: boolean;
   /** Keys of this action that are down right now. */
   readonly held: Set<string>;
@@ -65,6 +84,8 @@ interface ActionState {
   tapUntil: number;
   /** When the last unread press happened, or null. */
   pressedAt: number | null;
+  /** Presses not read yet: more than one only for an action that is mashed. */
+  presses: number;
   /** Frames the page drew since that press. */
   framesSincePress: number;
   /** Clock of the presses made by holding the key (anti-mashing). */
@@ -88,15 +109,21 @@ function deviceOf(code: string): "gamepad" | "head" | "keyboard" {
   return isGamepadCode(code) ? "gamepad" : isHeadCode(code) ? "head" : "keyboard";
 }
 
-const FIELDS = 'input, textarea, select, [contenteditable=""], [contenteditable="true"]';
-const BUTTONS =
-  'button, a[href], summary, [role="button"], [role="switch"], [role="checkbox"], ' +
-  '[role="radio"], [role="tab"], [role="menuitem"], [role="link"], [role="option"]';
+/** Sticks and the head: pushed by any amount, and let go by themselves. */
+function isAnalog(code: string): boolean {
+  return code.startsWith("GamepadAxis") || isHeadCode(code);
+}
+
+/** What the event really happened on, also inside a shadow tree. */
+function targetOf(event: Event): Element | null {
+  const target = event.composedPath()[0] ?? event.target;
+  return typeof Element !== "undefined" && target instanceof Element ? target : null;
+}
 
 /** True when the key belongs to what has focus (typing in a field, pressing a button). */
 function belongsToControl(event: KeyboardEvent): boolean {
-  const target = event.composedPath()[0] ?? event.target;
-  if (typeof Element === "undefined" || !(target instanceof Element)) {
+  const target = targetOf(event);
+  if (!target) {
     return false;
   }
   if (target.closest(FIELDS)) {
@@ -136,16 +163,26 @@ export class InputAdapter implements InputModule {
   private lit: { readonly index: number; readonly since: number; readonly before: number } | null =
     null;
   private readonly gaze: GazePointer;
+  private readonly menu: MenuNavigator;
   private readonly head: HeadTracker;
   private layout: KeyboardLayout | null = null;
   private layoutRequested = false;
   private capture: ((code: string | null) => void) | null = null;
-  /** Key whose release must not reach the page (it ended a `captureKey`). */
+  /** Key whose repeats and release must not reach the page: SuperAble used its press. */
   private swallowKeyUp: string | null = null;
   private readonly warned = new Set<string>();
   private countingFrames = false;
-
-  private switchClicks = false;
+  /** Keys and mouse buttons that are down and were pressed for the game. */
+  private readonly down = new Set<string>();
+  /** Buttons whose press worked a menu or the scan, or was captured: nothing for the game. */
+  private readonly spent = new Set<string>();
+  /** Listening to the mouse, and which of its buttons are down. */
+  private mouse = false;
+  private readonly mouseDown = new Set<string>();
+  /** The mouse button whose press SuperAble used: the browser must not act on it too. */
+  private usedButton: string | null = null;
+  /** The left button ended a `captureKey`: its click must not reach the page. */
+  private swallowClick = false;
 
   constructor(
     private readonly store: ConfigStore,
@@ -158,6 +195,16 @@ export class InputAdapter implements InputModule {
       store.notify();
     });
     this.gaze = new GazePointer(getArea, () => this.config.input.dwellTimeMs);
+    this.menu = new MenuNavigator({
+      poll: () => {
+        this.poll();
+      },
+      getScanMs: () => {
+        const { oneSwitchEnabled, oneSwitchIntervalMs } = this.config.input;
+        return oneSwitchEnabled ? oneSwitchIntervalMs : null;
+      },
+      isBusy: () => this.capture !== null,
+    });
     this.unsubscribe = store.subscribe((config) => {
       const scanning = this.config.input.oneSwitchEnabled;
       this.config = config;
@@ -199,7 +246,10 @@ export class InputAdapter implements InputModule {
     const time = now();
     if (state.pressedAt !== null) {
       const fresh = time - state.pressedAt <= PRESS_LIMIT_MS;
-      state.pressedAt = null;
+      state.presses = fresh ? state.presses - 1 : 0;
+      if (state.presses <= 0) {
+        state.pressedAt = null;
+      }
       if (fresh) {
         return true;
       }
@@ -242,9 +292,8 @@ export class InputAdapter implements InputModule {
     this.enabled = enabled;
     this.onScreen = null;
     this.restartScan();
-    if (!enabled) {
-      this.releaseAll();
-    }
+    this.releaseAll();
+    this.holdAgain();
   }
 
   public setContext(context: string | null): void {
@@ -255,8 +304,24 @@ export class InputAdapter implements InputModule {
     this.context = next;
     this.onScreen = null;
     this.restartScan();
-    // What was held or switched on belongs to the part of the game the player just left.
-    this.releaseAll();
+    // The controls screen that asked for a new key is gone.
+    this.cancelCapture();
+    // What was switched on belongs to the part of the game the player just left.
+    this.release();
+    this.holdAgain();
+  }
+
+  /**
+   * A key that is still down goes on being held (walking on after a pause), for the actions it
+   * drives now. It is not a new press.
+   */
+  private holdAgain(): void {
+    const time = now();
+    for (const code of [...this.down, ...this.padPressed]) {
+      if (!this.spent.has(code)) {
+        this.hold(code, time);
+      }
+    }
   }
 
   public getActions(): ReadonlyArray<ActionInfo> {
@@ -271,7 +336,7 @@ export class InputAdapter implements InputModule {
           toggle: this.usesToggle(state),
           supportsAntiMash: state.supportsAntiMash,
           antiMash: this.usesAntiMash(state),
-          context: state.context,
+          contexts: state.contexts,
           onScreen: state.onScreen,
         })
       )
@@ -344,6 +409,10 @@ export class InputAdapter implements InputModule {
     return result;
   }
 
+  public cancelCapture(): void {
+    this.capture?.(null);
+  }
+
   public getKeyLabel(code: string): string {
     return describeKey(code, this.layout);
   }
@@ -360,31 +429,61 @@ export class InputAdapter implements InputModule {
       state.tapUntil = time + TAP_MS;
       return;
     }
-    state.latched = !state.latched;
-    if (!state.latched) {
+    if (this.isSwitchedOn(state)) {
+      state.latched = state.toggled = false;
+      if (state.supportsToggle) {
+        // As with its key: also the click that turns it off is a press (jump, hold to glide).
+        this.notePress(state, time);
+      }
       return;
     }
+    state.latched = true;
     this.notePress(state, time);
     state.repeatAt = time;
     // One direction at a time: going left lets go of going right.
     for (const other of this.actions.values()) {
       if (other !== state && state.axis && other.axis?.name === state.axis.name) {
-        other.latched = false;
+        other.latched = other.toggled = false;
       }
     }
   }
 
+  public release(action?: string): void {
+    if (action === undefined) {
+      this.releaseAll();
+      for (const state of this.actions.values()) {
+        state.toggled = false;
+      }
+      return;
+    }
+    const state = this.find(action);
+    if (state) {
+      this.letGo(state);
+      state.toggled = false;
+    }
+  }
+
+  public setMenu(menu: Element | null): void {
+    this.menu.open(menu);
+    this.onScreen = null;
+    this.restartScan();
+    if (menu) {
+      this.listen();
+    }
+  }
+
+  public getMenuScan(): DwellState | null {
+    return this.menu.getScan();
+  }
+
   public getOnScreenActions(): OnScreenActions | null {
     const { oneSwitchEnabled, eyeGazeMode } = this.config.input;
-    if (!this.enabled || (!oneSwitchEnabled && !eyeGazeMode)) {
+    if (!oneSwitchEnabled && !eyeGazeMode) {
       return null;
     }
     this.poll();
     const actions = this.getOnScreenList();
-    if (actions.length === 0) {
-      return null;
-    }
-    if (!oneSwitchEnabled) {
+    if (!oneSwitchEnabled || actions.length === 0) {
       return { actions, scanIndex: -1, scanProgress: 0 };
     }
     const time = now();
@@ -417,10 +516,10 @@ export class InputAdapter implements InputModule {
 
   public dispose(): void {
     this.unsubscribe();
-    this.capture?.(null);
+    this.cancelCapture();
     this.gaze.stop();
+    this.menu.open(null);
     this.head.dispose();
-    this.listenForSwitchClicks(false);
     if (this.listening) {
       window.removeEventListener("keydown", this.onKeyDown, true);
       window.removeEventListener("keyup", this.onKeyUp, true);
@@ -431,6 +530,7 @@ export class InputAdapter implements InputModule {
     this.keyMap.clear();
     this.infos = null;
     this.onScreen = null;
+    this.listenToMouse(false);
   }
 
   private createState(id: string, definition: ActionDefinition): ActionState | null {
@@ -450,7 +550,17 @@ export class InputAdapter implements InputModule {
       typeof definition.mashRate === "number" && Number.isFinite(definition.mashRate)
         ? Math.min(30, Math.max(1, definition.mashRate))
         : DEFAULT_MASH_RATE;
-    const axis = definition.axis;
+    for (const key of definition.defaultKeys) {
+      if (!isKnownCode(key)) {
+        this.warnOnce(
+          `key:${key}`,
+          `Action "${id}": no key, button or movement is called "${key}". Use names such as ` +
+            '"KeyW", "Space", "MouseButton0", "GamepadButton0", "GamepadAxis0+".'
+        );
+      }
+    }
+    const { axis, context = [] } = definition;
+    const contexts: ReadonlyArray<unknown> = Array.isArray(context) ? context : [context];
     return {
       id,
       label: definition.label.trim(),
@@ -460,18 +570,18 @@ export class InputAdapter implements InputModule {
       mashIntervalMs: 1000 / rate,
       axis:
         axis && typeof axis.name === "string" && (axis.value === 1 || axis.value === -1)
-          ? Object.freeze({ name: axis.name, value: axis.value })
+          ? Object.freeze({ name: axis.name, value: axis.value, look: axis.look === true })
           : undefined,
-      context:
-        typeof definition.context === "string" && definition.context !== ""
-          ? definition.context
-          : null,
+      contexts: Object.freeze(
+        contexts.filter((name): name is string => typeof name === "string" && name !== "")
+      ),
       onScreen: definition.onScreen !== false,
       held: new Set(),
       toggled: false,
       latched: false,
       tapUntil: 0,
       pressedAt: null,
+      presses: 0,
       framesSincePress: 0,
       repeatAt: 0,
     };
@@ -515,21 +625,32 @@ export class InputAdapter implements InputModule {
   private isUsable(state: ActionState): boolean {
     return (
       this.enabled &&
-      (state.context === null || this.context === null || state.context === this.context)
+      (state.contexts.length === 0 ||
+        this.context === null ||
+        state.contexts.includes(this.context))
     );
   }
 
   /** Two actions can work at the same time (they would fight over a shared key). */
   private overlaps(a: ActionState, b: ActionState): boolean {
-    return a.context === null || b.context === null || a.context === b.context;
+    return (
+      a.contexts.length === 0 ||
+      b.contexts.length === 0 ||
+      a.contexts.some((context) => b.contexts.includes(context))
+    );
+  }
+
+  /** On without a key held down: toggled by its key, or by `activate()`. */
+  private isSwitchedOn(state: ActionState): boolean {
+    return state.latched || (this.usesToggle(state) && state.toggled);
   }
 
   private isOn(state: ActionState, time: number): boolean {
     if (!this.isUsable(state)) {
       return false;
     }
-    const pressed = this.usesToggle(state) ? state.toggled : state.held.size > 0;
-    return pressed || state.latched || time < state.tapUntil;
+    const pressed = this.usesToggle(state) ? [...state.held].some(isAnalog) : state.held.size > 0;
+    return pressed || this.isSwitchedOn(state) || time < state.tapUntil;
   }
 
   /** How far the action is pressed, from 0 to 1: a stick pushed halfway gives about 0.5. */
@@ -537,18 +658,19 @@ export class InputAdapter implements InputModule {
     if (!this.isUsable(state)) {
       return 0;
     }
-    if (state.latched || time < state.tapUntil) {
+    if (this.isSwitchedOn(state) || time < state.tapUntil) {
       return 1;
     }
-    if (this.usesToggle(state)) {
-      return state.toggled ? 1 : 0;
-    }
+    const toggles = this.usesToggle(state);
     let amount = 0;
     for (const key of this.keysOf(state)) {
       const pushed = this.padValues.get(key);
+      if (toggles && !isAnalog(key)) {
+        continue;
+      }
       if (pushed !== undefined) {
         // A stick or trigger says how far it is pushed, also before it counts as pressed.
-        amount = Math.max(amount, pushed);
+        amount = Math.max(amount, isAnalog(key) ? this.applySensitivity(pushed, state) : pushed);
       } else if (state.held.has(key)) {
         return 1;
       }
@@ -556,7 +678,23 @@ export class InputAdapter implements InputModule {
     return amount;
   }
 
+  /**
+   * The player's sensitivity, for sticks and the head. Above 1 a small move is enough for full
+   * speed. Below 1 a small move does less; pushed all the way, walking keeps its full speed and
+   * looking around stays slower.
+   */
+  private applySensitivity(pushed: number, state: ActionState): number {
+    const { sensitivity } = this.config.input;
+    return sensitivity >= 1 || state.axis?.look
+      ? Math.min(1, pushed * sensitivity)
+      : Math.pow(pushed, 1 / sensitivity);
+  }
+
   private getOnScreenList(): ReadonlyArray<ActionInfo> {
+    if (!this.enabled || this.menu.isOpen()) {
+      // The controls of the menu are the ones to use now.
+      return NO_ACTIONS;
+    }
     this.onScreen ??= Object.freeze(
       this.getActions().filter((info) => {
         const state = this.actions.get(info.id);
@@ -568,7 +706,10 @@ export class InputAdapter implements InputModule {
 
   /** One-switch scanning is running: the switch picks actions instead of pressing its key. */
   private isScanning(): boolean {
-    return this.enabled && this.config.input.oneSwitchEnabled && this.getOnScreenList().length > 0;
+    return (
+      this.config.input.oneSwitchEnabled &&
+      (this.menu.isOpen() || this.getOnScreenList().length > 0)
+    );
   }
 
   /** Which on-screen action is lit at `time`, and for how long it has been (0 to 1). */
@@ -588,6 +729,10 @@ export class InputAdapter implements InputModule {
    * the scan can have moved on without a frame to show it.
    */
   private pickScanned(pressedAt: number): void {
+    if (this.menu.isOpen()) {
+      this.menu.pick(pressedAt);
+      return;
+    }
     const actions = this.getOnScreenList();
     const { lit } = this;
     const index = lit
@@ -604,6 +749,7 @@ export class InputAdapter implements InputModule {
 
   /** Keeps a press until the game reads it (`isTriggered`) or it gets too old. */
   private notePress(state: ActionState, time: number): void {
+    state.presses = state.supportsAntiMash ? Math.min(state.presses + 1, MAX_PRESSES) : 1;
     state.pressedAt = time;
     state.framesSincePress = 0;
     if (!this.countingFrames && typeof requestAnimationFrame === "function") {
@@ -623,6 +769,7 @@ export class InputAdapter implements InputModule {
       state.framesSincePress += 1;
       if (state.framesSincePress >= PRESS_TTL_FRAMES && time - state.pressedAt > PRESS_TTL_MS) {
         state.pressedAt = null;
+        state.presses = 0;
       } else {
         waiting = true;
       }
@@ -633,32 +780,63 @@ export class InputAdapter implements InputModule {
     }
   };
 
-  /** A key or gamepad input went down. */
+  /** The key does something in the game right now. */
+  private drives(code: string): boolean {
+    return this.enabled && (this.keyMap.get(code)?.some((state) => this.isUsable(state)) ?? false);
+  }
+
+  /** A key, mouse button or gamepad input went down. */
   private press(code: string, time: number, pressedAt = time): void {
-    if (!this.enabled) {
-      return;
+    const isSwitch = this.isSwitch(code);
+    if ((isSwitch || this.menu.takes(code)) && !isAnalog(code)) {
+      this.spent.add(code);
     }
-    if (SWITCH_KEYS.includes(code) && this.isScanning()) {
+    if (isSwitch) {
       this.pickScanned(pressedAt);
       return;
     }
-    for (const state of this.keyMap.get(code) ?? []) {
-      if (!this.isUsable(state)) {
-        continue;
-      }
-      const wasUp = state.held.size === 0;
-      state.held.add(code);
-      if (wasUp) {
-        this.notePress(state, time);
-        state.repeatAt = time;
-        if (this.usesToggle(state)) {
-          state.toggled = !state.toggled;
-        }
+    if (this.menu.takes(code)) {
+      this.menu.press(code, (other) => this.padPressed.has(other));
+      return;
+    }
+    if (!isGamepadCode(code) && !isHeadCode(code)) {
+      this.down.add(code);
+    }
+    for (const state of this.hold(code, time)) {
+      this.notePress(state, time);
+      // A stick is never a toggle: it is let go by coming back to the middle.
+      if (this.usesToggle(state) && !isAnalog(code)) {
+        state.toggled = !this.isSwitchedOn(state);
+        state.latched = false;
       }
     }
   }
 
-  private release(code: string): void {
+  /** The key counts as held for the actions it drives now; returns those that were not held. */
+  private hold(code: string, time: number): ActionState[] {
+    const started: ActionState[] = [];
+    for (const state of this.keyMap.get(code) ?? []) {
+      if (!this.isUsable(state)) {
+        continue;
+      }
+      if (state.held.size === 0) {
+        state.repeatAt = time;
+        started.push(state);
+      }
+      state.held.add(code);
+    }
+    return started;
+  }
+
+  /** The player's single switch, while it has something to pick from. */
+  private isSwitch(code: string): boolean {
+    return this.config.input.switchKeys.includes(code) && this.isScanning();
+  }
+
+  private keyUp(code: string): void {
+    this.menu.release(code);
+    this.down.delete(code);
+    this.spent.delete(code);
     for (const state of this.actions.values()) {
       state.held.delete(code);
     }
@@ -666,7 +844,7 @@ export class InputAdapter implements InputModule {
 
   /** True when a gamepad may matter now: a bound input, the single switch, or a new key wanted. */
   private needsGamepads(): boolean {
-    if (this.capture !== null || this.config.input.oneSwitchEnabled) {
+    if (this.capture !== null || this.menu.isOpen() || this.config.input.oneSwitchEnabled) {
       return true;
     }
     for (const code of this.keyMap.keys()) {
@@ -694,7 +872,7 @@ export class InputAdapter implements InputModule {
       this.padValues.clear();
       return;
     }
-    const { deadzone, sensitivity } = this.config.input;
+    const { deadzone } = this.config.input;
     const before = this.padPressed;
     const pressed = readPressed(pads, deadzone, before);
     const head = tracking ? this.head.read(deadzone) : null;
@@ -707,18 +885,15 @@ export class InputAdapter implements InputModule {
 
     this.padValues.clear();
     for (const code of this.keyMap.keys()) {
-      // Sensitivity is for sticks and the head: above 1, a small move is enough for full speed.
       if (isHeadCode(code)) {
-        this.padValues.set(code, Math.min(1, (head?.get(code) ?? 0) * sensitivity));
+        this.padValues.set(code, head?.get(code) ?? 0);
       } else if (isGamepadCode(code)) {
-        const value = readGamepadValue(code, pads, deadzone);
-        const isStick = code.startsWith("GamepadAxis");
-        this.padValues.set(code, isStick ? Math.min(1, value * sensitivity) : value);
+        this.padValues.set(code, readGamepadValue(code, pads, deadzone));
       }
     }
     for (const code of before) {
       if (!pressed.has(code)) {
-        this.release(code);
+        this.keyUp(code);
       }
     }
     for (const code of pressed) {
@@ -727,6 +902,7 @@ export class InputAdapter implements InputModule {
       }
       if (this.capture) {
         // The new key for an action: it does nothing else.
+        this.spent.add(code);
         this.capture(code);
         return;
       }
@@ -743,7 +919,6 @@ export class InputAdapter implements InputModule {
     } else {
       this.gaze.stop();
     }
-    this.listenForSwitchClicks(this.config.input.oneSwitchEnabled);
     if (this.config.input.webcamHeadTrackingEnabled) {
       this.head.start();
     } else if (this.head.getState().status !== "off") {
@@ -769,15 +944,21 @@ export class InputAdapter implements InputModule {
         state.toggled = false;
       }
     }
+    this.listenToMouse();
   }
 
   private releaseAll(): void {
     for (const state of this.actions.values()) {
-      state.held.clear();
-      state.pressedAt = null;
-      state.latched = false;
-      state.tapUntil = 0;
+      this.letGo(state);
     }
+  }
+
+  private letGo(state: ActionState): void {
+    state.held.clear();
+    state.pressedAt = null;
+    state.presses = 0;
+    state.latched = false;
+    state.tapUntil = 0;
   }
 
   private listen(): void {
@@ -828,10 +1009,29 @@ export class InputAdapter implements InputModule {
       }
       return;
     }
-    if (event.repeat || belongsToControl(event)) {
+    const target = targetOf(event);
+    const isSwitch = this.isSwitch(event.code) && !(target && isTextField(target));
+    if (isSwitch || (event.repeat && event.code === this.swallowKeyUp)) {
+      // The switch is for the lit action or control: it must not scroll the page or press the
+      // button that has the focus as well.
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat) {
+        this.swallowKeyUp = event.code;
+        this.pickScanned(event.timeStamp);
+      }
       return;
     }
-    this.press(event.code, now(), event.timeStamp);
+    if (belongsToControl(event)) {
+      return;
+    }
+    const hasModifier = event.ctrlKey || event.altKey || event.metaKey;
+    if (PAGE_KEYS.has(event.code) && !hasModifier && this.drives(event.code)) {
+      event.preventDefault();
+    }
+    if (!event.repeat) {
+      this.press(event.code, now(), event.timeStamp);
+    }
   };
 
   private readonly onKeyUp = (event: KeyboardEvent): void => {
@@ -841,32 +1041,114 @@ export class InputAdapter implements InputModule {
       event.stopPropagation();
     }
     // Always processed, whatever has focus, so no key ever stays stuck down.
-    this.release(event.code);
+    this.keyUp(event.code);
   };
 
-  /** A switch that acts as a mouse button: a click on the game canvas is a switch press. */
-  private listenForSwitchClicks(on: boolean): void {
-    if (on === this.switchClicks || typeof window === "undefined") {
+  /** The game gave the mouse buttons to SuperAble: at least one action has one by default. */
+  private usesMouse(): boolean {
+    return [...this.actions.values()].some((state) => state.defaultKeys.some(isMouseCode));
+  }
+
+  /** Listens to the mouse only while something can use its buttons. */
+  private listenToMouse(
+    on = this.config.input.oneSwitchEnabled ||
+      this.usesMouse() ||
+      [...this.keyMap.keys()].some(isMouseCode)
+  ): void {
+    if (on === this.mouse || typeof window === "undefined") {
       return;
     }
-    this.switchClicks = on;
-    if (on) {
-      window.addEventListener("pointerdown", this.onPointerDown, true);
-    } else {
-      window.removeEventListener("pointerdown", this.onPointerDown, true);
+    this.mouse = on;
+    this.mouseDown.clear();
+    for (const type of MOUSE_EVENTS) {
+      if (on) {
+        window.addEventListener(type, this.onMouse, true);
+      } else {
+        window.removeEventListener(type, this.onMouse, true);
+      }
+    }
+    for (const type of MOUSE_DEFAULTS) {
+      if (on) {
+        window.addEventListener(type, this.onMouseDefault, true);
+      } else {
+        window.removeEventListener(type, this.onMouseDefault, true);
+      }
     }
   }
 
-  private readonly onPointerDown = (event: PointerEvent): void => {
-    const target = event.composedPath()[0] ?? event.target;
-    // Only the game canvas: a click on one of the game's buttons is for that button.
-    if (event.button === 0 && target !== null && target === this.getArea() && this.isScanning()) {
+  /**
+   * Any mouse event says which buttons are down: a second button pressed while the first is
+   * held comes as a movement, not as a press.
+   */
+  private readonly onMouse = (event: PointerEvent): void => {
+    if (event.pointerType === "touch") {
+      return;
+    }
+    const down = readMouseButtons(event.buttons);
+    for (const code of [...this.mouseDown]) {
+      if (!down.includes(code)) {
+        this.mouseDown.delete(code);
+        this.keyUp(code);
+      }
+    }
+    for (const code of down) {
+      if (!this.mouseDown.has(code)) {
+        this.mouseDown.add(code);
+        this.usedButton = this.pressMouse(code, event) ? code : null;
+      }
+    }
+  };
+
+  /** Returns true when the press was for SuperAble. */
+  private pressMouse(code: string, event: PointerEvent): boolean {
+    const target = targetOf(event);
+    const isLeft = code === "MouseButton0";
+    this.swallowClick = false;
+    // A click on one of the game's buttons is for that button.
+    if (isLeft && !document.pointerLockElement && target?.closest(`${CONTROLS}, label`)) {
+      return false;
+    }
+    if (this.capture) {
+      if (this.usesMouse()) {
+        this.swallowClick = isLeft;
+        this.capture(code);
+        return true;
+      }
+      return false;
+    }
+    // A switch that acts as a mouse: a click on the game canvas, or next to the controls of an
+    // open menu, is a switch press.
+    if (
+      isLeft &&
+      this.isScanning() &&
+      target &&
+      (this.menu.isOpen() || target === this.getArea())
+    ) {
       this.pickScanned(event.timeStamp);
+      return true;
+    }
+    const used = this.isSwitch(code) || this.drives(code);
+    this.press(code, now(), event.timeStamp);
+    return used;
+  }
+
+  private readonly onMouseDefault = (event: MouseEvent): void => {
+    if (this.swallowClick && event.type === "click") {
+      this.swallowClick = false;
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    const code = event.type === "contextmenu" ? "MouseButton2" : `MouseButton${event.button}`;
+    // The left button gives the page its focus: that stays.
+    if (code === this.usedButton && code !== "MouseButton0") {
+      event.preventDefault();
     }
   };
 
   /** Key releases are not delivered while the window is unfocused: let go of everything. */
   private readonly onBlur = (): void => {
+    this.down.clear();
     this.releaseAll();
   };
 }

@@ -203,6 +203,8 @@ describe("the guides that ship with the package", () => {
       if (range) {
         expect(set(section, key, -1e6), `${key} minimum`).toBe(Number(range[1]));
         expect(set(section, key, 1e6), `${key} maximum`).toBe(Number(range[2]));
+      } else if (values === "list of key codes") {
+        expect(set(section, key, ["KeyK", "GamepadButton3"])).toEqual(["KeyK", "GamepadButton3"]);
       } else if (values === "on / off") {
         expect(set(section, key, true)).toBe(true);
         expect(set(section, key, false)).toBe(false);

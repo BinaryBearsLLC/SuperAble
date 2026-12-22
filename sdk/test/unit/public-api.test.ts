@@ -1,4 +1,4 @@
-import type { Object3D } from "three";
+import type { Object3D, WebGLRenderer } from "three";
 import type { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { describe, expect, expectTypeOf, it } from "vitest";
 import { version } from "../../package.json";
@@ -18,11 +18,13 @@ import type {
   AudioCueCategory,
   AudioCueOptions,
   AudioModule,
+  CanvasArea,
   ColorblindMode,
   ConfigListener,
   CueDirectionWord,
   DeepPartial,
   DeepReadonly,
+  GameView,
   HeadTrackingOptions,
   HeadTrackingState,
   HeadTrackingStatus,
@@ -32,6 +34,8 @@ import type {
   PaceModule,
   PresetId,
   PresetInfo,
+  SettingRange,
+  SettingRanges,
   SuperAble,
   SuperAbleOptions,
   VisualModule,
@@ -52,6 +56,14 @@ describe("public API", () => {
     expectTypeOf<keyof SuperAbleOptions>().toEqualTypeOf<
       "renderer" | "scene" | "camera" | "debug" | "headTracking"
     >();
+    // A game may start SuperAble before it can draw.
+    expectTypeOf<object>().toExtend<SuperAbleOptions>();
+    expectTypeOf<keyof GameView>().toEqualTypeOf<"renderer" | "scene" | "camera">();
+    expectTypeOf<SuperAble["attach"]>().parameter(0).toEqualTypeOf<GameView>();
+    expectTypeOf<SuperAble["renderer"]>().toEqualTypeOf<WebGLRenderer | null>();
+    expectTypeOf<SuperAble["listener"]>().toEqualTypeOf<Object3D | null>();
+    expectTypeOf<SuperAble["getRanges"]>().returns.toEqualTypeOf<SettingRanges>();
+    expectTypeOf<SettingRanges["ui"]["uiScale"]>().toEqualTypeOf<SettingRange>();
     expectTypeOf<A11yConfig["presets"]>().toEqualTypeOf<A11yPresetsConfig>();
     expectTypeOf<A11yConfig["ui"]>().toEqualTypeOf<A11yUiConfig>();
     expectTypeOf<A11yConfig["paceAudio"]>().toEqualTypeOf<A11yPaceAudioConfig>();
@@ -69,6 +81,9 @@ describe("public API", () => {
     expectTypeOf<AudioModule["emitCue"]>().parameter(0).toEqualTypeOf<AudioCueOptions>();
     expectTypeOf<AudioCueOptions["category"]>().toEqualTypeOf<AudioCueCategory>();
     expectTypeOf<AudioCueOptions["speaker"]>().toEqualTypeOf<string | undefined>();
+    expectTypeOf<AudioCueOptions["source"]>().toEqualTypeOf<object | string | number | undefined>();
+    expectTypeOf<AudioModule["clearCues"]>().returns.toEqualTypeOf<void>();
+    expectTypeOf<PaceModule["getSpeed"]>().returns.toEqualTypeOf<number>();
     expectTypeOf<AudioCueOptions["durationMs"]>().toEqualTypeOf<number | undefined>();
     expectTypeOf<AudioModule["getCues"]>().returns.toEqualTypeOf<ReadonlyArray<ActiveCue>>();
     expectTypeOf<NonNullable<ActiveCue["direction"]>["word"]>().toEqualTypeOf<CueDirectionWord>();
@@ -92,6 +107,11 @@ describe("public API", () => {
     expectTypeOf<keyof HeadTrackingOptions>().toEqualTypeOf<"wasmUrl" | "modelUrl">();
     expectTypeOf<InputModule["getHeadTracking"]>().returns.toEqualTypeOf<HeadTrackingState>();
     expectTypeOf<HeadTrackingState["status"]>().toEqualTypeOf<HeadTrackingStatus>();
+    expectTypeOf<InputModule["setMenu"]>().parameter(0).toEqualTypeOf<Element | null>();
+    expectTypeOf<InputModule["getMenuScan"]>().returns.toEqualTypeOf<DwellState | null>();
+    expectTypeOf<InputModule["release"]>().parameter(0).toEqualTypeOf<string | undefined>();
+    expectTypeOf<ActionInfo["contexts"]>().toEqualTypeOf<ReadonlyArray<string>>();
+    expectTypeOf<PaceModule["setPaused"]>().parameter(0).toEqualTypeOf<boolean>();
     expectTypeOf<HeadTrackingStatus>().toEqualTypeOf<
       "off" | "starting" | "on" | "denied" | "no-camera" | "error"
     >();
@@ -101,7 +121,10 @@ describe("public API", () => {
     expectTypeOf<SuperAble["render"]>().returns.toEqualTypeOf<void>();
     expectTypeOf<VisualModule["tag"]>().parameter(0).toEqualTypeOf<Object3D>();
     expectTypeOf<VisualModule["tag"]>().parameter(1).toEqualTypeOf<VisualTagRole>();
-    expectTypeOf<VisualTagRole>().toEqualTypeOf<"enemy" | "interactive" | "goal">();
+    expectTypeOf<VisualTagRole>().toEqualTypeOf<"enemy" | "interactive" | "goal" | "player">();
+    expectTypeOf<VisualModule["applyToCanvas"]>()
+      .parameter(0)
+      .toEqualTypeOf<{ insets?: ReadonlyArray<CanvasArea> | undefined } | undefined>();
     expectTypeOf<VisualModule["getPasses"]>().returns.toEqualTypeOf<ReadonlyArray<VisualPass>>();
     expectTypeOf<VisualModule["shouldReduceMotion"]>().returns.toEqualTypeOf<boolean>();
     expectTypeOf<VisualModule["getOutlineStyle"]>().returns.toEqualTypeOf<OutlineStyle>();
@@ -114,12 +137,15 @@ describe("public API", () => {
   it("has no menu methods: the game builds its own UI", () => {
     const methods = Object.getOwnPropertyNames(publicApi.SuperAble.prototype).sort();
     expect(methods).toEqual([
+      "attach",
       "constructor",
       "dispose",
       "getConfig",
       "getPresets",
+      "getRanges",
       "log",
       "render",
+      "renderer",
       "resetConfig",
       "subscribe",
       "togglePreset",

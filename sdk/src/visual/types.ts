@@ -1,7 +1,19 @@
 import type { Object3D, WebGLRenderer, WebGLRenderTarget } from "three";
 
-/** What a tagged object is to the player; each role gets its own outline colour. */
-export type VisualTagRole = "enemy" | "interactive" | "goal";
+/**
+ * What a tagged object is to the player; each role gets its own outline colour: `enemy` (also a
+ * bullet or a trap: what harms), `interactive`, `goal`, and `player` (the player's own
+ * character, in a game that shows it, and those on their side).
+ */
+export type VisualTagRole = "enemy" | "interactive" | "goal" | "player";
+
+/** A part of the canvas in CSS pixels, from its bottom left corner, as `setViewport` takes it. */
+export interface CanvasArea {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
 
 /** How the outlines around tagged objects look: the colours and the width are the game's choice. */
 export interface OutlineStyle {
@@ -35,8 +47,7 @@ export interface VisualPass {
 
 export interface VisualModule {
   /**
-   * Marks an object (and everything inside it) as an enemy, something to interact with, or a
-   * goal: with `config.visual.highContrastOutline` on, it gets an outline in the role's colour.
+   * Marks an object (and everything inside it) with what it is to the player: with `config.visual.highContrastOutline` on, it gets an outline in the role's colour.
    * Tagging it again changes its role.
    */
   tag(object: Object3D, role: VisualTagRole): void;
@@ -48,8 +59,10 @@ export interface VisualModule {
    * Applies the player's visual settings to what is on the canvas now. For games that draw
    * their frame in their own way (an effects library, several scenes or cameras): call it last,
    * in the same frame, in place of `SuperAble.render()`. Does nothing while the settings are off.
+   * `insets`: the areas where the game drew something else over its main view (a minimap, a rear
+   * mirror): the outlines of what is behind them stay out.
    */
-  applyToCanvas(): void;
+  applyToCanvas(options?: { insets?: ReadonlyArray<CanvasArea> | undefined }): void;
 
   /**
    * For games with their own Three.js `EffectComposer`: the passes to add to it, last, after
@@ -58,8 +71,9 @@ export interface VisualModule {
   getPasses(): ReadonlyArray<VisualPass>;
 
   /**
-   * True when the player asked for less motion, in the game or in their system settings: skip
-   * camera shake, screen bobbing and other large moving effects.
+   * True when the player wants less motion (`config.visual.reduceMotion`, which follows their
+   * system until they choose in the game): skip camera shake, screen bobbing and other large
+   * moving effects.
    */
   shouldReduceMotion(): boolean;
 

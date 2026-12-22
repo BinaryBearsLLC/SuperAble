@@ -224,9 +224,10 @@ Settings are checked, limited to their range and saved in `localStorage` by Supe
 | `input.deadzone`                  | 0 to 0.6                                           | defines actions with gamepad inputs                                             |
 | `input.sensitivity`               | 0.2 to 2.5                                         | defines actions with gamepad inputs; multiplies its own mouse look by it        |
 | `input.oneSwitchEnabled`          | on / off                                           | draws `getOnScreenActions()`                                                    |
-| `input.oneSwitchIntervalMs`       | 500 to 3000                                        | same                                                                            |
+| `input.oneSwitchIntervalMs`       | 500 to 10000                                       | same                                                                            |
+| `input.switchKeys`                | list of key codes                                  | same; lets the player pick their switch with `captureKey()`                     |
 | `input.eyeGazeMode`               | on / off                                           | uses `isPointerLockAllowed()`, `getEdgeLook()` and draws `getOnScreenActions()` |
-| `input.dwellTimeMs`               | 300 to 800                                         | same; draws the progress from `getDwell()`                                      |
+| `input.dwellTimeMs`               | 300 to 3000                                        | same; draws the progress from `getDwell()`                                      |
 | `input.webcamHeadTrackingEnabled` | on / off                                           | binds head movements (`"HeadYaw+"`...) and shows `getHeadTracking()` next to it |
 
 | Preset             | Offer it only if                                                                            |

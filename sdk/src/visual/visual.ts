@@ -1,20 +1,30 @@
 import { FramebufferTexture, LinearFilter, RGBAFormat, Vector2, Vector4 } from "three";
-import type { Object3D, WebGLRenderer } from "three";
+import type { Camera, Object3D, Scene, WebGLRenderer } from "three";
 import type { ConfigStore } from "../core/store.js";
 import { parseColor, toHex } from "./color.js";
 import { ROLES } from "./mask.js";
-import type { PassHost } from "./mask.js";
 import { SuperAblePass } from "./pass.js";
 import type { OutlineStyle, VisualModule, VisualPass, VisualTagRole } from "./types.js";
 
 /**
- * Outline colours unless the game picks its own: three colours that stay apart for the common
- * kinds of colour blindness (from the Okabe-Ito palette), and differ in lightness too.
+ * Outline colours unless the game picks its own: colours that stay apart for the common kinds of
+ * colour blindness (three of the Okabe-Ito palette, and white), and differ in lightness too.
  */
 const DEFAULT_STYLE: OutlineStyle = Object.freeze({
-  colors: Object.freeze({ enemy: "#d55e00", interactive: "#f0e442", goal: "#56b4e9" }),
+  colors: Object.freeze({
+    enemy: "#d55e00",
+    interactive: "#f0e442",
+    goal: "#56b4e9",
+    player: "#ffffff",
+  }),
   width: 3,
 });
+/** What the game draws with now: it may come late, and change. */
+interface GameView {
+  readonly renderer: WebGLRenderer | null;
+  readonly scene: Scene | null;
+  readonly camera: Camera | null;
+}
 /** Thinner lines are easy to miss, thicker ones hide the game (CSS pixels). */
 const MIN_WIDTH = 2;
 const MAX_WIDTH = 8;
@@ -37,13 +47,12 @@ export class Visual implements VisualModule {
   private readonly drawnTo = new Vector4();
   private disposed = false;
   private warnedAboutTarget = false;
+  private warnedAboutView = false;
   private canCopy: boolean | undefined;
-  private reducedMotionQuery: MediaQueryList | null | undefined;
 
   constructor(
     private readonly store: ConfigStore,
-    private readonly renderer: WebGLRenderer,
-    private readonly view: PassHost["view"]
+    private readonly view: GameView
   ) {
     this.pass = new SuperAblePass({ view, tags: this.tags });
     this.passes = Object.freeze([this.pass]);
@@ -80,7 +89,7 @@ export class Visual implements VisualModule {
   }
 
   public shouldReduceMotion(): boolean {
-    return this.store.get().visual.reduceMotion || this.systemPrefersReducedMotion();
+    return this.store.get().visual.reduceMotion;
   }
 
   public getOutlineStyle(): OutlineStyle {
@@ -131,13 +140,22 @@ export class Visual implements VisualModule {
    * on the canvas. With every visual setting off it is exactly `renderer.render(scene, camera)`.
    */
   public render(): void {
-    this.renderer.render(this.view.scene, this.view.camera);
-    this.applyToCanvas();
+    const { renderer, scene, camera } = this.view;
+    if (renderer && scene && camera) {
+      renderer.render(scene, camera);
+      this.applyToCanvas();
+    } else if (!this.warnedAboutView) {
+      this.warnedAboutView = true;
+      console.warn(
+        "[SuperAble] render() drew nothing: give SuperAble the renderer, scene and camera with attach()."
+      );
+    }
   }
 
-  public applyToCanvas(): void {
-    const { renderer, pass } = this;
-    if (!pass.enabled || renderer.xr.isPresenting) {
+  public applyToCanvas({ insets }: Parameters<VisualModule["applyToCanvas"]>[0] = {}): void {
+    const { pass } = this;
+    const { renderer } = this.view;
+    if (!renderer || !pass.enabled || renderer.xr.isPresenting) {
       return;
     }
     if (renderer.getRenderTarget() !== null) {
@@ -155,10 +173,10 @@ export class Visual implements VisualModule {
     if (width < 1 || height < 1) {
       return;
     }
-    if (!this.canCopyCanvas()) {
+    if (!this.canCopyCanvas(renderer)) {
       return;
     }
-    const screen = this.copyScreen(width, height);
+    const screen = this.copyScreen(renderer, width, height);
     // The picture is put back over the whole canvas, whatever part of it the game draws to.
     renderer.getViewport(this.viewport);
     renderer.getCurrentViewport(this.drawnTo);
@@ -170,11 +188,20 @@ export class Visual implements VisualModule {
     renderer.setViewport(0, 0, (width + 0.25) / ratio, (height + 0.25) / ratio);
     renderer.setScissorTest(false);
     try {
-      pass.draw(renderer, screen, null, width, height, this.drawnTo);
+      pass.draw(renderer, screen, null, width, height, this.drawnTo, insets);
     } finally {
       renderer.setViewport(this.viewport);
       renderer.setScissorTest(scissor);
     }
+  }
+
+  /** The game has a new renderer: starts afresh on it. */
+  public forgetRenderer(): void {
+    this.pass.dispose();
+    this.screen?.dispose();
+    this.screen = null;
+    this.canCopy = undefined;
+    this.sync();
   }
 
   /** Final: whatever is called later, the pass stays off and holds no graphics memory. */
@@ -196,9 +223,9 @@ export class Visual implements VisualModule {
   }
 
   /** False when the game created the WebGL context itself, without an alpha channel. */
-  private canCopyCanvas(): boolean {
+  private canCopyCanvas(renderer: WebGLRenderer): boolean {
     if (this.canCopy === undefined) {
-      this.canCopy = this.renderer.getContext().getContextAttributes()?.alpha !== false;
+      this.canCopy = renderer.getContext().getContextAttributes()?.alpha !== false;
       if (!this.canCopy) {
         console.warn(
           "[SuperAble] The visual settings are off: the game's own WebGL context was created with " +
@@ -211,7 +238,7 @@ export class Visual implements VisualModule {
   }
 
   /** A texture with what is on the canvas right now. */
-  private copyScreen(width: number, height: number): FramebufferTexture {
+  private copyScreen(renderer: WebGLRenderer, width: number, height: number): FramebufferTexture {
     if (!this.screen || this.screen.image.width !== width || this.screen.image.height !== height) {
       this.screen?.dispose();
       // The format is an argument in older Three.js versions only.
@@ -226,30 +253,16 @@ export class Visual implements VisualModule {
     }
     // Older Three.js versions copy into whatever texture unit was used last: pick the first,
     // as newer versions do themselves.
-    this.renderer.state.activeTexture(this.renderer.getContext().TEXTURE0);
+    renderer.state.activeTexture(renderer.getContext().TEXTURE0);
     // Three.js r165 swapped the arguments: (position, texture) became (texture, position).
-    const renderer = this.renderer as unknown as {
+    const copier = renderer as unknown as {
       copyFramebufferToTexture: { (...args: unknown[]): void; readonly length: number };
     };
-    if (renderer.copyFramebufferToTexture.length >= 2) {
-      renderer.copyFramebufferToTexture(TOP_LEFT, this.screen);
+    if (copier.copyFramebufferToTexture.length >= 2) {
+      copier.copyFramebufferToTexture(TOP_LEFT, this.screen);
     } else {
-      renderer.copyFramebufferToTexture(this.screen);
+      copier.copyFramebufferToTexture(this.screen);
     }
     return this.screen;
-  }
-
-  private systemPrefersReducedMotion(): boolean {
-    if (this.reducedMotionQuery === undefined) {
-      try {
-        this.reducedMotionQuery =
-          typeof window !== "undefined" && typeof window.matchMedia === "function"
-            ? window.matchMedia("(prefers-reduced-motion: reduce)")
-            : null;
-      } catch {
-        this.reducedMotionQuery = null;
-      }
-    }
-    return this.reducedMotionQuery?.matches ?? false;
   }
 }

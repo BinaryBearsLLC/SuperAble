@@ -4,26 +4,36 @@ export interface ActionDefinition {
   label: string;
   /**
    * Default keys, as `KeyboardEvent.code` values (e.g. `["KeyW", "ArrowUp"]`): they name a
-   * position on the keyboard, so WASD stays in the same place on every layout. Gamepad inputs
-   * go in the same list: `"GamepadButton0"` (a button, by its Gamepad API index) and
+   * position on the keyboard, so WASD stays in the same place on every layout. Mouse buttons go
+   * in the same list, `"MouseButton0"` (left), `"MouseButton1"` (middle), `"MouseButton2"`
+   * (right), `"MouseButton3"` and `"MouseButton4"` (back and forward), and so do gamepad inputs: `"GamepadButton0"` (a button, by its Gamepad API index) and
    * `"GamepadAxis0+"` / `"GamepadAxis0-"` (one direction of a stick axis). So do head movements
    * for webcam head-tracking: `"HeadYaw+"` / `"HeadYaw-"` (turn right / left), `"HeadPitch+"` /
    * `"HeadPitch-"` (up / down), `"HeadRoll+"` / `"HeadRoll-"` (tilt right / left).
    */
   defaultKeys: ReadonlyArray<string>;
-  /** The game wants this key held (sprint, crouch, aim): the player may make it a toggle. */
+  /**
+   * The game wants this key held (sprint, crouch, aim): the player may make it a toggle. Sticks
+   * and head movements are never toggled: they work as they are pushed.
+   */
   supportsToggle?: boolean | undefined;
   /** The game wants this key pressed again and again: the player may hold it instead. */
   supportsAntiMash?: boolean | undefined;
   /** Presses per second made while the key is held with anti-mashing on (1 to 30, default 8). */
   mashRate?: number | undefined;
-  /** Makes the action one direction of an axis, read with `getAxis(name)`. */
-  axis?: { readonly name: string; readonly value: -1 | 1 } | undefined;
   /**
-   * When the action can be used, e.g. `"game"` or `"menu"`: it only works while that is the
-   * current context (`setContext`). An action without one always works.
+   * Makes the action one direction of an axis, read with `getAxis(name)`. `look: true` for the
+   * axes that turn the camera or move a cursor: a lower sensitivity slows them down, while
+   * walking keeps its full speed.
    */
-  context?: string | undefined;
+  axis?:
+    | { readonly name: string; readonly value: -1 | 1; readonly look?: boolean | undefined }
+    | undefined;
+  /**
+   * When the action can be used, e.g. `"game"`, or `["game", "map"]`: it only works while that
+   * is the current context (`setContext`). An action without one always works.
+   */
+  context?: string | ReadonlyArray<string> | undefined;
   /**
    * `false` keeps the action off the screen for players who cannot press its key (one-switch
    * scanning, eye gaze): see `getOnScreenActions`. Default `true`.
@@ -44,8 +54,8 @@ export interface ActionInfo {
   readonly supportsAntiMash: boolean;
   /** Holding the key counts as pressing it repeatedly (the player's choice or _One hand_). */
   readonly antiMash: boolean;
-  /** The context the action belongs to, or null when it always works. */
-  readonly context: string | null;
+  /** The contexts the action works in; empty when it always works. */
+  readonly contexts: ReadonlyArray<string>;
   /** Offered on screen to one-switch and eye-gaze players (see `getOnScreenActions`). */
   readonly onScreen: boolean;
 }
@@ -55,7 +65,11 @@ export interface ActionInfo {
  * lights them up one after the other, eye-gaze players click them (see `getOnScreenActions`).
  */
 export interface OnScreenActions {
-  /** The actions to show, in order: those usable now, minus the ones defined `onScreen: false`. */
+  /**
+   * The actions to show, in order: those usable now, minus the ones defined `onScreen: false`.
+   * Empty when there is nothing to offer (a menu is open, for example). The same array until
+   * that changes.
+   */
   readonly actions: ReadonlyArray<ActionInfo>;
   /** One-switch scanning: index in `actions` of the one the switch picks now; -1 when off. */
   readonly scanIndex: number;
@@ -63,10 +77,13 @@ export interface OnScreenActions {
   readonly scanProgress: number;
 }
 
-/** Eye-gaze mode: the control the pointer is resting on, and how close it is to being clicked. */
+/**
+ * A control of the game's page that a timer runs on: in eye-gaze mode the one the pointer rests
+ * on (`getDwell`), in one-switch scanning the menu control that is lit (`getMenuScan`).
+ */
 export interface DwellState {
   readonly target: Element;
-  /** From 0 to 1: at 1 the control is clicked. */
+  /** From 0 to 1: at 1 the control is clicked (`getDwell`) or the next one is lit. */
   readonly progress: number;
 }
 
@@ -104,22 +121,29 @@ export interface HeadTrackingOptions {
 export interface InputModule {
   /**
    * Tells SuperAble the game's actions and their default keys. From then on SuperAble listens
-   * to the keyboard and answers `isActive`/`isTriggered`/`getAxis` with the player's remapping,
+   * to the keyboard (and the mouse, if an action has a mouse button) and answers `isActive`/`isTriggered`/`getAxis` with the player's remapping,
    * hold-to-toggle and anti-mashing choices applied. Calling it again replaces the actions.
+   * A key or button that drives an action does not scroll the page or open the browser's menu.
    */
   defineActions(actions: Readonly<Record<string, ActionDefinition>>): void;
   /** True while the action is on: its key is held, or it was toggled on. */
   isActive(action: string): boolean;
   /**
    * True once for each press of the action: the first call after the press. Read it once per
-   * frame. With anti-mashing on, holding the key keeps producing presses.
+   * frame; presses between two frames count as one. Only an action with `supportsAntiMash` gives
+   * them all, one per call: `while (input.isTriggered("breakFree")) hits += 1;`. With
+   * anti-mashing on, holding its key keeps producing presses.
    */
   isTriggered(action: string): boolean;
-  /** Value of an axis in [-1, 1], from the actions that declare it. */
+  /**
+   * Value of an axis in [-1, 1], from the actions that declare it, with the player's dead zone
+   * and sensitivity applied: do not apply them again.
+   */
   getAxis(axis: string): number;
   /**
    * Call with `false` while the game takes no gameplay input (menus, pause screen, cutscene):
-   * held keys are released and key presses ignored, so nothing fires behind a menu.
+   * nothing is active and key presses are ignored, so nothing fires behind a menu. With `true`
+   * again, a key that is still down counts as held, and a toggle is as the player left it.
    */
   setEnabled(enabled: boolean): void;
   /** The actions, in the order they were defined, with their current keys and options. */
@@ -127,14 +151,16 @@ export interface InputModule {
   /**
    * Tells SuperAble which part of the game the player is in (e.g. `"game"`, `"menu"`): only
    * the actions of that context, and those without one, work. `null` (the default) makes every
-   * action work.
+   * action work. What was switched on (a toggle, an on-screen button) goes off, a key that is
+   * still down counts as held (not as a new press) for the actions it drives now, and a waiting
+   * `captureKey` ends.
    */
   setContext(context: string | null): void;
   /**
-   * Gives an action new keys, device by device: `rebind("jump", ["KeyJ"])` changes the keyboard
-   * key and leaves the gamepad button alone; an empty list removes every key. A key can drive
-   * only one action at a time: other actions lose it, and their ids are returned so the game
-   * can tell the player.
+   * Gives an action new keys, device by device (keyboard and mouse, gamepad, head):
+   * `rebind("jump", ["KeyJ"])` changes the keyboard key and leaves the gamepad button alone; an empty list removes every key. Actions that can
+   * be used at the same time never share a key: the others lose it, and their ids are returned
+   * so the game can tell the player. Actions of different contexts may share one.
    */
   rebind(action: string, keys: ReadonlyArray<string>): ReadonlyArray<string>;
   /** Puts the default keys back for one action, or for all of them. */
@@ -142,19 +168,42 @@ export interface InputModule {
   /**
    * Waits for the next key or gamepad input the player presses and resolves with its code, for
    * a "press a key" remapping prompt. The key reaches nothing else. Escape resolves `null`.
+   * Mouse buttons count too in a game with an action on one, except a left click on a button of
+   * the page (a "Cancel" button works); so do head movements while head-tracking is on.
    */
   captureKey(): Promise<string | null>;
+  /** Stops waiting for a key, when the prompt closes in another way: `captureKey` gives `null`. */
+  cancelCapture(): void;
   /** A name to show for a key, following the player's keyboard layout where the browser knows it. */
   getKeyLabel(code: string): string;
   /**
    * Does with one click what the action's key does: a short press, or on/off for actions that
-   * are held, mashed or part of an axis. For the game's on-screen buttons; one-switch scanning
-   * uses it too.
+   * are held, mashed or part of an axis (off also when the player's key turned it on). For the
+   * game's on-screen buttons; one-switch scanning uses it too.
    */
   activate(action: string): void;
   /**
+   * Turns off an action the player left on (a toggle, an on-screen button), or all of them, when
+   * the game ends it: out of breath, a new level. Without a toggle, a key that is still held
+   * counts again at its next press.
+   */
+  release(action?: string): void;
+  /**
+   * Tells SuperAble which menu of the game is open, as an HTML element, or `null` when it
+   * closes. Until then players can work it without a mouse or a keyboard: with a gamepad (the
+   * D-pad and the left stick move and change values, the bottom button presses) and with
+   * one-switch scanning (its controls light up one after the other). SuperAble moves the
+   * keyboard focus, so the menu's own focus style shows where the player is.
+   */
+  setMenu(menu: Element | null): void;
+  /**
+   * One-switch scanning: the control of the open menu that is lit, and how close the next one
+   * is, for the game to draw. `null` when nothing is being scanned.
+   */
+  getMenuScan(): DwellState | null;
+  /**
    * The actions to draw on screen while the player uses one-switch scanning or eye-gaze mode,
-   * or `null` when neither is on. Call it every frame: highlight `actions[scanIndex]`, show
+   * or `null` when neither mode is on. Call it every frame: highlight `actions[scanIndex]`, show
    * what is on with `isActive`, and call `activate` when a button is clicked.
    */
   getOnScreenActions(): OnScreenActions | null;

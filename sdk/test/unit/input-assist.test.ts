@@ -157,12 +157,50 @@ describe("gamepad", () => {
     setAxis(pad, 1, -0.6);
     expect(a11y.input.getAxis("move")).toBe(1);
 
-    a11y.updateConfig({ input: { sensitivity: 0.5 } });
-    setAxis(pad, 1, -1);
-    expect(a11y.input.getAxis("move")).toBe(0.5);
     // Keys and buttons stay all or nothing.
     key("keydown", "KeyS");
-    expect(a11y.input.getAxis("move")).toBe(-0.5);
+    expect(a11y.input.getAxis("move")).toBe(0);
+  });
+
+  it("a low sensitivity slows looking around, never the walk of a stick pushed fully", () => {
+    const a11y = createSdk({
+      forward: ACTIONS.forward!,
+      up: {
+        label: "Up",
+        defaultKeys: ["GamepadAxis1-"],
+        axis: { name: "y", value: 1, look: true },
+      },
+    });
+    const pad = plugGamepad();
+    a11y.updateConfig({ input: { deadzone: 0, sensitivity: 0.5 } });
+
+    setAxis(pad, 1, -1);
+    expect(a11y.input.getAxis("move")).toBe(1);
+    expect(a11y.input.getAxis("y")).toBe(0.5);
+
+    // A small move does less in both.
+    setAxis(pad, 1, -0.5);
+    expect(a11y.input.getAxis("move")).toBeCloseTo(0.25);
+    expect(a11y.input.getAxis("y")).toBeCloseTo(0.25);
+  });
+
+  it("a stick is never a toggle: it stops when it is let go", () => {
+    const a11y = createSdk({ forward: { ...ACTIONS.forward!, supportsToggle: true } });
+    const { input } = a11y;
+    const pad = plugGamepad();
+    a11y.togglePreset("oneHand");
+
+    setAxis(pad, 1, -1);
+    expect(input.isActive("forward")).toBe(true);
+    expect(input.getAxis("move")).toBe(1);
+    setAxis(pad, 1, 0);
+    expect(input.isActive("forward")).toBe(false);
+    expect(input.getAxis("move")).toBe(0);
+
+    // Its key is one.
+    key("keydown", "KeyW");
+    key("keyup", "KeyW");
+    expect(input.getAxis("move")).toBe(1);
   });
 
   it("the dead zone is measured on the whole stick, so diagonals are not cut off", () => {
@@ -307,16 +345,79 @@ describe("contexts", () => {
     expect(input.isActive("jump")).toBe(true);
   });
 
-  it("changing context lets go of what was held", () => {
+  it("an action can belong to several contexts", () => {
+    const { input } = createSdk({
+      zoom: { label: "Zoom", defaultKeys: ["KeyZ"], context: ["game", "map"] },
+      swim: { label: "Swim", defaultKeys: ["KeyQ"], context: "map" },
+      skip: { label: "Skip", defaultKeys: ["KeyK"], context: "story" },
+    });
+    for (const [context, works] of [
+      ["map", true],
+      ["game", true],
+      ["story", false],
+    ] as const) {
+      input.setContext(context);
+      key("keydown", "KeyZ");
+      expect(input.isActive("zoom"), context).toBe(works);
+      key("keyup", "KeyZ");
+    }
+    // It shares a context with "swim", none with "skip".
+    expect(input.rebind("zoom", ["KeyQ"])).toEqual(["swim"]);
+    expect(input.rebind("zoom", ["KeyK"])).toEqual([]);
+  });
+
+  it("a key held through a pause is still held after it, without a new press", () => {
     const { input } = createSdk();
+    const pad = plugGamepad();
     input.setContext("game");
     key("keydown", "KeyW");
+    key("keydown", "KeyD");
+    key("keydown", "Space");
+    setButton(pad, 0, true);
+    expect(input.isTriggered("jump")).toBe(true);
+
+    input.setContext("menu");
+    expect(input.getAxis("move")).toBe(0);
+    key("keyup", "KeyD");
+    input.setContext("game");
+
     expect(input.getAxis("move")).toBe(1);
+    expect(input.isActive("jump")).toBe(true);
+    expect(input.isTriggered("jump")).toBe(false);
+    key("keyup", "KeyW");
+    key("keyup", "Space");
+    expect(input.getAxis("move")).toBe(0);
+    expect(input.isActive("jump")).toBe(true);
+    setButton(pad, 0, false);
+    expect(input.isActive("jump")).toBe(false);
+
+    // The same with input switched off, unless the window lost the focus meanwhile.
+    key("keydown", "KeyW");
+    input.setEnabled(false);
+    input.setEnabled(true);
+    expect(input.getAxis("move")).toBe(1);
+    input.setEnabled(false);
+    window.dispatchEvent(new Event("blur"));
+    input.setEnabled(true);
+    expect(input.getAxis("move")).toBe(0);
+  });
+
+  it("changing context switches off toggles and on-screen buttons", () => {
+    const { input } = createSdk({
+      ...ACTIONS,
+      sprint: { label: "Sprint", defaultKeys: ["KeyQ"], supportsToggle: true, context: "game" },
+    });
+    sdk!.togglePreset("oneHand");
+    input.setContext("game");
+    key("keydown", "KeyQ");
+    key("keyup", "KeyQ");
+    input.activate("forward");
+    expect([input.isActive("sprint"), input.getAxis("move")]).toEqual([true, 1]);
 
     input.setContext("menu");
     input.setContext("game");
 
-    expect(input.getAxis("move")).toBe(0);
+    expect([input.isActive("sprint"), input.getAxis("move")]).toEqual([false, 0]);
   });
 
   it("the same key can serve a menu action and a game action", () => {
@@ -326,7 +427,7 @@ describe("contexts", () => {
     expect(input.rebind("play", ["GamepadButton9"])).toEqual([]);
     const pause = input.getActions().find((action) => action.id === "pause");
     expect(pause?.keys).toEqual(["Escape", "GamepadButton9"]);
-    expect(pause?.context).toBe("game");
+    expect(pause?.contexts).toEqual(["game"]);
   });
 });
 
@@ -338,8 +439,13 @@ describe("on-screen actions", () => {
     a11y.updateConfig({ input: { eyeGazeMode: true } });
     expect(a11y.input.getOnScreenActions()).toMatchObject({ scanIndex: -1, scanProgress: 0 });
 
+    // Nothing to offer is an empty list, not "the player does not need this".
     a11y.input.setEnabled(false);
-    expect(a11y.input.getOnScreenActions()).toBeNull();
+    expect(a11y.input.getOnScreenActions()).toEqual({
+      actions: [],
+      scanIndex: -1,
+      scanProgress: 0,
+    });
   });
 
   it("list the actions usable now, without those the game keeps off screen", () => {
@@ -385,6 +491,43 @@ describe("on-screen actions", () => {
     expect(input.isActive("sprint")).toBe(true);
     input.activate("sprint");
     expect(input.isActive("sprint")).toBe(false);
+  });
+
+  it("activate and the action's key switch the same thing on and off", () => {
+    const a11y = createSdk();
+    const { input } = a11y;
+    input.setContext("game");
+    a11y.updateConfig({ input: { holdToToggle: { sprint: true } } });
+    const tapKey = (): void => {
+      key("keydown", "ShiftLeft");
+      key("keyup", "ShiftLeft");
+    };
+
+    tapKey();
+    expect(input.isActive("sprint")).toBe(true);
+    input.activate("sprint");
+    expect(input.isActive("sprint")).toBe(false);
+
+    input.activate("sprint");
+    expect(input.isActive("sprint")).toBe(true);
+    tapKey();
+    expect(input.isActive("sprint")).toBe(false);
+  });
+
+  it("the game can end what the player left on", () => {
+    const a11y = createSdk();
+    const { input } = a11y;
+    input.setContext("game");
+    a11y.updateConfig({ input: { holdToToggle: { sprint: true } } });
+    key("keydown", "ShiftLeft");
+    input.activate("forward");
+
+    input.release("sprint");
+    expect(input.isActive("sprint")).toBe(false);
+    expect(input.getAxis("move")).toBe(1);
+
+    input.release();
+    expect(input.getAxis("move")).toBe(0);
   });
 
   it("an action that needs mashing keeps pressing once switched on", () => {
@@ -503,7 +646,8 @@ describe("one-switch scanning", () => {
     const a11y = createSdk();
     a11y.input.setContext("game");
     const click = (target: Element): void => {
-      target.dispatchEvent(new MouseEvent("pointerdown", { button: 0, bubbles: true }));
+      target.dispatchEvent(new MouseEvent("pointerdown", { buttons: 1, bubbles: true }));
+      target.dispatchEvent(new MouseEvent("pointerup", { buttons: 0, bubbles: true }));
     };
     // Clicks are only listened to while scanning is on.
     expect(add.mock.calls.map(([type]) => type)).not.toContain("pointerdown");
@@ -521,6 +665,38 @@ describe("one-switch scanning", () => {
     a11y.input.activate("forward");
     click(canvas);
     expect(a11y.input.getAxis("move")).toBe(0);
+  });
+
+  it("the player can use another key as the switch", () => {
+    const a11y = scanning();
+    a11y.updateConfig({ input: { switchKeys: ["KeyB"] } });
+    wait(3500);
+    a11y.input.getOnScreenActions();
+
+    key("keydown", "KeyB");
+    expect(a11y.input.isTriggered("jump")).toBe(true);
+    // Space is an ordinary key again: jump is its own action.
+    key("keydown", "Space");
+    expect(a11y.input.isTriggered("jump")).toBe(true);
+  });
+
+  it("the switch works although a button of the page has the focus, and does not press it", () => {
+    const { input } = scanning();
+    const button = document.body.appendChild(document.createElement("button"));
+    button.focus();
+    wait(3500);
+    input.getOnScreenActions();
+
+    const send = (type: string, repeat = false): boolean =>
+      button.dispatchEvent(
+        new KeyboardEvent(type, { code: "Space", bubbles: true, cancelable: true, repeat })
+      );
+    expect(send("keydown")).toBe(false);
+    expect(send("keydown", true)).toBe(false);
+    expect(send("keyup")).toBe(false);
+
+    expect(input.isTriggered("jump")).toBe(true);
+    button.remove();
   });
 
   it("other keys still work directly", () => {

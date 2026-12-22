@@ -1,4 +1,4 @@
-import type { A11yConfig, DeepReadonly, PresetId } from "./types.js";
+import type { A11yConfig, DeepReadonly, PresetId, SettingRange, SettingRanges } from "./types.js";
 
 export const STORAGE_KEY = "superable_config_v1";
 
@@ -41,14 +41,40 @@ export const PRESET_DEFINITIONS: ReadonlyArray<PresetMeta> = [
   },
 ];
 
-export function detectSystemReducedMotion(): boolean {
-  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
-    return false;
-  }
+const range = (min: number, max: number, step: number): SettingRange =>
+  Object.freeze({ min, max, step });
+const volume = range(0, 1, 0.05);
+
+/** What each numeric setting accepts: values outside are moved to the nearest end. */
+export const SETTING_RANGES: SettingRanges = Object.freeze({
+  ui: Object.freeze({ uiScale: range(1, 2, 0.1) }),
+  paceAudio: Object.freeze({
+    gameSpeed: range(0.25, 1, 0.05),
+    masterVolume: volume,
+    sfxVolume: volume,
+    musicVolume: volume,
+    voiceVolume: volume,
+  }),
+  input: Object.freeze({
+    deadzone: range(0, 0.6, 0.05),
+    sensitivity: range(0.2, 2.5, 0.1),
+    oneSwitchIntervalMs: range(500, 10_000, 100),
+    dwellTimeMs: range(300, 3000, 100),
+  }),
+  visual: Object.freeze({ brightness: range(0.5, 1.5, 0.05), contrast: range(0.5, 1.5, 0.05) }),
+});
+
+/** Switch interfaces act as a keyboard (Space or Enter) or as a gamepad button. */
+export const DEFAULT_SWITCH_KEYS: ReadonlyArray<string> = ["Space", "Enter", "GamepadButton0"];
+
+/** The system's "reduce motion" setting, or null where the browser cannot tell. */
+export function getReducedMotionQuery(): MediaQueryList | null {
   try {
-    return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    return typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia("(prefers-reduced-motion: reduce)")
+      : null;
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -82,6 +108,7 @@ export function createDefaultConfig(): A11yConfig {
       sensitivity: 1.0,
       oneSwitchEnabled: false,
       oneSwitchIntervalMs: 1200,
+      switchKeys: [...DEFAULT_SWITCH_KEYS],
       eyeGazeMode: false,
       dwellTimeMs: 500,
       webcamHeadTrackingEnabled: false,
@@ -92,7 +119,7 @@ export function createDefaultConfig(): A11yConfig {
       contrast: 1.0,
       highContrastOutline: false,
       antiFlashEnabled: false,
-      reduceMotion: detectSystemReducedMotion(),
+      reduceMotion: getReducedMotionQuery()?.matches ?? false,
     },
   };
 }

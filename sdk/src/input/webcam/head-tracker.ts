@@ -41,9 +41,9 @@ export function describeHeadCode(code: string): string | null {
     case "HeadYaw-":
       return "Turn head left";
     case "HeadPitch+":
-      return "Head up";
+      return "Raise head";
     case "HeadPitch-":
-      return "Head down";
+      return "Lower head";
     case "HeadRoll+":
       return "Tilt head right";
     case "HeadRoll-":

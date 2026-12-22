@@ -1,5 +1,7 @@
+import type { Object3D } from "three";
 import type { ConfigStore } from "../core/store.js";
-import { cueDirection } from "./direction.js";
+import { cueDirection, worldPosition } from "./direction.js";
+import type { CueDirection, Point } from "./direction.js";
 import type {
   ActiveCue,
   AudioChannel,
@@ -10,6 +12,11 @@ import type {
 
 /** How long a cue stays active unless it sets `durationMs`. */
 export const DEFAULT_CUE_MS = 4000;
+/**
+ * Without a `source`, the same sound from further apart than this (radians, as the player hears
+ * it) is another one: a marker too many is better than an enemy without one.
+ */
+const SAME_DIRECTION = Math.PI / 6;
 /** Safety cap: past it, the oldest cue makes room for the new one. */
 const MAX_ACTIVE_CUES = 32;
 
@@ -22,11 +29,15 @@ const CATEGORIES: ReadonlySet<string> = new Set<AudioCueCategory>([
 
 interface TrackedCue {
   id: number;
-  key: string;
+  /** What it says: the same for cues that differ only in where they come from. */
+  text: string;
+  /** Who makes it, if the game said so. */
+  source: unknown;
   label: string;
   speaker: string | undefined;
   category: AudioCueCategory;
-  position: { x: number; y: number; z: number };
+  /** Where the game said it is; null: at its source, or nowhere. */
+  position: Point | null;
   ageMs: number;
   durationMs: number;
 }
@@ -42,10 +53,11 @@ export class AudioCues implements AudioModule {
   /** Clock of the cues: time only runs while the game is not paused. */
   private lastTick = now();
   private paused: boolean;
+  private readonly warned = new Set<string>();
 
   constructor(
     private readonly store: ConfigStore,
-    private readonly getCamera: () => unknown
+    private readonly view: { readonly camera: unknown; readonly listener: unknown }
   ) {
     this.paused = store.get().paceAudio.paused;
     this.unsubscribe = store.subscribe(({ paceAudio }) => {
@@ -74,37 +86,59 @@ export class AudioCues implements AudioModule {
 
   public emitCue(cue: AudioCueOptions): void {
     const { captionsEnabled, soundRadarEnabled } = this.store.get().paceAudio;
-    if ((!captionsEnabled && !soundRadarEnabled) || !isValidCue(cue)) {
+    // Checked first: the developer hears about a mistake with captions off, too.
+    if (!this.isValid(cue) || (!captionsEnabled && !soundRadarEnabled)) {
       return;
     }
     this.advance();
     const label = cue.label.trim();
     const speaker =
       typeof cue.speaker === "string" && cue.speaker.trim() ? cue.speaker.trim() : undefined;
+    const text = `${cue.category}\u0000${speaker ?? ""}\u0000${label}`;
+    const { source } = cue;
+    if (isObject3D(source)) {
+      // Just created or moved, it may not have been drawn there yet.
+      source.updateWorldMatrix(true, false);
+    }
+    // Copy the position: the game may keep moving (or reuse) its own vector.
+    const position = cue.position
+      ? { x: cue.position.x, y: cue.position.y, z: cue.position.z }
+      : null;
+    // An invalid duration falls back to the default instead of dropping the cue.
+    const durationMs =
+      typeof cue.durationMs === "number" && Number.isFinite(cue.durationMs) && cue.durationMs > 0
+        ? cue.durationMs
+        : DEFAULT_CUE_MS;
     // The same sound again restarts its cue instead of piling up a copy.
-    const key = `${cue.category}\u0000${speaker ?? ""}\u0000${label}`;
-    const previous = this.cues.findIndex((tracked) => tracked.key === key);
-    if (previous !== -1) {
-      this.cues.splice(previous, 1);
-    } else if (this.cues.length >= MAX_ACTIVE_CUES) {
+    const same = this.cues.find(
+      (tracked) =>
+        tracked.text === text &&
+        tracked.source === source &&
+        (source !== undefined || this.isSameWay(tracked.position, position))
+    );
+    if (same) {
+      Object.assign(same, { position, durationMs, ageMs: 0 });
+      return;
+    }
+    if (this.cues.length >= MAX_ACTIVE_CUES) {
       this.cues.shift();
     }
-    // Copy the position: the game may keep moving (or reuse) its own object.
-    const { x, y, z } = cue.position;
+    const { category } = cue;
     this.cues.push({
       id: this.nextId++,
-      key,
+      text,
+      source,
       label,
       speaker,
-      category: cue.category,
-      position: { x, y, z },
+      category,
+      position,
       ageMs: 0,
-      // An invalid duration falls back to the default instead of dropping the cue.
-      durationMs:
-        typeof cue.durationMs === "number" && Number.isFinite(cue.durationMs) && cue.durationMs > 0
-          ? cue.durationMs
-          : DEFAULT_CUE_MS,
+      durationMs,
     });
+  }
+
+  public clearCues(): void {
+    this.cues.length = 0;
   }
 
   public getCues(): ReadonlyArray<ActiveCue> {
@@ -113,25 +147,53 @@ export class AudioCues implements AudioModule {
       return [];
     }
     this.advance();
-    return this.cues.map((tracked) =>
-      Object.freeze({
+    const written = new Set<string>();
+    return this.cues.map((tracked) => {
+      const position = tracked.position ?? worldPosition(tracked.source);
+      const direction = this.directionOf(position);
+      const isFirst = !written.has(tracked.text);
+      written.add(tracked.text);
+      return Object.freeze({
         id: tracked.id,
         label: tracked.label,
         speaker: tracked.speaker,
         category: tracked.category,
-        position: Object.freeze({ ...tracked.position }),
-        direction: freezeDirection(cueDirection(this.getCamera(), tracked.position)),
-        caption: captionsEnabled,
-        radar: soundRadarEnabled,
+        position: position && Object.freeze(position),
+        direction: direction && Object.freeze(direction),
+        caption: captionsEnabled && isFirst,
+        radar: soundRadarEnabled && position !== null,
         ageMs: tracked.ageMs,
         durationMs: tracked.durationMs,
-      })
-    );
+      });
+    });
   }
 
   public dispose(): void {
     this.unsubscribe();
     this.cues.length = 0;
+  }
+
+  private directionOf(position: Point | null): CueDirection | null {
+    const { camera, listener } = this.view;
+    return position && cueDirection(camera, position, worldPosition(listener));
+  }
+
+  private isSameWay(one: Point | null, other: Point | null): boolean {
+    const [a, b] = [this.directionOf(one)?.angle, this.directionOf(other)?.angle];
+    if (a === undefined || b === undefined) {
+      return a === b;
+    }
+    const apart = Math.abs(a - b);
+    return Math.min(apart, 2 * Math.PI - apart) <= SAME_DIRECTION;
+  }
+
+  private isValid(cue: unknown): cue is AudioCueOptions {
+    const problem = findProblem(cue);
+    if (problem && !this.warned.has(problem)) {
+      this.warned.add(problem);
+      console.warn(`[SuperAble] emitCue() ignored a sound: ${problem}.`);
+    }
+    return problem === null;
   }
 
   /** Moves the cue clock to now (unless paused) and drops the cues whose time is up. */
@@ -156,22 +218,21 @@ function now(): number {
   return typeof performance !== "undefined" ? performance.now() : Date.now();
 }
 
-function freezeDirection(direction: ActiveCue["direction"]): ActiveCue["direction"] {
-  return direction ? Object.freeze({ angle: direction.angle, word: direction.word }) : null;
+function isObject3D(value: unknown): value is Object3D {
+  return (value as Partial<Object3D> | null | undefined)?.isObject3D === true;
 }
 
-function isValidCue(cue: unknown): cue is AudioCueOptions {
-  if (typeof cue !== "object" || cue === null) {
-    return false;
+/** What is wrong with a cue, in words, or null when it is fine. */
+function findProblem(cue: unknown): string | null {
+  const { label, position, category } = (cue ?? {}) as Partial<AudioCueOptions>;
+  if (typeof label !== "string" || label.trim() === "") {
+    return "it needs a label, the text of its caption";
   }
-  const { label, position, category } = cue as Partial<AudioCueOptions>;
-  return (
-    typeof label === "string" &&
-    label.trim() !== "" &&
-    typeof category === "string" &&
-    CATEGORIES.has(category) &&
-    typeof position === "object" &&
-    position !== null &&
-    [position.x, position.y, position.z].every(Number.isFinite)
-  );
+  if (!CATEGORIES.has(category as string)) {
+    return `its category must be ${[...CATEGORIES].join(", ")} (it was "${String(category)}")`;
+  }
+  if (position && ![position.x, position.y, position.z].every(Number.isFinite)) {
+    return `the position of "${label}" must be { x, y, z } with numbers`;
+  }
+  return null;
 }
