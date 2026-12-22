@@ -77,7 +77,7 @@ No new accessibility features: make what exists reliable and easy to integrate.
 - [x] Maps head tilt/yaw to movement or look axes with one-click neutral pose calibration: head movements are binding codes (`HeadYaw±`, `HeadPitch±`, `HeadRoll±`) next to keys and gamepad inputs, with the player's dead zone and sensitivity, remappable; `calibrateHead()` sets the neutral pose.
 - [x] `getHeadTracking()` for the game's settings screen: status (`off`, `starting`, `on`, `denied`, `no-camera`, `error`), face in view, head angles and the camera picture for a preview. The video never leaves the player's device.
 - [x] Demo: switch, status messages, mirrored camera preview, "Set this as looking straight ahead", head movements on the look actions.
-- _Tested:_ unit tests with a simulated camera and tracker; the whole chain with the real MediaPipe library and face model on a recorded face in Chromium. Not yet tested by players on physical webcams, or in Firefox.
+- _Tested:_ unit tests with a simulated camera and tracker; the whole chain with the real MediaPipe library and face model on a recorded face in Chromium; the demo's tests with a fake camera also in Firefox. Not yet tested by players on physical webcams.
 - _Targets:_ motor-impaired players without dedicated adaptive hardware.
 
 ---
@@ -93,7 +93,7 @@ No new accessibility features: make what exists reliable and easy to integrate.
 - [x] The game can switch scene and camera (`a11y.scene`, `a11y.camera`): drawing, outlines and sound directions follow.
 - [x] The _Photosensitivity_ preset is available, and the _Low vision_ description includes contrast and outlines.
 - [x] Demo: draws through `a11y.render()`, its flash is part of the 3D picture, the enemy and the exit gate are tagged, the camera shake follows `shouldReduceMotion()`, and its settings have a "Picture" group with a legend of the outline colours.
-- _Tested:_ unit tests for the maths (colour filter, flash limiter against strobes of 4 to 30 Hz, edge contrast); pixel tests on a real WebGL canvas in Chromium (software rendering) with Three.js r188 and r150, standalone and with an `EffectComposer`, including tone mapping, very bright light, partial flashes, moving objects, nested tags and lost graphics memory; tried by hand with the `postprocessing` library (6.39); the demo's flash, shake, filter and outlines measured on its own pixels. Not yet tested on physical graphics cards of different makers, in Firefox, with a flash analysis tool (PEAT, Harding), or by players with colour blindness or photosensitivity.
+- _Tested:_ unit tests for the maths (colour filter, flash limiter against strobes of 4 to 30 Hz, edge contrast); pixel tests on a real WebGL canvas in Chromium (software rendering) with Three.js r188 and r150, standalone and with an `EffectComposer`, including tone mapping, very bright light, partial flashes, moving objects, nested tags and lost graphics memory; tried by hand with the `postprocessing` library (6.39); the demo's flash, shake, filter and outlines measured on its own pixels; the same pixel tests in Firefox (r188). Not yet tested on physical graphics cards of different makers, with a flash analysis tool (PEAT, Harding), or by players with colour blindness or photosensitivity.
 - _Targets:_ colorblindness, low vision, photosensitive epilepsy, vestibular migraine / motion sickness.
 
 ---

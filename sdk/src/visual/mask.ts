@@ -4,16 +4,17 @@ import {
   CustomBlending,
   DoubleSide,
   FrontSide,
+  Material,
   MaxEquation,
   MeshBasicMaterial,
   NearestFilter,
-  NormalBlending,
+  NoBlending,
   Object3D,
   OneFactor,
   UnsignedByteType,
   WebGLRenderTarget,
 } from "three";
-import type { Camera, Material, Scene, Side, Vector4, WebGLRenderer } from "three";
+import type { Camera, Scene, Side, Vector4, WebGLRenderer } from "three";
 import type { VisualTagRole } from "./types.js";
 
 export const ROLES: ReadonlyArray<VisualTagRole> = ["enemy", "interactive", "goal", "player"];
@@ -35,7 +36,33 @@ type Drawable = Object3D & {
   isBatchedMesh?: boolean;
 };
 
+/** The part of a shader in the making (`onBeforeCompile`) that matters here. */
+interface Shader {
+  uniforms: Record<string, { value: unknown }>;
+}
+
 const MOST_MATERIALS = 200;
+
+/** A value the game sets, and not one it works out each time it is read. */
+function isPlain(uniform: { value: unknown }): boolean {
+  return Object.getOwnPropertyDescriptor(uniform, "value")?.writable === true;
+}
+
+/** `old` and `current` are one value from now on: the game may have kept either to change it. */
+function follow(old: { value: unknown }, current: { value: unknown }): void {
+  if (old === current || !isPlain(old) || !isPlain(current)) {
+    return;
+  }
+  current.value = old.value;
+  Object.defineProperty(old, "value", {
+    configurable: true,
+    enumerable: true,
+    get: () => current.value,
+    set: (value: unknown) => {
+      current.value = value;
+    },
+  });
+}
 
 /** The game never shows it: an invisible hitbox, for example. */
 function isInvisible(material: Material): boolean {
@@ -64,9 +91,15 @@ function shapesItself(material: Material): boolean {
   return (
     own.isShaderMaterial === true ||
     material.alphaTest > 0 ||
+    material.alphaHash ||
     Boolean(own.displacementMap) ||
-    Object.prototype.hasOwnProperty.call(material, "onBeforeCompile")
+    changesShader(material)
   );
+}
+
+/** The game (or a library) adds its own code to one of Three.js's materials. */
+function changesShader(material: Material): boolean {
+  return material.onBeforeCompile !== Material.prototype.onBeforeCompile;
 }
 
 /** Fat lines (three/addons/lines) keep their real shape in their shader. */
@@ -99,6 +132,8 @@ export class TagMask {
   /** Puts back the few other things that were changed. */
   private readonly undo: Array<() => void> = [];
   private readonly solid: Drawable[] = [];
+  /** Materials of the game drawn as they are, for their shape. */
+  private readonly shaped = new Set<Material>();
   private readonly tagged: Array<{ object: Drawable; role: VisualTagRole }> = [];
 
   constructor(private readonly host: PassHost) {}
@@ -147,6 +182,9 @@ export class TagMask {
       renderer.clear();
 
       // What is solid, depth only: it hides the tagged objects behind it.
+      for (const material of this.shaped) {
+        this.borrow(material, renderer);
+      }
       renderer.render(scene, camera);
       // What is tagged, in its role's colour.
       for (const object of this.solid) {
@@ -172,6 +210,7 @@ export class TagMask {
       this.layers.length = 0;
       this.undo.length = 0;
       this.solid.length = 0;
+      this.shaped.clear();
       this.tagged.length = 0;
       scene.overrideMaterial = overrideMaterial;
       scene.background = background;
@@ -240,15 +279,7 @@ export class TagMask {
       if (callback === neutral) {
         continue;
       }
-      const isOwn = Object.prototype.hasOwnProperty.call(object, name);
-      own[name] = neutral;
-      this.undo.push(() => {
-        if (isOwn) {
-          own[name] = callback;
-        } else {
-          delete own[name];
-        }
-      });
+      this.replace(object, name, neutral);
     }
   }
 
@@ -275,13 +306,54 @@ export class TagMask {
       object.material = this.getFlat(material, null);
       return;
     }
-    for (const one of Array.isArray(material) ? material : [material]) {
-      const { colorWrite } = one;
-      one.colorWrite = false;
-      this.undo.push(() => {
-        one.colorWrite = colorWrite;
-      });
+    // Changed only once everything is sorted: a tagged object may have the same material.
+    if (Array.isArray(material)) {
+      object.material = material.map((one) => (isSeeThrough(one) ? this.getFlat(one, null) : one));
+      material.filter((one) => !isSeeThrough(one)).forEach((one) => this.shaped.add(one));
+    } else {
+      this.shaped.add(material);
     }
+  }
+
+  /** A material of the game, for its shape only, until the end of this draw. */
+  private borrow(material: Material, renderer: WebGLRenderer): void {
+    const { colorWrite } = material;
+    material.colorWrite = false;
+    this.undo.push(() => {
+      material.colorWrite = colorWrite;
+    });
+    if (!changesShader(material)) {
+      return;
+    }
+    // Drawing to a texture may take another build of the shader, for which Three.js asks the game
+    // for its values anew: they would start over, in the game's own picture too.
+    const compile = material.onBeforeCompile.bind(material) as (...args: unknown[]) => void;
+    const key = material.customProgramCacheKey();
+    this.replace(material, "customProgramCacheKey", () => key);
+    this.replace(material, "onBeforeCompile", (shader: Shader, ...rest: unknown[]) => {
+      const { uniforms: old } = renderer.properties.get(material) as Partial<Shader>;
+      const given = { ...shader.uniforms };
+      compile(shader, ...rest);
+      for (const [name, uniform] of Object.entries(shader.uniforms)) {
+        if (old?.[name] && uniform !== given[name]) {
+          follow(old[name], uniform);
+        }
+      }
+    });
+  }
+
+  /** Puts another function in the place of one of the game's, until the end of this draw. */
+  private replace(object: object, name: string, value: unknown): void {
+    const target = object as Record<string, unknown>;
+    const own = Object.getOwnPropertyDescriptor(object, name);
+    target[name] = value;
+    this.undo.push(() => {
+      if (own) {
+        Object.defineProperty(object, name, own);
+      } else {
+        delete target[name];
+      }
+    });
   }
 
   private getFlat(original: Material, role: VisualTagRole | null): Material;
@@ -300,10 +372,18 @@ export class TagMask {
       original.side === DoubleSide || original.side === BackSide ? original.side : FrontSide;
     const seeThrough = isSeeThrough(original);
     const visible = role === null ? !seeThrough : !isInvisible(original);
-    const { depthTest } = original;
+    const { depthTest, polygonOffset, polygonOffsetFactor, polygonOffsetUnits } = original;
     const planes = original.clippingPlanes?.length ? original.clippingPlanes : null;
     // Clipping planes belong to one material of the game; the rest is shared by all.
-    const key = [role ?? "depth", side, visible, seeThrough, depthTest, planes && original.uuid]
+    const key = [
+      role ?? "depth",
+      side,
+      visible,
+      seeThrough,
+      depthTest,
+      planes && original.uuid,
+      polygonOffset && `${polygonOffsetFactor}/${polygonOffsetUnits}`,
+    ]
       .map(String)
       .join();
     let material = this.flat.get(key);
@@ -311,10 +391,18 @@ export class TagMask {
       material = createFlatMaterial(role, side);
       material.visible = visible;
       material.depthTest = depthTest;
+      // A sign on a wall, in the same plane: without it, parts of the sign would be in the wall.
+      material.polygonOffset = polygonOffset;
+      material.polygonOffsetFactor = polygonOffsetFactor;
+      material.polygonOffsetUnits = polygonOffsetUnits;
       if (role !== null && seeThrough) {
-        // What is tagged behind tagged glass is still seen, and keeps its line.
+        // What is tagged behind tagged glass is still seen, and keeps its line: both count.
         material.transparent = true;
         material.depthWrite = false;
+        material.blending = CustomBlending;
+        material.blendEquation = MaxEquation;
+        material.blendSrc = OneFactor;
+        material.blendDst = OneFactor;
       }
       this.flat.set(key, material);
     }
@@ -331,11 +419,8 @@ function createFlatMaterial(role: VisualTagRole | null, side: Side): MeshBasicMa
     fog: false,
     toneMapped: false,
     colorWrite: role !== null,
-    // Roles add up where they overlap.
-    blending: role === null ? NormalBlending : CustomBlending,
-    blendEquation: MaxEquation,
-    blendSrc: OneFactor,
-    blendDst: OneFactor,
+    // The nearest object is the one that is seen.
+    blending: NoBlending,
   });
   const index = role === null ? -1 : ROLES.indexOf(role);
   const channels = [0, 1, 2, 3].map((channel) => (channel === index ? "1.0" : "0.0")).join(", ");

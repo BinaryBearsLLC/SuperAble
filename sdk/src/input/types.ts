@@ -121,8 +121,9 @@ export interface HeadTrackingOptions {
 export interface InputModule {
   /**
    * Tells SuperAble the game's actions and their default keys. From then on SuperAble listens
-   * to the keyboard (and the mouse, if an action has a mouse button) and answers `isActive`/`isTriggered`/`getAxis` with the player's remapping,
-   * hold-to-toggle and anti-mashing choices applied. Calling it again replaces the actions.
+   * to the keyboard (and the mouse, if an action has a mouse button) and answers `isActive`,
+   * `isTriggered` and `getAxis` with the player's remapping, hold-to-toggle and anti-mashing
+   * choices applied. Calling it again replaces the actions.
    * A key or button that drives an action does not scroll the page or open the browser's menu.
    */
   defineActions(actions: Readonly<Record<string, ActionDefinition>>): void;
@@ -158,13 +159,17 @@ export interface InputModule {
   setContext(context: string | null): void;
   /**
    * Gives an action new keys, device by device (keyboard and mouse, gamepad, head):
-   * `rebind("jump", ["KeyJ"])` changes the keyboard key and leaves the gamepad button alone; an empty list removes every key. Actions that can
-   * be used at the same time never share a key: the others lose it, and their ids are returned
-   * so the game can tell the player. Actions of different contexts may share one.
+   * `rebind("jump", ["KeyJ"])` changes the keyboard key and leaves the gamepad button alone; an
+   * empty list removes every key. Actions that can be used at the same time never share a key:
+   * the others lose it, and their ids are returned so the game can tell the player. Actions of
+   * different contexts may share one.
    */
   rebind(action: string, keys: ReadonlyArray<string>): ReadonlyArray<string>;
-  /** Puts the default keys back for one action, or for all of them. */
-  resetBindings(action?: string): void;
+  /**
+   * Puts the default keys back for one action, or for all of them. An action the player had given
+   * one of those keys to loses it; the ids of these actions are returned.
+   */
+  resetBindings(action?: string): ReadonlyArray<string>;
   /**
    * Waits for the next key or gamepad input the player presses and resolves with its code, for
    * a "press a key" remapping prompt. The key reaches nothing else. Escape resolves `null`.

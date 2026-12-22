@@ -1,4 +1,4 @@
-import { adjust, CONTROLS, getStops, pressControl } from "./controls.js";
+import { adjust, CONTROLS, getStops, isEnabled, isVisible, pressControl } from "./controls.js";
 import type { DwellState } from "./types.js";
 
 /** Gamepad inputs that work a menu, in the standard layout: D-pad, left stick, bottom button. */
@@ -107,7 +107,8 @@ export class MenuNavigator {
    * what the player saw when they pressed, also if the scan has moved on since.
    */
   public pick(pressedAt: number): void {
-    const control = pressedAt < this.since && this.before ? this.before : this.find();
+    const seen = pressedAt < this.since ? this.before : null;
+    const control = seen && this.isUsable(seen) ? seen : this.find();
     if (!control) {
       return;
     }
@@ -185,11 +186,12 @@ export class MenuNavigator {
     if (current && stops.includes(current)) {
       next = stops.indexOf(current) + by;
     } else {
-      // The focus is on something else in the menu (often the whole dialog, just opened).
-      const focused = this.focused();
-      if (focused && this.root?.contains(focused)) {
+      // The focus is on something else in the menu (often the whole dialog, just opened), or the
+      // control was hidden by its own press: on to what comes after it.
+      const from = this.focused() ?? this.current;
+      if (from && this.root?.contains(from)) {
         const passed = stops.filter(
-          (stop) => stop.compareDocumentPosition(focused) & Node.DOCUMENT_POSITION_FOLLOWING
+          (stop) => stop.compareDocumentPosition(from) & Node.DOCUMENT_POSITION_FOLLOWING
         );
         next = by < 0 ? passed.length - 1 : passed.length;
       }
@@ -200,6 +202,11 @@ export class MenuNavigator {
     if (stop) {
       this.focus(stop);
     }
+  }
+
+  /** Still there, on show and enabled: a press may have replaced one screen with another. */
+  private isUsable(control: HTMLElement): boolean {
+    return (this.root?.contains(control) ?? false) && isEnabled(control) && isVisible(control);
   }
 
   /** The control in use, or null when there is none yet (or it is gone). */
@@ -214,7 +221,7 @@ export class MenuNavigator {
       this.current = focused;
       this.index = Math.max(0, getStops(this.root).indexOf(focused));
     }
-    return this.current?.isConnected && this.root?.contains(this.current) ? this.current : null;
+    return this.current && this.isUsable(this.current) ? this.current : null;
   }
 
   /** What has the keyboard focus now; null when nothing special has. */

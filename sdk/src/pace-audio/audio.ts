@@ -1,6 +1,6 @@
 import type { Object3D } from "three";
 import type { ConfigStore } from "../core/store.js";
-import { cueDirection, worldPosition } from "./direction.js";
+import { cueDirection, upOf, worldPosition } from "./direction.js";
 import type { CueDirection, Point } from "./direction.js";
 import type {
   ActiveCue,
@@ -175,7 +175,7 @@ export class AudioCues implements AudioModule {
 
   private directionOf(position: Point | null): CueDirection | null {
     const { camera, listener } = this.view;
-    return position && cueDirection(camera, position, worldPosition(listener));
+    return position && cueDirection(camera, position, worldPosition(listener), upOf(listener));
   }
 
   private isSameWay(one: Point | null, other: Point | null): boolean {

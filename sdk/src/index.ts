@@ -212,12 +212,12 @@ export class SuperAble {
     this.visualModule.render();
   }
 
-  /** Restores every setting to its default value. */
+  /** Restores every setting to its default value. A paused game stays paused. */
   public resetConfig(): void {
     this.store.reset();
   }
 
-  /** Calls `listener` after every settings change. Returns an unsubscribe function. */
+  /** Calls `listener` after every settings change (not when nothing changed). Returns an unsubscribe function. */
   public subscribe(listener: ConfigListener): () => void {
     return this.store.subscribe(listener);
   }

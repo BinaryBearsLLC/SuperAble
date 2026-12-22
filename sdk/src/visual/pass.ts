@@ -78,7 +78,7 @@ export class SuperAblePass implements VisualPass {
   private spreadTarget: WebGLRenderTarget | null = null;
   /** Stands in for the outlines when no tagged object is on show. */
   private nothingNear: DataTexture | null = null;
-  private readonly cssSize = new Vector2();
+  private readonly gameSize = new Vector2();
   private readonly clearColor = new Color();
 
   private flash = false;
@@ -274,11 +274,14 @@ export class SuperAblePass implements VisualPass {
     viewport: Vector4 | null,
     insets: ReadonlyArray<CanvasArea>
   ): number {
-    // Widths are in CSS pixels; the picture may have more pixels than that, or fewer.
-    renderer.getSize(this.cssSize);
-    const scale = this.cssSize.x > 0 ? width / this.cssSize.x : 1;
-    const line = this.width * scale;
-    const edge = EDGE_WIDTH * scale;
+    // Insets are in the units of the game's own setSize(), often but not always CSS pixels.
+    renderer.getSize(this.gameSize);
+    const scale = this.gameSize.x > 0 ? width / this.gameSize.x : 1;
+    // Widths are in CSS pixels, as the player sees the canvas; the picture may have more or fewer.
+    const shownWidth = renderer.domElement.clientWidth;
+    const lineScale = shownWidth > 0 ? width / shownWidth : scale;
+    const line = this.width * lineScale;
+    const edge = EDGE_WIDTH * lineScale;
     const reach = Math.min(MAX_REACH, Math.ceil(line + edge + 1));
     this.texel.set(1 / width, 1 / height);
     setUniform(this.composite, "uWidth", line);

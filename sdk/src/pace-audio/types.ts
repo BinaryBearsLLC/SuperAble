@@ -48,8 +48,8 @@ export interface ActiveCue {
   /** World-space position of the source, or `null` for a sound without a place. */
   readonly position: { readonly x: number; readonly y: number; readonly z: number } | null;
   /**
-   * Where the sound is compared with where the camera looks, or `null` if it has no place or is
-   * on the player. `angle` is in radians: 0 ahead, +π/2 right, ±π behind, -π/2 left. `word` is
+   * Where the sound is compared with where the camera looks, over the ground (height does not
+   * count), or `null` if it has no place or is on the player. `angle` is in radians: 0 ahead, +π/2 right, ±π behind, -π/2 left. `word` is
    * the same direction in one word, for captions. Measured from the camera, or from the
    * character if the game set `a11y.listener`.
    */

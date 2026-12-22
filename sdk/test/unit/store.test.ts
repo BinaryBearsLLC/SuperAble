@@ -80,6 +80,15 @@ describe("update", () => {
     expect(store.get().input.keyBindings).toEqual({ fire: ["KeyF"] });
   });
 
+  it("a reset from the pause menu leaves the game paused", () => {
+    const store = new ConfigStore();
+    store.update({ paceAudio: { paused: true, gameSpeed: 0.5 } });
+
+    store.reset();
+
+    expect(store.get().paceAudio).toMatchObject({ paused: true, gameSpeed: 1 });
+  });
+
   it("restores every default on reset", () => {
     const store = new ConfigStore();
     store.update({ ui: { uiScale: 1.6 } });
@@ -260,6 +269,26 @@ describe("persistence", () => {
     expect(new ConfigStore().get().ui.readableFont).toBe(true);
   });
 
+  it("remembers that the player chose, also when the value stays the same", () => {
+    new ConfigStore().update({ visual: { reduceMotion: false } });
+
+    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "{}") as {
+      visual: { reduceMotion?: boolean };
+    };
+    expect(saved.visual.reduceMotion).toBe(false);
+  });
+
+  it("a store that was disposed no longer saves over the player's settings", () => {
+    const old = new ConfigStore();
+    old.dispose();
+    new ConfigStore().update({ ui: { uiScale: 1.8 } });
+
+    // A handler left over from before the hot reload.
+    old.update({ paceAudio: { paused: true } });
+
+    expect(new ConfigStore().get().ui.uiScale).toBe(1.8);
+  });
+
   it("starts from defaults when storage is corrupted", () => {
     localStorage.setItem(STORAGE_KEY, "{not json");
 
@@ -268,6 +297,36 @@ describe("persistence", () => {
 });
 
 describe("listeners", () => {
+  it("stay silent when nothing changed, so two stores can follow each other", () => {
+    const store = new ConfigStore();
+    const listener = vi.fn(({ paceAudio }: { paceAudio: { musicVolume: number } }) => {
+      // The game's own store tells SuperAble what it just heard.
+      store.update({ paceAudio: { musicVolume: paceAudio.musicVolume } });
+    });
+    store.subscribe(listener);
+
+    store.update({ paceAudio: { musicVolume: 0.5 } });
+    const snapshot = store.get();
+    store.update({ paceAudio: { musicVolume: 0.5 } });
+
+    expect(listener).toHaveBeenCalledOnce();
+    expect(store.get()).toBe(snapshot);
+  });
+
+  it("the last call has the current settings, also when a listener changed one", () => {
+    const store = new ConfigStore();
+    const seen: boolean[] = [];
+    store.subscribe(() => {
+      // The game cannot draw outlines: it switches the option off again.
+      store.update({ visual: { highContrastOutline: false } });
+    });
+    store.subscribe(({ visual }) => seen.push(visual.highContrastOutline));
+
+    store.togglePreset("lowVision");
+
+    expect(seen).toEqual([false]);
+  });
+
   it("notifies listeners with the new snapshot until unsubscribed", () => {
     const store = new ConfigStore();
     const listener = vi.fn();

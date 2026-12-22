@@ -230,19 +230,26 @@ test.describe("mouse buttons", () => {
   });
 
   test("can be chosen by the player; a button of the prompt still works", async ({ page }) => {
-    const capture = (): Promise<string | null> =>
-      page.evaluate(() => (window as unknown as FixtureWindow).sdk.input.captureKey());
+    type Prompt = FixtureWindow & { answer: Promise<string | null> };
+    // Returns once the prompt is open: a click sent meanwhile could come first.
+    const ask = (): Promise<void> =>
+      page.evaluate(() => {
+        const page = window as unknown as Prompt;
+        page.answer = page.sdk.input.captureKey();
+      });
+    const answer = (): Promise<string | null> =>
+      page.evaluate(() => (window as unknown as Prompt).answer);
 
-    let captured = capture();
+    await ask();
     await page.mouse.click(945, 445);
     expect(await page.evaluate(() => (window as unknown as FixtureWindow).clicks)).toBe(1);
     await page.mouse.click(300, 200, { button: "middle" });
-    expect(await captured).toBe("MouseButton1");
+    expect(await answer()).toBe("MouseButton1");
 
     await page.evaluate(log);
-    captured = capture();
+    await ask();
     await page.mouse.click(300, 200);
-    expect(await captured).toBe("MouseButton0");
+    expect(await answer()).toBe("MouseButton0");
     // The page never sees the click that answered the prompt.
     expect(await page.evaluate(log)).toEqual([]);
 

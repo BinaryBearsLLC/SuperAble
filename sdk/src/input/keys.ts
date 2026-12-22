@@ -72,7 +72,9 @@ export function describeKey(code: string, layout: KeyboardLayout | null): string
   }
   const typed = layout?.get(code);
   if (typed && typed.trim() !== "") {
-    return typed.length === 1 ? typed.toUpperCase() : typed;
+    const upper = typed.toUpperCase();
+    // The German "ß" would become "SS", which is on no key.
+    return typed.length === 1 && upper.length === 1 ? upper : typed;
   }
   const named = NAMES[code];
   if (named) {

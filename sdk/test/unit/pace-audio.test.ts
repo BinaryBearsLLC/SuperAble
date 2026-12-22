@@ -1,4 +1,4 @@
-import { Group, Object3D, PerspectiveCamera } from "three";
+import { Group, Object3D, OrthographicCamera, PerspectiveCamera } from "three";
 import type { Scene, WebGLRenderer } from "three";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { STORAGE_KEY } from "../../src/core/defaults.js";
@@ -132,6 +132,32 @@ describe("cue direction", () => {
     expect(cueDirection(camera, { x: 0, y: 0, z: -5 })?.word).toBe("right");
   });
 
+  it("height does not count: behind stays behind while the player looks at the floor", () => {
+    const camera = new PerspectiveCamera();
+    camera.position.set(2, 1.7, 3);
+    for (const pitch of [-80, -60, -45, -20, 0, 20, 45, 60, 80]) {
+      camera.rotation.x = (pitch * Math.PI) / 180;
+      camera.updateMatrixWorld();
+      expect(cueDirection(camera, { x: 2, y: 0, z: 4 })?.word, `${pitch}°`).toBe("behind");
+      expect(cueDirection(camera, { x: 2, y: 0, z: 2 })?.word, `${pitch}°`).toBe("ahead");
+      expect(cueDirection(camera, { x: 3, y: 0, z: 3 })?.angle).toBeCloseTo(Math.PI / 2);
+    }
+  });
+
+  it("a plane that banks or flies upside down has no ground: the view counts", () => {
+    const camera = new PerspectiveCamera();
+    camera.rotation.z = Math.PI / 3;
+    camera.updateMatrixWorld();
+    // Up the wing: on the right of the screen.
+    expect(cueDirection(camera, { x: 5, y: 8.66, z: 0 })?.angle).toBeCloseTo(Math.PI / 2);
+
+    // Half a loop: the nose points where the tail was.
+    camera.rotation.set((170 * Math.PI) / 180, 0, 0);
+    camera.updateMatrixWorld();
+    expect(cueDirection(camera, { x: 0, y: 0, z: 5 })?.word).toBe("ahead");
+    expect(cueDirection(camera, { x: 0, y: 0, z: -5 })?.word).toBe("behind");
+  });
+
   it("is unknown without a view matrix or for a sound on the camera", () => {
     expect(cueDirection({}, { x: 1, y: 0, z: 0 })).toBeNull();
     expect(cueDirection(new PerspectiveCamera(), { x: 0, y: 3, z: 0 })).toBeNull();
@@ -171,6 +197,46 @@ describe("cue direction from the player's character", () => {
     expect(cueDirection(camera, { x: 3, y: 0, z: 0 }, character)?.angle).toBeCloseTo(Math.PI / 2);
   });
 
+  it.each([0, 8])("north up the screen, with the camera %i behind", (behind) => {
+    const camera = new PerspectiveCamera();
+    camera.up.set(0, 0, -1);
+    camera.position.set(0, 20, behind);
+    camera.lookAt(0, 0, 0);
+    camera.updateMatrixWorld();
+    const angle = (x: number, y: number, z: number): number =>
+      Math.round(((cueDirection(camera, { x, y, z }, character)?.angle ?? NaN) * 180) / Math.PI);
+
+    expect(angle(0, 0, -5)).toBe(0);
+    expect(Math.abs(angle(0, 1, 5))).toBe(180);
+    expect(angle(5, -1, 0)).toBe(90);
+    expect(angle(-5, 0, 0)).toBe(-90);
+    expect(angle(1, 0, -5)).toBe(11);
+  });
+
+  it("a world where z is up, also when only the camera says so", () => {
+    const camera = new PerspectiveCamera();
+    camera.up.set(0, 0, 1);
+    // Behind the character, who walks along -y.
+    camera.position.set(0, 8, 3);
+    camera.lookAt(0, 0, 0);
+    camera.updateMatrixWorld();
+
+    expect(cueDirection(camera, { x: 0, y: -5, z: 0 }, character)?.word).toBe("ahead");
+    expect(cueDirection(camera, { x: 0, y: 5, z: 0 }, character)?.word).toBe("behind");
+    expect(cueDirection(camera, { x: -5, y: 0, z: 1 }, character)?.word).toBe("right");
+  });
+
+  it("a 2D game in the xy plane: ahead is up the screen", () => {
+    const camera = new OrthographicCamera(-8, 8, 5, -5);
+    camera.position.z = 10;
+    camera.updateMatrixWorld();
+
+    expect(cueDirection(camera, { x: 0, y: 4, z: 0 }, character)?.word).toBe("ahead");
+    expect(cueDirection(camera, { x: 0, y: -4, z: 0 }, character)?.word).toBe("behind");
+    expect(cueDirection(camera, { x: 1, y: 5, z: 0.1 }, character)?.word).toBe("ahead");
+    expect(cueDirection(camera, { x: 4, y: 0, z: 0 }, character)?.angle).toBeCloseTo(Math.PI / 2);
+  });
+
   it("a 2D game seen from the side, whose camera looks along the ground", () => {
     const camera = cameraAt(0, 0, 10);
     expect(cueDirection(camera, { x: 4, y: 0, z: 0 }, character)?.word).toBe("right");
@@ -180,7 +246,7 @@ describe("cue direction from the player's character", () => {
   it("follows a11y.listener wherever it stands in the scene", () => {
     const a11y = createSdk(cameraAt(0, 8, 8));
     a11y.togglePreset("noAudio");
-    a11y.audio.emitCue({ ...beep, position: { x: 5, y: 0, z: 0 } });
+    a11y.audio.emitCue({ ...beep, position: { x: 3, y: 0, z: 0 } });
     const player = new Object3D();
     const level = new Group().add(player);
     level.position.x = 10;

@@ -314,7 +314,130 @@ describe("gamepad", () => {
   });
 });
 
+describe("mouse buttons", () => {
+  const SHOOTER: Record<string, ActionDefinition> = {
+    shoot: { label: "Shoot", defaultKeys: ["MouseButton0"] },
+    aim: { label: "Aim", defaultKeys: ["MouseButton2"] },
+    melee: { label: "Melee", defaultKeys: ["MouseButton3"] },
+  };
+
+  function mouse(type: string, buttons: number, button = -1, target: Element = canvas): MouseEvent {
+    const event = new MouseEvent(type, {
+      buttons,
+      button,
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+    });
+    target.dispatchEvent(event);
+    return event;
+  }
+
+  it("the browser's menu and page back stay away, also after a shot meanwhile", () => {
+    createSdk(SHOOTER);
+
+    // Hold right, click left, let go of right: Windows opens the menu on the release.
+    mouse("pointerdown", 2, 2);
+    mouse("pointermove", 3, 0);
+    mouse("pointermove", 2, 0);
+    mouse("pointerup", 0, 2);
+    expect(mouse("contextmenu", 0, 2).defaultPrevented).toBe(true);
+
+    mouse("pointerdown", 8, 3);
+    mouse("pointermove", 9, 0);
+    mouse("pointermove", 1, 3);
+    expect(mouse("mouseup", 1, 3).defaultPrevented).toBe(true);
+  });
+
+  it("stay held under a locked pointer, whatever the movements say about buttons", () => {
+    const { input } = createSdk(SHOOTER);
+    Object.defineProperty(document, "pointerLockElement", { configurable: true, value: canvas });
+
+    mouse("pointerdown", 1, 0);
+    // What automated browsers send while the pointer is locked.
+    mouse("pointermove", 0);
+    expect(input.isActive("shoot")).toBe(true);
+    // A second button, then the release of the first.
+    mouse("pointermove", 3, 2);
+    mouse("pointermove", 2, 0);
+    expect([input.isActive("shoot"), input.isActive("aim")]).toEqual([false, true]);
+
+    Reflect.deleteProperty(document, "pointerLockElement");
+    mouse("pointermove", 0);
+    expect(input.isActive("aim")).toBe(false);
+  });
+
+  it("a click that answers the 'press a key' prompt costs no later click", async () => {
+    const { input } = createSdk(SHOOTER);
+    const button = document.body.appendChild(document.createElement("button"));
+    const captured = input.captureKey();
+
+    // The prompt goes away at once, so the browser sends no click for this press.
+    mouse("pointerdown", 1, 0);
+    expect(await captured).toBe("MouseButton0");
+    mouse("pointerup", 0, 0);
+    wait();
+
+    expect(mouse("click", 0, 0, button).defaultPrevented).toBe(false);
+  });
+});
+
+describe("what happens while an HTML menu is open", () => {
+  it("the stick and the D-pad work the menu, not the player", () => {
+    const { input } = createSdk();
+    const pad = plugGamepad();
+    setAxis(pad, 1, -1);
+    expect(input.getAxis("move")).toBe(1);
+
+    input.setMenu(document.body);
+    expect([input.getAxis("move"), input.isActive("forward")]).toEqual([0, false]);
+    setAxis(pad, 1, 1);
+    expect(input.getAxis("move")).toBe(0);
+
+    // The game goes on with the stick where it is; that is not a press.
+    input.setMenu(null);
+    expect([input.getAxis("move"), input.isActive("back")]).toEqual([-1, true]);
+    expect(input.isTriggered("back")).toBe(false);
+  });
+
+  it("the switch does nothing else, also for an axis", () => {
+    const a11y = createSdk({
+      gas: { label: "Gas", defaultKeys: ["GamepadButton0"], axis: { name: "gas", value: 1 } },
+      horn: { label: "Horn", defaultKeys: ["KeyH"] },
+    });
+    a11y.updateConfig({ input: { oneSwitchEnabled: true } });
+    const pad = plugGamepad();
+    a11y.input.getOnScreenActions();
+    wait(1500);
+    a11y.input.getOnScreenActions();
+
+    setButton(pad, 0, true);
+
+    expect(a11y.input.isTriggered("horn")).toBe(true);
+    expect(a11y.input.getAxis("gas")).toBe(0);
+  });
+});
+
 describe("contexts", () => {
+  it("a button pressed while the game was not reading is no new press afterwards", () => {
+    const { input } = createSdk();
+    const pad = plugGamepad();
+    input.isActive("jump");
+
+    // A cutscene: the game does not ask for input.
+    input.setEnabled(false);
+    setButton(pad, 0, true);
+    wait(1000);
+    input.setEnabled(true);
+    expect([input.isTriggered("jump"), input.isActive("jump")]).toEqual([false, true]);
+
+    setButton(pad, 0, false);
+    input.isActive("jump");
+    pad.buttons[0] = { pressed: true, value: 1 };
+    input.setContext("game");
+    expect(input.isTriggered("jump")).toBe(false);
+  });
+
   it("only the actions of the current context work", () => {
     const { input } = createSdk();
     const pad = plugGamepad();

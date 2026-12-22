@@ -222,6 +222,8 @@ export class ConfigStore {
   private readonly warned = new Set<string>();
   /** The player has not chosen `reduceMotion` in the game: it follows the system. */
   private followsSystem = true;
+  /** Settings changed from now on are not saved: they would overwrite those of the next store. */
+  private disposed = false;
 
   constructor(storageKey: string = STORAGE_KEY) {
     this.storageKey = storageKey;
@@ -279,7 +281,10 @@ export class ConfigStore {
 
   public reset(): void {
     this.followsSystem = true;
-    this.commit(createDefaultConfig(), {});
+    const next = createDefaultConfig();
+    // A pause is not a preference: a reset from the pause menu must not start the game behind it.
+    next.paceAudio.paused = this.config.paceAudio.paused;
+    this.commit(next, {});
   }
 
   public subscribe(listener: ConfigListener): () => void {
@@ -296,6 +301,10 @@ export class ConfigStore {
   public notify(): void {
     const snapshot = this.config;
     for (const listener of [...this.listeners]) {
+      if (this.config !== snapshot) {
+        // A listener changed a setting: everyone has been told the newer settings by now.
+        return;
+      }
       try {
         listener(snapshot);
       } catch (error) {
@@ -306,6 +315,7 @@ export class ConfigStore {
   }
 
   public dispose(): void {
+    this.disposed = true;
     this.reducedMotion?.removeEventListener("change", this.onSystemChange);
     this.listeners.clear();
   }
@@ -347,10 +357,15 @@ export class ConfigStore {
 
   private commit(next: A11yConfig, backups: DeepReadonly<PresetBackups>): void {
     this.followSystem(next);
-    this.config = deepFreeze(next);
+    const isSame = JSON.stringify(next) === JSON.stringify(this.config);
+    if (!isSame) {
+      this.config = deepFreeze(next);
+    }
     this.backups = deepFreeze(structuredClone(backups) as PresetBackups);
     this.saveToStorage();
-    this.notify();
+    if (!isSame) {
+      this.notify();
+    }
   }
 
   private loadFromStorage(): { config: A11yConfig; backups: PresetBackups } {
@@ -390,7 +405,7 @@ export class ConfigStore {
   }
 
   private saveToStorage(): void {
-    if (typeof window === "undefined" || !("localStorage" in window)) {
+    if (this.disposed || typeof window === "undefined" || !("localStorage" in window)) {
       return;
     }
     try {

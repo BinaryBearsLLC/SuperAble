@@ -1,6 +1,6 @@
 import type { ConfigStore } from "../core/store.js";
 import type { A11yConfig, DeepReadonly } from "../core/types.js";
-import { BUTTONS, CONTROLS, FIELDS, isTextField } from "./controls.js";
+import { BUTTONS, CONTROLS, FIELDS, isOwnKey, isTextField } from "./controls.js";
 import {
   getGamepads,
   isGamepadCode,
@@ -43,7 +43,7 @@ const TAP_MS = 150;
 const POLL_EVERY_MS = 1;
 /** While waiting for a new key, gamepads are checked this often (ms). */
 const CAPTURE_POLL_MS = 50;
-/** Keys that scroll the page (or open the browser's search bar) unless the game says no. */
+/** Keys that scroll the page, move the focus or open the search bar unless the game says no. */
 const PAGE_KEYS: ReadonlySet<string> = new Set([
   "Space",
   "ArrowUp",
@@ -56,6 +56,7 @@ const PAGE_KEYS: ReadonlySet<string> = new Set([
   "End",
   "Slash",
   "Quote",
+  "Tab",
 ]);
 const MOUSE_EVENTS = ["pointerdown", "pointermove", "pointerup", "pointercancel"] as const;
 /** What the browser does with the other mouse buttons: its menu, scrolling, page back. */
@@ -179,8 +180,8 @@ export class InputAdapter implements InputModule {
   /** Listening to the mouse, and which of its buttons are down. */
   private mouse = false;
   private readonly mouseDown = new Set<string>();
-  /** The mouse button whose press SuperAble used: the browser must not act on it too. */
-  private usedButton: string | null = null;
+  /** Mouse buttons whose last press SuperAble used: the browser must not act on them too. */
+  private readonly usedButtons = new Set<string>();
   /** The left button ended a `captureKey`: its click must not reach the page. */
   private swallowClick = false;
 
@@ -293,6 +294,8 @@ export class InputAdapter implements InputModule {
     this.onScreen = null;
     this.restartScan();
     this.releaseAll();
+    // Nobody may have read the gamepads meanwhile: what is down by now is not a new press.
+    this.poll(true, true);
     this.holdAgain();
   }
 
@@ -308,6 +311,7 @@ export class InputAdapter implements InputModule {
     this.cancelCapture();
     // What was switched on belongs to the part of the game the player just left.
     this.release();
+    this.poll(true, true);
     this.holdAgain();
   }
 
@@ -315,10 +319,10 @@ export class InputAdapter implements InputModule {
    * A key that is still down goes on being held (walking on after a pause), for the actions it
    * drives now. It is not a new press.
    */
-  private holdAgain(): void {
+  private holdAgain(isWanted: (code: string) => boolean = () => true): void {
     const time = now();
     for (const code of [...this.down, ...this.padPressed]) {
-      if (!this.spent.has(code)) {
+      if (!this.spent.has(code) && !this.menu.takes(code) && isWanted(code)) {
         this.hold(code, time);
       }
     }
@@ -362,30 +366,52 @@ export class InputAdapter implements InputModule {
         ...all.filter((key) => deviceOf(key) !== "keyboard"),
       ],
     };
-    const losers: string[] = [];
+    const losers = this.takeFromOthers(state, () => wanted);
+    this.store.update({ input: { keyBindings: { ...patch, ...losers } } });
+    return Object.keys(losers);
+  }
+
+  public resetBindings(action?: string): ReadonlyArray<string> {
+    if (action === undefined) {
+      const all = Object.keys(this.config.input.keyBindings);
+      this.store.update({
+        input: { keyBindings: Object.fromEntries(all.map((id) => [id, undefined])) },
+      });
+      return [];
+    }
+    const state = this.find(action);
+    // Its keys come back from the actions the player gave them to. Two actions that share a key
+    // by default go on sharing it: the game wants that.
+    const losers = state
+      ? this.takeFromOthers(state, (other) =>
+          state.defaultKeys.filter((key) => !other.defaultKeys.includes(key))
+        )
+      : {};
+    this.store.update({ input: { keyBindings: { ...losers, [action]: undefined } } });
+    return Object.keys(losers);
+  }
+
+  /**
+   * The keys left to the actions that lose some to `state`. The same key may serve two actions
+   * that never work at the same time (menu and game).
+   */
+  private takeFromOthers(
+    state: ActionState,
+    getKeys: (other: ActionState) => ReadonlyArray<string>
+  ): Record<string, string[]> {
+    const losers: Record<string, string[]> = {};
     for (const other of this.actions.values()) {
-      // The same key may serve two actions that never work at the same time (menu and game).
       if (other === state || !this.overlaps(state, other)) {
         continue;
       }
+      const taken = getKeys(other);
       const current = this.keysOf(other);
-      const kept = current.filter((key) => !wanted.includes(key));
+      const kept = current.filter((key) => !taken.includes(key));
       if (kept.length !== current.length) {
-        patch[other.id] = kept;
-        losers.push(other.id);
+        losers[other.id] = kept;
       }
     }
-    this.store.update({ input: { keyBindings: patch } });
     return losers;
-  }
-
-  public resetBindings(action?: string): void {
-    const ids = action === undefined ? Object.keys(this.config.input.keyBindings) : [action];
-    const patch: Record<string, undefined> = {};
-    for (const id of ids) {
-      patch[id] = undefined;
-    }
-    this.store.update({ input: { keyBindings: patch } });
   }
 
   public captureKey(): Promise<string | null> {
@@ -464,11 +490,20 @@ export class InputAdapter implements InputModule {
   }
 
   public setMenu(menu: Element | null): void {
+    const wasOpen = this.menu.isOpen();
     this.menu.open(menu);
     this.onScreen = null;
     this.restartScan();
     if (menu) {
       this.listen();
+      // The gamepad inputs that work the menu let go of the game.
+      for (const state of this.actions.values()) {
+        for (const code of [...state.held].filter((held) => this.menu.takes(held))) {
+          state.held.delete(code);
+        }
+      }
+    } else if (wasOpen) {
+      this.holdAgain((code) => isGamepadCode(code));
     }
   }
 
@@ -665,7 +700,8 @@ export class InputAdapter implements InputModule {
     let amount = 0;
     for (const key of this.keysOf(state)) {
       const pushed = this.padValues.get(key);
-      if (toggles && !isAnalog(key)) {
+      const isElsewhere = this.menu.takes(key) || this.spent.has(key) || this.isSwitch(key);
+      if (isElsewhere || (toggles && !isAnalog(key))) {
         continue;
       }
       if (pushed !== undefined) {
@@ -996,6 +1032,9 @@ export class InputAdapter implements InputModule {
   }
 
   private readonly onKeyDown = (event: KeyboardEvent): void => {
+    if (isOwnKey(event)) {
+      return;
+    }
     if (this.capture) {
       if (event.code === "") {
         return;
@@ -1026,7 +1065,9 @@ export class InputAdapter implements InputModule {
       return;
     }
     const hasModifier = event.ctrlKey || event.altKey || event.metaKey;
-    if (PAGE_KEYS.has(event.code) && !hasModifier && this.drives(event.code)) {
+    // In an open menu, Tab is how a keyboard player gets from control to control.
+    const isForMenu = event.code === "Tab" && this.menu.isOpen();
+    if (PAGE_KEYS.has(event.code) && !hasModifier && !isForMenu && this.drives(event.code)) {
       event.preventDefault();
     }
     if (!event.repeat) {
@@ -1035,6 +1076,9 @@ export class InputAdapter implements InputModule {
   };
 
   private readonly onKeyUp = (event: KeyboardEvent): void => {
+    if (isOwnKey(event)) {
+      return;
+    }
     if (this.swallowKeyUp !== null && event.code === this.swallowKeyUp) {
       this.swallowKeyUp = null;
       event.preventDefault();
@@ -1042,6 +1086,12 @@ export class InputAdapter implements InputModule {
     }
     // Always processed, whatever has focus, so no key ever stays stuck down.
     this.keyUp(event.code);
+    if (event.code === "MetaLeft" || event.code === "MetaRight") {
+      // macOS does not say when a key is let go while Cmd is down.
+      for (const code of [...this.down].filter((key) => !isMouseCode(key))) {
+        this.keyUp(code);
+      }
+    }
   };
 
   /** The game gave the mouse buttons to SuperAble: at least one action has one by default. */
@@ -1060,6 +1110,7 @@ export class InputAdapter implements InputModule {
     }
     this.mouse = on;
     this.mouseDown.clear();
+    this.usedButtons.clear();
     for (const type of MOUSE_EVENTS) {
       if (on) {
         window.addEventListener(type, this.onMouse, true);
@@ -1084,17 +1135,32 @@ export class InputAdapter implements InputModule {
     if (event.pointerType === "touch") {
       return;
     }
+    if (event.type === "pointermove" && event.button === -1 && document.pointerLockElement) {
+      // With the pointer locked every release arrives, and the movements of automated browsers
+      // (Playwright and the like) say that no button is down.
+      return;
+    }
     const down = readMouseButtons(event.buttons);
     for (const code of [...this.mouseDown]) {
       if (!down.includes(code)) {
         this.mouseDown.delete(code);
         this.keyUp(code);
+        if (code === "MouseButton0" && this.swallowClick) {
+          // The click comes right after the release, or not at all: the prompt may be gone.
+          setTimeout(() => {
+            this.swallowClick = false;
+          }, 0);
+        }
       }
     }
     for (const code of down) {
       if (!this.mouseDown.has(code)) {
         this.mouseDown.add(code);
-        this.usedButton = this.pressMouse(code, event) ? code : null;
+        if (this.pressMouse(code, event)) {
+          this.usedButtons.add(code);
+        } else {
+          this.usedButtons.delete(code);
+        }
       }
     }
   };
@@ -1141,7 +1207,7 @@ export class InputAdapter implements InputModule {
     }
     const code = event.type === "contextmenu" ? "MouseButton2" : `MouseButton${event.button}`;
     // The left button gives the page its focus: that stays.
-    if (code === this.usedButton && code !== "MouseButton0") {
+    if (this.usedButtons.has(code) && code !== "MouseButton0") {
       event.preventDefault();
     }
   };

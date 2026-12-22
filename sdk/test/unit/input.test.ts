@@ -122,6 +122,16 @@ describe("actions", () => {
     expect(input.isActive("forward")).toBe(false);
   });
 
+  it("let go of the keys that macOS says nothing about while Cmd is down", () => {
+    const { input } = createSdk();
+    press("KeyW");
+    press("MetaLeft");
+    // The player lets go of W now: macOS sends no keyup for it.
+    release("MetaLeft");
+
+    expect(input.getAxis("move")).toBe(0);
+  });
+
   it("trigger once per press, not on key repeat", () => {
     const { input } = createSdk();
 
@@ -284,6 +294,23 @@ describe("remapping", () => {
     expect(input.getActions().find((a) => a.id === "sprint")?.keys).toEqual(["ShiftLeft"]);
   });
 
+  it("a key that goes back to its action leaves the one the player had given it to", () => {
+    const { input } = createSdk({
+      ...ACTIONS,
+      glide: { label: "Glide", defaultKeys: ["Space"] },
+    });
+    input.rebind("jump", ["KeyE"]);
+
+    expect(input.resetBindings("push")).toEqual(["jump"]);
+    press("KeyE");
+    expect([input.isActive("push"), input.isActive("jump")]).toEqual([true, false]);
+
+    // Jump and glide share a key because the game wants it.
+    expect(input.resetBindings("jump")).toEqual([]);
+    press("Space");
+    expect([input.isActive("jump"), input.isActive("glide")]).toEqual([true, true]);
+  });
+
   it("captures the next key for a 'press a key' prompt, away from the game and the page", async () => {
     const { input } = createSdk();
     const seen = vi.fn();
@@ -368,6 +395,19 @@ describe("remapping", () => {
     expect(press("Space").defaultPrevented).toBe(false);
   });
 
+  it("Tab moves the focus, unless an action has it; in an open menu it always does", () => {
+    const { input } = createSdk({ ...ACTIONS, map: { label: "Map", defaultKeys: ["Tab"] } });
+
+    expect(press("Tab").defaultPrevented).toBe(true);
+    release("Tab");
+    input.setMenu(document.body);
+    expect(press("Tab").defaultPrevented).toBe(false);
+    input.setMenu(null);
+    release("Tab");
+    input.rebind("map", ["KeyM"]);
+    expect(press("Tab").defaultPrevented).toBe(false);
+  });
+
   it("tells the developer about key names that do not exist", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const { input } = createSdk();
@@ -394,7 +434,14 @@ describe("remapping", () => {
   });
 
   it("uses the player's keyboard layout for key names, and tells the settings screen", async () => {
-    const getLayoutMap = vi.fn(() => Promise.resolve(new Map([["KeyW", "z"]])));
+    const getLayoutMap = vi.fn(() =>
+      Promise.resolve(
+        new Map([
+          ["KeyW", "z"],
+          ["Minus", "ß"],
+        ])
+      )
+    );
     vi.stubGlobal("navigator", { keyboard: { getLayoutMap } });
     const a11y = createSdk(null);
     const listener = vi.fn();
@@ -406,6 +453,7 @@ describe("remapping", () => {
     });
 
     expect(a11y.input.getKeyLabel("KeyW")).toBe("Z");
+    expect(a11y.input.getKeyLabel("Minus")).toBe("ß");
     vi.unstubAllGlobals();
   });
 });

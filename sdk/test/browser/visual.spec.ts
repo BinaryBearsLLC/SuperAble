@@ -130,6 +130,70 @@ const FIXTURE = `<!doctype html>
           scene.add(wall);
           return wall;
         },
+        /** A grey square in front of the middle that the player sees through or past. */
+        addOpening: (kind) => {
+          const front = window.addPlane({ w: 6, h: 6, z: 3 });
+          front.frustumCulled = false;
+          if (kind === "hashed holes") {
+            const alphaMap = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
+            alphaMap.needsUpdate = true;
+            front.material = new THREE.MeshBasicMaterial({ alphaMap, alphaHash: true });
+          } else if (kind === "a class of materials") {
+            class Moved extends THREE.MeshBasicMaterial {
+              onBeforeCompile(shader) {
+                shader.vertexShader = shader.vertexShader.replace(
+                  "#include <begin_vertex>",
+                  "vec3 transformed = position + vec3(100.0, 0.0, 0.0);"
+                );
+              }
+            }
+            front.material = new Moved();
+          } else {
+            // Glass, on a mesh whose list of materials has a cut-out grille too.
+            front.geometry.clearGroups();
+            front.geometry.addGroup(0, 6, 0);
+            front.material = [
+              new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.2 }),
+              new THREE.MeshBasicMaterial({ alphaTest: 0.5 }),
+            ];
+          }
+        },
+        /** A lamp lit through a value the game added to Three.js's shader (pixel 260, 90). */
+        addLamp: (keeps) => {
+          const lamp = window.addPlane({ w: 3, h: 3, x: 5 });
+          let kept;
+          lamp.material.onBeforeCompile = (shader) => {
+            shader.uniforms.uGlow = { value: 0 };
+            shader.fragmentShader =
+              "uniform float uGlow;" +
+              shader.fragmentShader.replace(
+                "#include <dithering_fragment>",
+                "gl_FragColor = vec4(uGlow, 0.0, 0.0, 1.0);"
+              );
+            if (keeps === "the last value") kept = shader.uniforms.uGlow;
+            else if (keeps === "the first shader") kept ??= shader.uniforms.uGlow;
+          };
+          return (value) => {
+            kept.value = value;
+          };
+        },
+        /** A button in the plane of a wall seen at an angle, kept visible by polygonOffset. */
+        addWallButton: () => {
+          sdk.camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 100);
+          sdk.camera.position.z = 10;
+          const wall = window.addPlane({ w: 9, h: 7 });
+          wall.rotation.set(0.3, 0.6, 0.2);
+          const offset = { polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 };
+          const button = window.addPlane({ w: 3, h: 3, x: 0.37, y: 0.21, grey: 0, parent: wall, ...offset });
+          const count = () => {
+            let black = 0;
+            for (let y = 0; y < 180; y += 4) {
+              for (let x = 0; x < 320; x += 4) black += Math.max(...window.pixel(x, y)) < 3 ? 1 : 0;
+            }
+            return black;
+          };
+          return { button, count };
+        },
         /** Average brightness (linear) of the pixels of one row, from x1 to x2. */
         rowMean: (y, x1, x2) => {
           let sum = 0;
@@ -241,6 +305,7 @@ interface FixtureObject {
 
 interface FixtureWindow {
   clock: number;
+  revision: number;
   sdk: {
     camera: unknown;
     render: () => void;
@@ -271,7 +336,8 @@ interface FixtureWindow {
     toneMapping: number;
     toneMappingExposure: number;
     localClippingEnabled: boolean;
-    setSize: (width: number, height: number) => void;
+    domElement: HTMLCanvasElement;
+    setSize: (width: number, height: number, updateStyle?: boolean) => void;
     setViewport: (x: number, y: number, width: number, height: number) => void;
     setScissor: (x: number, y: number, width: number, height: number) => void;
     setScissorTest: (on: boolean) => void;
@@ -296,6 +362,9 @@ interface FixtureWindow {
   addGroup: () => FixtureObject;
   addInstance: () => FixtureObject;
   addShaderWall: () => FixtureObject;
+  addOpening: (kind: string) => void;
+  addLamp: (keeps: string) => (value: number) => void;
+  addWallButton: () => { button: FixtureObject; count: () => number };
   createCamera: (x: number) => unknown;
   readState: () => Record<string, unknown>;
   pixel: (x: number, y: number) => Bytes;
@@ -347,6 +416,8 @@ test.beforeEach(async ({ page }) => {
     if (text.includes("GPU stall due to ReadPixels")) return;
     // Three.js before r153 has no output pass file: the fixture then does without.
     if (text.includes("status of 404")) return;
+    // Firefox has a warning of its own for the test that loses the graphics card.
+    if (text.includes("WebGL context was lost")) return;
     if (message.type() === "error" || message.type() === "warning") problems.push(text);
   });
   await openGame(page);
@@ -892,6 +963,101 @@ test.describe("outlines around tagged objects", () => {
     expectColor(lines.doubleSided, shown([0.2, 0.2, 0.2]));
     expectColor(lines.backFacing, VERMILLION);
     expect(lines.shader).toEqual([128, 128, 128]);
+  });
+
+  for (const kind of ["glass of a list", "hashed holes", "a class of materials"]) {
+    test(`what is seen through or past an object keeps its line: ${kind}`, async ({ page }) => {
+      const isOld = await page.evaluate(() => game().revision < 154);
+      test.skip(isOld && kind === "hashed holes", "alphaHash is newer than this Three.js");
+      await page.evaluate((opening) => {
+        game().addOpening(opening);
+        game().sdk.visual.tag(game().square, "enemy");
+      }, kind);
+
+      expectColor((await leftEdge(page)).line!, VERMILLION);
+    });
+  }
+
+  test("something solid in front hides the line of an enemy, also when it is tagged", async ({
+    page,
+  }) => {
+    const lines = await page.evaluate(() => {
+      const { addPlane, addSquare, pixel, scene, sdk, square } = game();
+      sdk.visual.tag(square, "enemy");
+      // A closed door the player can open.
+      const door = addPlane({ w: 6, h: 6, z: 3 });
+      sdk.visual.tag(door, "interactive");
+      sdk.render();
+      const enemyFirst = pixel(118, 90);
+      scene.remove(square);
+      sdk.visual.tag(addSquare(), "enemy");
+      sdk.render();
+      return { enemyFirst, doorFirst: pixel(118, 90) };
+    });
+
+    expectColor(lines.enemyFirst, shown([0.2, 0.2, 0.2]));
+    expectColor(lines.doorFirst, shown([0.2, 0.2, 0.2]));
+  });
+
+  test("copies of a model share a material: only the tagged one has a line", async ({ page }) => {
+    const lines = await page.evaluate(() => {
+      const { addPlane, pixel, scene, sdk, square } = game();
+      scene.remove(square);
+      const friend = addPlane({ w: 2, h: 2, x: 5, alphaTest: 0.5 });
+      const enemy = addPlane({ w: 4, h: 4 });
+      enemy.material = friend.material;
+      sdk.visual.tag(enemy, "enemy");
+      sdk.render();
+      return { enemy: pixel(118, 90), friend: pixel(238, 90) };
+    });
+
+    expectColor(lines.enemy, VERMILLION);
+    expectColor(lines.friend, shown(BACKGROUND));
+  });
+
+  for (const keeps of ["the last value", "the first shader"]) {
+    test(`values the game added to a shader stay as they are; it keeps ${keeps}`, async ({
+      page,
+    }) => {
+      const lamp = await page.evaluate((kept) => {
+        const { addLamp, pixel, sdk, square } = game();
+        const light = addLamp(kept);
+        sdk.visual.tag(square, "enemy");
+        const read = (): number => {
+          sdk.render();
+          sdk.render();
+          return pixel(260, 90)[0];
+        };
+        sdk.updateConfig({ visual: { highContrastOutline: false } });
+        read();
+        light(1);
+        const before = read();
+        sdk.updateConfig({ visual: { highContrastOutline: true } });
+        const outlined = read();
+        light(0);
+        const off = read();
+        light(1);
+        sdk.updateConfig({ visual: { highContrastOutline: false } });
+        return { before, outlined, off, after: read() };
+      }, keeps);
+
+      expect(lamp).toEqual({ before: 255, outlined: 255, off: 0, after: 255 });
+    });
+  }
+
+  test("a button in the plane of a wall has its line around it, not across", async ({ page }) => {
+    const pixels = await page.evaluate(() => {
+      const { button, count } = game().addWallButton();
+      game().sdk.render();
+      const plain = count();
+      game().sdk.visual.tag(button, "interactive");
+      game().sdk.render();
+      return { plain, outlined: count() };
+    });
+
+    expect(pixels.plain).toBeGreaterThan(80);
+    // Black is the button and, around the line, its dark edge: never less than the button.
+    expect(pixels.outlined).toBeGreaterThanOrEqual(pixels.plain);
   });
 
   test("the line goes around what the player sees of an object, not around hidden helpers", async ({
@@ -1441,6 +1607,25 @@ test("works on an antialiased high-density canvas, and after the game resizes it
   expectColor(result.before.far, half);
   expectColor(result.after.line, [213, 94, 0]);
   expectColor(result.after.far, half);
+});
+
+test("the line is as wide when the game counts in pixels of the screen", async ({ page }) => {
+  const width = await page.evaluate(() => {
+    const { addSquare, renderer, readRow, sdk } = game();
+    // The Three.js manual's way for dense screens: setSize() with twice as many pixels.
+    renderer.setSize(640, 360, false);
+    renderer.domElement.style.width = "320px";
+    renderer.domElement.style.height = "180px";
+    sdk.visual.tag(addSquare(), "enemy");
+    sdk.updateConfig({ visual: { highContrastOutline: true } });
+    sdk.render();
+    return readRow(180)
+      .slice(200, 240)
+      .filter((red) => red === 213).length;
+  });
+
+  // The default width: 3 CSS pixels.
+  expect(width).toBe(6);
 });
 
 test("the picture stays sharp when the pixel ratio does not divide the canvas evenly", async ({

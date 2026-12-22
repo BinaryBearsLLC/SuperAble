@@ -391,6 +391,8 @@ for (const action of a11y.input.getActions()) {
 }
 ```
 
+A "Default keys" button calls `resetBindings()`, or `resetBindings(action)` for one row: it returns the actions that lose a key to it, like `rebind()`.
+
 The player's switch is picked in the same way: `updateConfig({ input: { switchKeys: [key] } })`. Call `cancelCapture()` when the screen closes while it waits for a key, and offer a "Cancel" button: not every player has an Escape key. Head-tracking: show the `status` of `getHeadTracking()`, its `stream` as a small mirrored preview, and a button that calls `calibrateHead()`.
 
 ## 9. Check it

@@ -63,6 +63,7 @@ interface FixtureWindow {
   sdk: {
     updateConfig(patch: unknown): void;
     input: {
+      defineActions(actions: unknown): void;
       setMenu(menu: Element | null): void;
       setEnabled(enabled: boolean): void;
       isTriggered(action: string): boolean;
@@ -115,7 +116,63 @@ test.beforeEach(async ({ page }) => {
   await page.waitForFunction(() => "sdk" in window);
 });
 
+/** Two screens in one menu element: pressing the button of the first shows the second. */
+const openTwoScreens = (page: Page): Promise<void> =>
+  page.evaluate(() => {
+    document.body.insertAdjacentHTML(
+      "beforeend",
+      `<div id="root">
+        <div id="title"><button id="play">Play</button><button id="erase">New game</button></div>
+        <div id="sure" hidden><button id="yes">Yes</button><button id="no">No</button></div>
+      </div>`
+    );
+    document.getElementById("erase")!.addEventListener("click", () => {
+      document.getElementById("title")!.hidden = true;
+      document.getElementById("sure")!.hidden = false;
+    });
+    window.sdk.input.setMenu(document.getElementById("root"));
+  });
+
+/** Counts the arrow keys that reach a control of the game's own making. */
+const addTabs = (page: Page): Promise<void> =>
+  page.evaluate(() => {
+    document.body.insertAdjacentHTML(
+      "beforeend",
+      `<div id="tabs"><button role="tab" id="tab" aria-selected="true">Sound</button></div>`
+    );
+    document.getElementById("tab")!.addEventListener("keydown", (event) => {
+      window.log.push(`key:${event.key}`);
+    });
+    window.sdk.input.setMenu(document.getElementById("tabs"));
+  });
+
 test.describe("with a gamepad", () => {
+  test("a button hidden by its own press is not pressed again", async ({ page }) => {
+    await openTwoScreens(page);
+    await page.locator("#erase").focus();
+    await tap(page, "press");
+    expect(await log(page)).toEqual(["click:erase"]);
+
+    await tap(page, "press");
+    await reaches(page, "yes");
+    expect(await log(page)).toEqual([]);
+    await tap(page, "press");
+    expect(await log(page)).toEqual(["click:yes"]);
+  });
+
+  test("the arrow keys sent to a custom control are not keys of the player", async ({ page }) => {
+    await page.evaluate(() => {
+      window.sdk.input.defineActions({ dash: { label: "Dash", defaultKeys: ["ArrowRight"] } });
+    });
+    await addTabs(page);
+    await page.locator("#tab").focus();
+
+    await tap(page, "right");
+
+    expect(await log(page)).toEqual(["key:ArrowRight"]);
+    expect(await page.evaluate(() => window.sdk.input.isTriggered("dash"))).toBe(false);
+  });
+
   test("the D-pad visits the controls in order, as the Tab key does", async ({ page }) => {
     // Without a menu, the buttons are the game's.
     await tap(page, "down");
@@ -225,6 +282,32 @@ test.describe("with a gamepad", () => {
 });
 
 test.describe("with one switch", () => {
+  test("a button hidden by its own press is no longer lit", async ({ page }) => {
+    await page.evaluate(() => {
+      window.sdk.updateConfig({ input: { oneSwitchEnabled: true, oneSwitchIntervalMs: 1000 } });
+    });
+    await openTwoScreens(page);
+    await reaches(page, "erase");
+    await page.keyboard.press("Space");
+    await reaches(page, "yes");
+
+    expect(await page.evaluate(() => window.sdk.input.getMenuScan()?.target.id)).toBe("yes");
+    await page.keyboard.press("Space");
+    expect(await log(page)).toEqual(["click:erase", "click:yes"]);
+  });
+
+  test("an arrow key as the switch works a custom control once per press", async ({ page }) => {
+    await page.evaluate(() => {
+      window.sdk.updateConfig({ input: { oneSwitchEnabled: true, switchKeys: ["ArrowRight"] } });
+    });
+    await addTabs(page);
+    await reaches(page, "tab");
+
+    await page.keyboard.press("ArrowRight");
+
+    expect(await log(page)).toEqual(["key:ArrowRight"]);
+  });
+
   test.beforeEach(async ({ page }) => {
     await page.evaluate(() => {
       window.sdk.updateConfig({ input: { oneSwitchEnabled: true, oneSwitchIntervalMs: 500 } });
@@ -334,7 +417,8 @@ test.describe("with an eye-gaze pointer", () => {
     const box = (await page.locator("#volume").boundingBox())!;
     const y = box.y + box.height / 2;
     await page.mouse.move(box.x + box.width / 2, y);
-    await expect(page.locator("#volume")).toHaveValue("0.5");
+    // Browsers place the pointer up to a pixel apart.
+    await expect(page.locator("#volume")).toHaveValue(/^0\.(49|5|51)$/);
 
     await page.mouse.move(box.x + 1, y);
     await expect(page.locator("#volume")).toHaveValue("0");

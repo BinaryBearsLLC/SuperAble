@@ -20,6 +20,7 @@ interface CameraLike {
 }
 interface ObjectLike {
   matrixWorld?: { elements: ArrayLike<number> } | undefined;
+  up?: Point | undefined;
 }
 
 /** World position of a Three.js object, as of the last frame drawn; null if it is not one. */
@@ -28,61 +29,120 @@ export function worldPosition(object: unknown): Point | null {
   return e && e.length >= 16 ? { x: e[12]!, y: e[13]!, z: e[14]! } : null;
 }
 
+/** Which way is up for a Three.js object (`Object3D.up`). */
+export function upOf(object: unknown): Point | undefined {
+  return (object as ObjectLike | null)?.up;
+}
+
+/** A direction or offset, as [x, y, z]. */
+type Vector = readonly [number, number, number];
+
+const Y_UP: Point = { x: 0, y: 1, z: 0 };
+
+function dot(a: Vector, b: Vector): number {
+  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+
+function cross(a: Vector, b: Vector): Vector {
+  return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+}
+
+/** The same direction with length 1; "up the y axis" for what has no direction. */
+function toUnit({ x, y, z }: Point): Vector {
+  const length = Math.hypot(x, y, z);
+  return length > 0 ? [x / length, y / length, z / length] : [0, 1, 0];
+}
+
 /**
  * Direction of a world-space point as the player sees it, or `null` when there is none: no view
  * matrix, or a point on the listener itself. Three.js refreshes `matrixWorldInverse` in
  * `renderer.render()`; before the first render it is the identity (camera at the origin looking
  * down -z).
  *
- * Without a `listener` the player is the camera (first person): the direction is the one in its
- * view. With one (the character of a third-person or top-down game), it is measured from the
- * character over the ground, turned like the camera: "ahead" is up the screen, "right" is right
- * on the screen, however steeply the camera looks down.
+ * It is measured over the ground, turned like the camera, so that height does not count: an
+ * enemy behind stays behind while the player looks at the floor. Without a `listener` the player
+ * is the camera (first person). With one (the character of a third-person or top-down game), it
+ * is measured from the character: "ahead" is up the screen, "right" is right on the screen,
+ * however steeply the camera looks down.
  */
 export function cueDirection(
   camera: unknown,
   position: Point,
-  listener: Point | null = null
+  listener: Point | null = null,
+  listenerUp: Point = Y_UP
 ): CueDirection | null {
   const view = camera as CameraLike | null;
   const e = view?.matrixWorldInverse?.elements;
   if (!e || e.length < 16) {
     return null;
   }
-  return (
-    (listener && alongGround(e, view?.up, position, listener)) ?? inView(e, position, listener)
-  );
-}
+  // The axes of the screen in the world: the rows of the (column-major) view matrix.
+  const right: Vector = [e[0]!, e[4]!, e[8]!];
+  const top: Vector = [e[1]!, e[5]!, e[9]!];
+  const forward: Vector = [-e[2]!, -e[6]!, -e[10]!];
+  const { x, y, z } = position;
+  // From the camera, the offset comes out of the whole view matrix; from a character, of its place.
+  const offset: Vector = listener
+    ? [x - listener.x, y - listener.y, z - listener.z]
+    : fromCamera(right, top, forward, e, position);
 
-function inView(e: ArrayLike<number>, { x, y, z }: Point, from: Point | null): CueDirection | null {
-  // View space (column-major matrix): +x is right, -z is straight ahead.
-  const toView = (point: Point, row: number): number =>
-    e[row]! * point.x + e[row + 4]! * point.y + e[row + 8]! * point.z;
-  const point = { x: x - (from?.x ?? 0), y: y - (from?.y ?? 0), z: z - (from?.z ?? 0) };
-  const offset = from ? 0 : 1;
-  return toDirection(toView(point, 0) + offset * e[12]!, -toView(point, 2) - offset * e[14]!);
-}
-
-function alongGround(
-  e: ArrayLike<number>,
-  cameraUp: Point | undefined,
-  position: Point,
-  from: Point
-): CueDirection | null {
-  const { x: ux, y: uy, z: uz } = cameraUp ?? { x: 0, y: 1, z: 0 };
-  const up = Math.hypot(ux, uy, uz);
-  // The camera's right, without what points up or down; ahead is at a right angle to both.
-  const along = (e[0]! * ux + e[4]! * uy + e[8]! * uz) / (up * up);
-  const [rx, ry, rz] = [e[0]! - along * ux, e[4]! - along * uy, e[8]! - along * uz];
-  const right = Math.hypot(rx, ry, rz);
-  if (!(up > 0) || !(right > 0.1)) {
-    return null;
+  const cameraUp = toUnit(view?.up ?? Y_UP);
+  const up = listener ? groundUp(cameraUp, toUnit(listenerUp), forward) : cameraUp;
+  const tilt = dot(right, up);
+  const inView = (): CueDirection | null => toDirection(dot(offset, right), dot(offset, forward));
+  if (!listener && (Math.abs(tilt) > LEANING || dot(top, up) < -1e-6)) {
+    // Banking or upside down (a plane, a spaceship): there is no ground, only the view.
+    return inView();
   }
-  const [fx, fy, fz] = [uy * rz - uz * ry, uz * rx - ux * rz, ux * ry - uy * rx];
-  const [dx, dy, dz] = [position.x - from.x, position.y - from.y, position.z - from.z];
-  return toDirection(
-    (dx * rx + dy * ry + dz * rz) / right,
-    (dx * fx + dy * fy + dz * fz) / (right * up)
+  if (listener && isOnScreenPlane(offset, up, forward)) {
+    return toDirection(dot(offset, right), dot(offset, top));
+  }
+  // The camera's right, without what points up or down; ahead is at a right angle to both.
+  const along: Vector = [right[0] - tilt * up[0], right[1] - tilt * up[1], right[2] - tilt * up[2]];
+  const length = Math.hypot(...along);
+  if (length < 0.1) {
+    return inView();
+  }
+  return toDirection(dot(offset, along) / length, dot(offset, cross(up, along)) / length);
+}
+
+/** A camera that leans over to a side by more than this (the sine of the angle) is banking. */
+const LEANING = 0.2;
+
+function fromCamera(
+  right: Vector,
+  top: Vector,
+  forward: Vector,
+  e: ArrayLike<number>,
+  { x, y, z }: Point
+): Vector {
+  const place: Vector = [x, y, z];
+  const seen = [
+    dot(place, right) + e[12]!,
+    dot(place, top) + e[13]!,
+    dot(place, forward) - e[14]!,
+  ] as const;
+  const back = (axis: 0 | 1 | 2): number =>
+    seen[0] * right[axis] + seen[1] * top[axis] + seen[2] * forward[axis];
+  return [back(0), back(1), back(2)];
+}
+
+/**
+ * Which way is up in the world. The camera says it, except in a game seen from above whose
+ * camera was told that north is up (`camera.up.set(0, 0, -1)`): there the character knows. A
+ * camera whose up is +z means a world where z is up, as the rest of Three.js takes it.
+ */
+function groundUp(cameraUp: Vector, listenerUp: Vector, forward: Vector): Vector {
+  const isNorth = Math.abs(dot(cameraUp, listenerUp)) < 0.1 && cameraUp[2] < 0.9;
+  const looksDown = dot(forward, listenerUp) < -0.5;
+  return isNorth && looksDown ? listenerUp : cameraUp;
+}
+
+/** A 2D game: the camera looks straight at the plane in which everything is. */
+function isOnScreenPlane(offset: Vector, up: Vector, forward: Vector): boolean {
+  return (
+    Math.abs(dot(forward, up)) < 0.05 &&
+    Math.abs(dot(offset, forward)) < 0.05 * Math.hypot(...offset)
   );
 }
 

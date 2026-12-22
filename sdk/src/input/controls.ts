@@ -44,7 +44,7 @@ export function isEnabled(control: Element): boolean {
   return !control.matches(":disabled") && !control.closest('[aria-disabled="true"], [inert]');
 }
 
-function isVisible(control: HTMLElement): boolean {
+export function isVisible(control: HTMLElement): boolean {
   return typeof control.checkVisibility === "function"
     ? control.checkVisibility({ checkVisibilityCSS: true })
     : control.getClientRects().length > 0;
@@ -132,11 +132,21 @@ function nextIndex(index: number, direction: 1 | -1, count: number, startOver: b
   return startOver ? (next + count) % count : index;
 }
 
+/** Key presses made here, for the control and not for the game. */
+const ownKeys = new WeakSet<Event>();
+
+export function isOwnKey(event: Event): boolean {
+  return ownKeys.has(event);
+}
+
 /** A key press for a custom control, which answers it as it does for a keyboard player. */
 function sendKey(control: HTMLElement, key: string): void {
   const init = { key, code: key, bubbles: true, cancelable: true, composed: true };
-  control.dispatchEvent(new KeyboardEvent("keydown", init));
-  control.dispatchEvent(new KeyboardEvent("keyup", init));
+  for (const type of ["keydown", "keyup"]) {
+    const event = new KeyboardEvent(type, init);
+    ownKeys.add(event);
+    control.dispatchEvent(event);
+  }
 }
 
 /**
