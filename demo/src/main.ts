@@ -192,6 +192,20 @@ enemy.castShadow = true;
 enemy.position.set(0, 0.8, -10);
 scene.add(enemy);
 
+// --- Green exit gate on the green floor (intentionally low contrast) ---
+const exitGate = new THREE.Mesh(
+  new THREE.TorusGeometry(1.6, 0.2, 12, 40),
+  new THREE.MeshStandardMaterial({ color: 0x4a8a4a, roughness: 0.8 })
+);
+exitGate.castShadow = true;
+exitGate.position.set(8, 1.8, -14);
+scene.add(exitGate);
+
+// SuperAble integration: the game tells SuperAble what matters in the scene. With the player's
+// outlines setting on, these get a line around them, in a colour per role.
+a11y.visual.tag(enemy, "enemy");
+a11y.visual.tag(exitGate, "goal");
+
 // --- Player State (the controls are the actions defined above; Pointer Lock mouse look) ---
 const EYE_HEIGHT = 1.7;
 const WALK_SPEED = 5.5;
@@ -255,7 +269,6 @@ window.addEventListener("keydown", (event) => {
   }
 });
 
-const flashOverlayEl = document.getElementById("flash-overlay");
 const sprintHudEl = document.getElementById("hud-sprint");
 const pushHudEl = document.getElementById("hud-push");
 const pushFillEl = document.getElementById("push-fill");
@@ -429,6 +442,29 @@ let gameTime = 0;
 /** The flash and the beeps fire on their own timers (the demo panel can turn this off). */
 let autoEvents = true;
 
+// The flash is part of the 3D picture, as an explosion or lightning is in a real game: a white
+// plane right in front of the camera. SuperAble's flash limiter works on what the game draws
+// with WebGL, so it could not soften an HTML element on top of the canvas.
+const flashPlane = new THREE.Mesh(
+  new THREE.PlaneGeometry(4, 4),
+  new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+    transparent: true,
+    opacity: 0,
+    depthTest: false,
+    depthWrite: false,
+    fog: false,
+    toneMapped: false,
+  })
+);
+flashPlane.position.z = -0.5;
+flashPlane.renderOrder = 999;
+flashPlane.frustumCulled = false;
+flashPlane.visible = false;
+camera.add(flashPlane);
+// The camera's children are drawn only when the camera is in the scene.
+scene.add(camera);
+
 function flashNow(): void {
   flashRemaining = FLASH_DURATION;
   shakeRemaining = SHAKE_DURATION;
@@ -538,25 +574,23 @@ function animate(timestamp?: number): void {
   }
 
   // Effects fade in real time, so pausing never freezes a flash or a shake on screen.
-  if (flashRemaining > 0) {
-    flashRemaining = Math.max(0, flashRemaining - rawDelta);
-    const flashOpacity = (flashRemaining / FLASH_DURATION) * 0.9;
-    if (flashOverlayEl) {
-      flashOverlayEl.style.opacity = flashOpacity.toFixed(3);
-    }
-  } else if (flashOverlayEl && flashOverlayEl.style.opacity !== "0") {
-    flashOverlayEl.style.opacity = "0";
-  }
+  flashRemaining = Math.max(0, flashRemaining - rawDelta);
+  flashPlane.material.opacity = (flashRemaining / FLASH_DURATION) * 0.9;
+  flashPlane.visible = flashPlane.material.opacity > 0;
 
   let shakeX = 0;
   let shakeY = 0;
   let shakeRoll = 0;
   if (shakeRemaining > 0) {
     shakeRemaining = Math.max(0, shakeRemaining - rawDelta);
-    const intensity = (shakeRemaining / SHAKE_DURATION) * 0.35;
-    shakeX = (Math.random() - 0.5) * 2 * intensity;
-    shakeY = (Math.random() - 0.5) * 2 * intensity;
-    shakeRoll = (Math.random() - 0.5) * 2 * intensity * 0.25;
+    // SuperAble integration: no camera shake for players who asked for less motion, in the
+    // game's settings or in their operating system.
+    if (!a11y.visual.shouldReduceMotion()) {
+      const intensity = (shakeRemaining / SHAKE_DURATION) * 0.35;
+      shakeX = (Math.random() - 0.5) * 2 * intensity;
+      shakeY = (Math.random() - 0.5) * 2 * intensity;
+      shakeRoll = (Math.random() - 0.5) * 2 * intensity * 0.25;
+    }
   }
 
   // Periodic directional Web Audio beep (every 4 seconds)
@@ -570,7 +604,9 @@ function animate(timestamp?: number): void {
   camera.position.set(playerPosition.x + shakeX, playerPosition.y + shakeY, playerPosition.z);
   camera.rotation.set(pitch, yaw, shakeRoll);
 
-  renderer.render(scene, camera);
+  // SuperAble integration: draws the frame with the player's visual settings. While they are
+  // all off, it is the same as renderer.render(scene, camera).
+  a11y.render();
   // SuperAble integration: draw the active sound cues, after the camera has moved.
   drawCues();
   drawAssist();

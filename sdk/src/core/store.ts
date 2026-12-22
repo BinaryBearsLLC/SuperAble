@@ -276,7 +276,9 @@ export class ConfigStore {
         }
       }
     }
-    this.commit(sanitizeConfig(settings, config), backups);
+    // Values restored from a saved backup are checked like any others.
+    const checked = sanitizeConfig(config, createDefaultConfig());
+    this.commit(sanitizeConfig(settings, checked), backups);
   }
 
   public togglePreset(presetId: PresetId, force?: boolean): void {

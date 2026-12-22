@@ -83,13 +83,13 @@ describe("settings API", () => {
     expect(listener).toHaveBeenCalledTimes(3);
   });
 
-  it("lists the presets a menu should offer, with their availability", () => {
+  it("lists the presets a menu should offer, all of them available", () => {
     const presets = createSdk().getPresets();
 
     expect(presets.map(({ id, available }) => [id, available])).toEqual([
       ["oneHand", true],
       ["lowVision", true],
-      ["photosensitivity", false],
+      ["photosensitivity", true],
       ["noAudio", true],
     ]);
     expect(presets.every((preset) => preset.label && preset.description)).toBe(true);

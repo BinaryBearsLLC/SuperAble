@@ -106,16 +106,6 @@ kbd {
 
 /* --- In-game layers --- */
 
-#flash-overlay {
-  position: fixed;
-  inset: 0;
-  background: #ffffff;
-  opacity: 0;
-  pointer-events: none;
-  /* Above the panel, so "Flash now" shows the real problem. */
-  z-index: 40;
-}
-
 #crosshair {
   position: fixed;
   top: 50%;
@@ -805,6 +795,38 @@ body.gaze-mode .reset-buttons {
   font-size: 1.25rem;
   font-weight: 600;
   white-space: nowrap;
+}
+
+/* Outline colours: part of the "Outlines" row above it, so no line between the two. */
+.switch-field:has(+ .outline-legend) {
+  border-bottom: 0;
+}
+
+.outline-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+  list-style: none;
+  font-size: 1.25rem;
+}
+
+.outline-legend li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* The dark frame keeps a pale colour visible on the panel; the name is always next to it. */
+.outline-swatch {
+  flex: none;
+  width: 1.5rem;
+  height: 1.5rem;
+  border: 2px solid var(--ink);
+  border-radius: 4px;
+  /* The game's picture keeps its colours in a forced-colours theme, so the swatch does too. */
+  forced-color-adjust: none;
 }
 
 .choices {

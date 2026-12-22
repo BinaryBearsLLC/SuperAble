@@ -52,7 +52,7 @@ const release = (code: string, target?: EventTarget): KeyboardEvent => key("keyu
 beforeEach(() => {
   localStorage.clear();
   document.body.innerHTML = "";
-  vi.useFakeTimers({ toFake: ["performance"] });
+  vi.useFakeTimers({ toFake: ["performance", "requestAnimationFrame", "cancelAnimationFrame"] });
 });
 
 afterEach(() => {
@@ -142,6 +142,29 @@ describe("actions", () => {
     vi.advanceTimersByTime(600);
 
     expect(input.isTriggered("jump")).toBe(false);
+  });
+
+  it("keep a press through a slow frame of the game", () => {
+    const { input } = createSdk();
+    press("Space");
+
+    // One frame that takes 1.5 seconds: no other frame can run meanwhile.
+    vi.spyOn(performance, "now").mockReturnValue(performance.now() + 1500);
+
+    expect(input.isTriggered("jump")).toBe(true);
+    expect(input.isTriggered("jump")).toBe(false);
+  });
+
+  it("run nothing per frame unless a press waits to be read", () => {
+    const { input } = createSdk();
+    press("Space");
+    input.isTriggered("jump");
+    vi.advanceTimersByTime(100);
+    const frames = vi.spyOn(globalThis, "requestAnimationFrame");
+
+    vi.advanceTimersByTime(1000);
+
+    expect(frames).not.toHaveBeenCalled();
   });
 
   it("combine into an axis", () => {

@@ -84,13 +84,16 @@ No new accessibility features: make what exists reliable and easy to integrate.
 
 ## Milestone 4 — VisualPass for Three.js (`sdk/src/visual`)
 
-- [ ] Works both standalone via `a11y.render()` and modularly via `a11y.visual.getPasses()` for existing `EffectComposer` pipelines.
-- [ ] Colorblind post-processing shaders (`protanopia`, `deuteranopia`, `tritanopia`).
-- [ ] Brightness & contrast sliders.
-- [ ] Anti-Flash luminance clamp (`<3Hz` photosensitivity safety).
-- [ ] `reduceMotion` (honors OS `prefers-reduced-motion`, exposes `shouldReduceMotion()`, disables camera shake).
-- [ ] High-Contrast Outlines on meshes tagged via `a11y.visual.tag(object3D, 'enemy' | 'interactive' | 'goal')`.
-- [ ] Make the _Photosensitivity_ preset available, and add contrast and outlines to the _Low vision_ description.
+- [x] Works standalone via `a11y.render()`, after any frame the game drew in its own way via `a11y.visual.applyToCanvas()`, and modularly via `a11y.visual.getPasses()` for existing `EffectComposer` pipelines: one pass shaped like a Three.js `Pass`, on the finished picture. While every visual setting is off it is disabled, and `a11y.render()` is the game's own `renderer.render()` call.
+- [x] Colorblind post-processing (`protanopia`, `deuteranopia`, `tritanopia`): moves the colour differences the player cannot see to where they can see them (daltonization); greys stay as they are.
+- [x] Brightness & contrast (0.5 to 1.5).
+- [x] Anti-Flash: a flash limiter per screen region (16 × 9), for brightness and for saturated red. A rise after a fall costs budget, so the average of a region cannot flash more than three times a second (WCAG 2.3.1); rises have a speed limit, so a single flash is milder; steady pixels, moving objects and getting darker are left alone.
+- [x] `reduceMotion` (starts on with OS `prefers-reduced-motion`; `shouldReduceMotion()` also follows the system setting while the game runs; the demo skips its camera shake).
+- [x] High-Contrast Outlines on objects tagged via `a11y.visual.tag(object3D, 'enemy' | 'interactive' | 'goal')`: a line in the role's colour with a contrasting edge, hidden behind solid objects. Colours (colour-blind-safe defaults) and width (2 to 8 px) are the game's choice (`setOutlineStyle`).
+- [x] The game can switch scene and camera (`a11y.scene`, `a11y.camera`): drawing, outlines and sound directions follow.
+- [x] The _Photosensitivity_ preset is available, and the _Low vision_ description includes contrast and outlines.
+- [x] Demo: draws through `a11y.render()`, its flash is part of the 3D picture, the enemy and the exit gate are tagged, the camera shake follows `shouldReduceMotion()`, and its settings have a "Picture" group with a legend of the outline colours.
+- _Tested:_ unit tests for the maths (colour filter, flash limiter against strobes of 4 to 30 Hz, edge contrast); pixel tests on a real WebGL canvas in Chromium (software rendering) with Three.js r188 and r150, standalone and with an `EffectComposer`, including tone mapping, very bright light, partial flashes, moving objects, nested tags and lost graphics memory; tried by hand with the `postprocessing` library (6.39); the demo's flash, shake, filter and outlines measured on its own pixels. Not yet tested on physical graphics cards of different makers, in Firefox, with a flash analysis tool (PEAT, Harding), or by players with colour blindness or photosensitivity.
 - _Targets:_ colorblindness, low vision, photosensitive epilepsy, vestibular migraine / motion sickness.
 
 ---

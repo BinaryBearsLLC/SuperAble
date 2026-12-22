@@ -76,13 +76,13 @@ export interface A11yInputConfig {
 export interface A11yVisualConfig {
   /** Post-processing color vision deficiency filter. */
   colorblindMode: ColorblindMode;
-  /** Brightness adjustment multiplier (0.5 to 1.5, default 1.0). */
+  /** Brightness (0.5 to 1.5, default 1.0): below 1 dims everything, above 1 lifts dark areas. */
   brightness: number;
-  /** Contrast adjustment multiplier (0.5 to 1.5, default 1.0). */
+  /** Contrast (0.5 to 1.5, default 1.0), around middle grey. */
   contrast: number;
-  /** Render high-contrast outlines around tagged scene objects. */
+  /** Outlines around the objects the game tagged with `visual.tag()`. */
   highContrastOutline: boolean;
-  /** Clamp rapid full-screen luminance spikes (<3Hz photosensitivity safety). */
+  /** Limit how often and how fast areas of the screen get brighter (photosensitivity). */
   antiFlashEnabled: boolean;
   /** Reduce or disable camera shake and high-motion visual effects. */
   reduceMotion: boolean;

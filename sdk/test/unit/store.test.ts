@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { STORAGE_KEY, applyPresetChange, createDefaultConfig } from "../../src/core/defaults.js";
+import { STORAGE_KEY } from "../../src/core/defaults.js";
 import { ConfigStore } from "../../src/core/store.js";
 
 beforeEach(() => {
@@ -141,36 +141,31 @@ describe("presets", () => {
     expect(store.get().input).toEqual(before);
   });
 
-  it("never turns on a preset the SDK cannot deliver yet", () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  it("photosensitivity limits flashes, calms motion and lowers brightness", () => {
     const store = new ConfigStore();
-    const listener = vi.fn();
-    store.subscribe(listener);
+    store.update({ visual: { reduceMotion: false } });
 
     store.togglePreset("photosensitivity");
-    store.togglePreset("photosensitivity", true);
-    store.update({ presets: { photosensitivity: true }, ui: { uiScale: 1.25 } });
 
-    expect(store.get().presets.photosensitivity).toBe(false);
+    expect(store.get().presets.photosensitivity).toBe(true);
+    expect(store.get().visual.antiFlashEnabled).toBe(true);
+    expect(store.get().visual.reduceMotion).toBe(true);
+    expect(store.get().visual.brightness).toBe(0.9);
+
+    store.togglePreset("photosensitivity");
+
     expect(store.get().visual.antiFlashEnabled).toBe(false);
-    expect(store.get().ui.uiScale).toBe(1.25);
-    expect(listener).toHaveBeenCalledOnce();
-    expect(warn).toHaveBeenCalledTimes(3);
-    warn.mockRestore();
+    expect(store.get().visual.reduceMotion).toBe(false);
+    expect(store.get().visual.brightness).toBe(1);
   });
 
-  it("turns off a not-yet-available preset saved by an older version", () => {
-    const saved = applyPresetChange(createDefaultConfig(), {}, "photosensitivity", true);
-    localStorage.setItem(
-      STORAGE_KEY,
-      JSON.stringify({ ...saved.config, _presetBackups: saved.backups })
-    );
-
+  it("photosensitivity never makes a picture the player dimmed brighter", () => {
     const store = new ConfigStore();
+    store.update({ visual: { brightness: 0.6 } });
 
-    expect(store.get().presets.photosensitivity).toBe(false);
-    expect(store.get().visual.antiFlashEnabled).toBe(false);
-    expect(store.get().visual.brightness).toBe(1);
+    store.togglePreset("photosensitivity");
+
+    expect(store.get().visual.brightness).toBe(0.6);
   });
 
   it("applies the full preset through update({ presets })", () => {
@@ -190,6 +185,35 @@ describe("presets", () => {
 
     expect(store.get().ui.readableFont).toBe(true);
     expect(store.get().ui.uiScale).toBe(1.25);
+  });
+
+  it("checks what a saved backup holds, whichever way the preset is turned off", () => {
+    const entry = (key: string, before: unknown, applied: unknown): object => ({
+      path: ["visual", key],
+      before,
+      applied,
+    });
+    const saved = JSON.stringify({
+      presets: { photosensitivity: true },
+      visual: { brightness: 0.9, antiFlashEnabled: true },
+      _presetBackups: {
+        photosensitivity: [entry("brightness", 99, 0.9), entry("antiFlashEnabled", "yes", true)],
+      },
+    });
+
+    for (const turnOff of [
+      (store: ConfigStore) => {
+        store.update({ presets: { photosensitivity: false } });
+      },
+      (store: ConfigStore) => {
+        store.togglePreset("photosensitivity", false);
+      },
+    ]) {
+      localStorage.setItem(STORAGE_KEY, saved);
+      const store = new ConfigStore();
+      turnOff(store);
+      expect(store.get().visual).toMatchObject({ brightness: 1.5, antiFlashEnabled: false });
+    }
   });
 
   it("does nothing when toggled to its current state", () => {

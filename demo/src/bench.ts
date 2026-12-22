@@ -73,6 +73,22 @@ a11y.audio.emitCue({
 gain.gain.value =
   0.25 * a11y.audio.getGain("sfx");
 
+// Picture: tell SuperAble what your
+// objects are, for the outlines.
+a11y.visual.tag(enemy, "enemy");
+
+// Shake the camera only when the player
+// has not asked for less motion.
+if (!a11y.visual.shouldReduceMotion()) {
+  shakeCamera();
+}
+
+// Draw the frame with this, in place of
+// renderer.render(scene, camera): colour
+// filter, brightness, contrast, flash
+// limiter and outlines.
+a11y.render();
+
 // Every frame, after rendering: draw the
 // cues your way (this demo: cue-view.ts).
 for (const cue of a11y.audio.getCues()) {
@@ -114,14 +130,14 @@ function make<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
-/** One problem: what it is, who it hurts, its fix and (when shipped) its live state and code. */
+/** One problem: what it is, who it hurts, its fix with its live state, how to try it, its code. */
 function renderProblem(
   problem: Problem,
   actions: BenchActions,
   a11y: SuperAble
 ): {
   item: HTMLLIElement;
-  sync?: (config: DeepReadonly<A11yConfig>) => void;
+  sync: (config: DeepReadonly<A11yConfig>) => void;
 } {
   const item = make("li", "problem");
   const head = make("div", "problem-head");
@@ -146,28 +162,19 @@ function renderProblem(
   item.append(head, make("p", "problem-impact", problem.impact));
 
   const fix = make("p", "problem-fix");
-  fix.append(make("span", "problem-fix-label", "Fix "), problem.fix);
-  item.appendChild(fix);
-
-  if (!problem.ready) {
-    fix.appendChild(make("span", "tag", `Milestone ${problem.milestone}`));
-    return { item };
-  }
-
-  const { ready } = problem;
   const state = make("span", "state");
-  fix.appendChild(state);
-  const howTo = make("p", "problem-howto", ready.howTo);
+  fix.append(make("span", "problem-fix-label", "Fix "), problem.fix, state);
+  const howTo = make("p", "problem-howto", problem.howTo);
   const code = make("details", "snippet");
   const pre = make("pre", "code");
-  pre.appendChild(make("code", "", ready.code));
+  pre.appendChild(make("code", "", problem.code));
   code.append(make("summary", "", "Code in this game"), pre);
-  item.append(howTo, code);
+  item.append(fix, howTo, code);
 
   return {
     item,
     sync: (config) => {
-      const on = ready.isOn(config, a11y);
+      const on = problem.isOn(config, a11y);
       item.classList.toggle("is-fixed", on);
       state.textContent = on ? "On" : "Off";
       state.classList.toggle("is-on", on);
@@ -180,15 +187,12 @@ function renderProblems(
   actions: BenchActions,
   a11y: SuperAble
 ): Array<(config: DeepReadonly<A11yConfig>) => void> {
-  const syncs: Array<(config: DeepReadonly<A11yConfig>) => void> = [];
-  for (const problem of PROBLEMS) {
+  const list = byId("ready-list");
+  return PROBLEMS.map((problem) => {
     const { item, sync } = renderProblem(problem, actions, a11y);
-    byId(problem.ready ? "ready-list" : "planned-list").appendChild(item);
-    if (sync) {
-      syncs.push(sync);
-    }
-  }
-  return syncs;
+    list.appendChild(item);
+    return sync;
+  });
 }
 
 /** Accessible tabs (arrow keys, Home, End); returns a function that selects a tab by id. */

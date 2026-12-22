@@ -55,6 +55,7 @@
     "@types/three": "^0.187.0",
     "happy-dom": "^21.0.4",
     "three": "^0.188.0",
+    "three-oldest": "npm:three@^0.150.0",
     "tsup": "^8.4.0",
     "typescript": "^5.7.3",
     "vitest": "^5.1.2"

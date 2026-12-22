@@ -4,7 +4,7 @@
 
 - **100% Client-Side & Zero Cost:** Pure TypeScript running entirely in the browser — no servers, no cloud APIs, no tracking.
 - **Framework-Agnostic:** Works with plain Three.js, Vite, React Three Fiber, Vue, Svelte, or custom engines (`three` is a `peerDependency`).
-- **Zero Side Effects:** Headless (no UI of its own: your game draws menus, captions and radar in its own style), composable post-processing passes (`a11y.render()` or `a11y.visual.getPasses()`), and strictly lazy-loaded optional webcam tracking (0 bytes when off).
+- **Zero Side Effects:** Headless (no UI of its own: your game draws menus, captions and radar in its own style), composable post-processing (`a11y.render()`, `a11y.visual.applyToCanvas()` or `a11y.visual.getPasses()`), and strictly lazy-loaded optional webcam tracking (0 bytes when off).
 
 ---
 
@@ -35,7 +35,7 @@ const a11y = new SuperAble({ renderer, scene, camera });
 console.log(a11y.version); // "0.1.0-alpha"
 ```
 
-See [`docs/SPEC.md`](./docs/SPEC.md) for the complete target API (`input`, `visual`, `pace`, `audio`, `render()`, `dispose()`) being built across Milestones 1–5.
+See [`docs/SPEC.md`](./docs/SPEC.md) for the complete API (`input`, `visual`, `pace`, `audio`, `render()`, `dispose()`).
 
 ---
 

@@ -1,6 +1,5 @@
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import { expect, test } from "@playwright/test";
+import { IMPORT_MAP, serveFixture } from "./fixture.js";
 
 /**
  * Real-browser checks of the input module on a fixture "game" page: eye-gaze mode with a real
@@ -8,11 +7,9 @@ import { expect, test } from "@playwright/test";
  * browser's own `navigator.getGamepads`.
  */
 
-const SDK_BUNDLE = fileURLToPath(new URL("../../dist/index.js", import.meta.url));
-const ORIGIN = "http://superable.test";
-
 const FIXTURE = `<!doctype html>
 <html>
+  <head>${IMPORT_MAP}</head>
   <body style="margin: 0">
     <canvas id="game" style="display: block; width: 1000px; height: 500px"></canvas>
     <button id="fire" style="position: fixed; left: 900px; top: 400px; width: 90px; height: 90px">
@@ -67,13 +64,7 @@ type FixtureWindow = Window & {
 };
 
 test.beforeEach(async ({ page }) => {
-  await page.route(`${ORIGIN}/**`, (route) => {
-    const { pathname } = new URL(route.request().url());
-    return pathname === "/superable.js"
-      ? route.fulfill({ contentType: "text/javascript", body: readFileSync(SDK_BUNDLE) })
-      : route.fulfill({ contentType: "text/html", body: FIXTURE });
-  });
-  await page.goto(`${ORIGIN}/`);
+  await serveFixture(page, FIXTURE);
   await page.waitForFunction(() => "sdk" in window);
 });
 

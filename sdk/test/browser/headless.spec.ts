@@ -1,6 +1,5 @@
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import { expect, test } from "@playwright/test";
+import { IMPORT_MAP, serveFixture } from "./fixture.js";
 
 /**
  * Real-browser checks of the built bundle on a fixture "game" page: SuperAble draws nothing
@@ -8,11 +7,9 @@ import { expect, test } from "@playwright/test";
  * data the game can draw. The fixture camera stands at the origin looking down -z.
  */
 
-const SDK_BUNDLE = fileURLToPath(new URL("../../dist/index.js", import.meta.url));
-const ORIGIN = "http://superable.test";
-
 const FIXTURE = `<!doctype html>
 <html>
+  <head>${IMPORT_MAP}</head>
   <body>
     <canvas id="game"></canvas>
     <script type="module">
@@ -40,13 +37,7 @@ interface FixtureSdk {
 type FixtureWindow = Window & { sdk: FixtureSdk; pageBefore: string };
 
 test.beforeEach(async ({ page }) => {
-  await page.route(`${ORIGIN}/**`, (route) => {
-    const { pathname } = new URL(route.request().url());
-    return pathname === "/superable.js"
-      ? route.fulfill({ contentType: "text/javascript", body: readFileSync(SDK_BUNDLE) })
-      : route.fulfill({ contentType: "text/html", body: FIXTURE });
-  });
-  await page.goto(`${ORIGIN}/`);
+  await serveFixture(page, FIXTURE);
   await page.waitForFunction(() => "sdk" in window);
 });
 

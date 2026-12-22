@@ -1,10 +1,12 @@
 import type {
   A11yConfig,
   ActionInfo,
+  ColorblindMode,
   DeepPartial,
   DeepReadonly,
   HeadTrackingState,
   SuperAble,
+  VisualTagRole,
 } from "superable";
 
 /**
@@ -23,6 +25,28 @@ const DEAD_ZONES = [0, 0.15, 0.3, 0.45, 0.6];
 const SENSITIVITIES = [0.5, 0.75, 1, 1.5, 2];
 const SCAN_TIMES_MS = [3000, 2000, 1200, 800, 500];
 const DWELL_TIMES_MS = [800, 500, 300];
+const BRIGHTNESS_LEVELS = [0.5, 0.75, 1, 1.25, 1.5];
+const CONTRAST_LEVELS = [0.5, 0.75, 1, 1.25, 1.5];
+
+/** One choice in a group of radio buttons. */
+interface Option<T> {
+  value: T;
+  label: string;
+}
+
+// SuperAble's colour filters, under the names this game shows for them.
+const COLOUR_FILTERS: Option<ColorblindMode>[] = [
+  { value: "none", label: "Off" },
+  { value: "protanopia", label: "Protanopia (red)" },
+  { value: "deuteranopia", label: "Deuteranopia (green)" },
+  { value: "tritanopia", label: "Tritanopia (blue)" },
+];
+
+// What this game tags for outlines (in main.ts), under the names it shows for them.
+const OUTLINED: Array<{ role: VisualTagRole; name: string }> = [
+  { role: "enemy", name: "Enemy" },
+  { role: "goal", name: "Exit" },
+];
 
 /** What this game tells the player about the webcam, for each state SuperAble reports. */
 function headMessage({ status, faceVisible }: HeadTrackingState): string {
@@ -175,6 +199,48 @@ export class SettingsScreen {
         ),
       ]),
       this.headTracking(),
+      this.group("Picture", [
+        this.radios(
+          "Colour filter",
+          "Shifts colours apart for the kind of colour blindness you pick.",
+          COLOUR_FILTERS,
+          (config) => config.visual.colorblindMode,
+          (colorblindMode) => ({ visual: { colorblindMode } })
+        ),
+        this.choices(
+          "Brightness",
+          "Makes the whole picture darker or lighter.",
+          BRIGHTNESS_LEVELS,
+          (config) => config.visual.brightness,
+          (brightness) => ({ visual: { brightness } })
+        ),
+        this.choices(
+          "Contrast",
+          "Makes light and dark differ more, or less.",
+          CONTRAST_LEVELS,
+          (config) => config.visual.contrast,
+          (contrast) => ({ visual: { contrast } })
+        ),
+        this.switchField(
+          "Outlines",
+          "A line around the enemy and the exit, so they stand out from the background.",
+          (config) => config.visual.highContrastOutline,
+          (highContrastOutline) => ({ visual: { highContrastOutline } })
+        ),
+        this.outlineLegend(),
+        this.switchField(
+          "Limit flashes",
+          "Dims sudden bright flashes.",
+          (config) => config.visual.antiFlashEnabled,
+          (antiFlashEnabled) => ({ visual: { antiFlashEnabled } })
+        ),
+        this.switchField(
+          "Less motion",
+          "No camera shake. Always on when your system asks for less motion.",
+          (config) => config.visual.reduceMotion,
+          (reduceMotion) => ({ visual: { reduceMotion } })
+        ),
+      ]),
       this.group("Text", [
         this.choices(
           "Text size",
@@ -288,6 +354,7 @@ export class SettingsScreen {
     return field;
   }
 
+  /** Radio buttons for the steps of a number; `format` writes each step's label. */
   private choices(
     legend: string,
     hint: string,
@@ -296,15 +363,35 @@ export class SettingsScreen {
     patch: (value: number) => DeepPartial<A11yConfig>,
     format: (value: number) => string = percent
   ): HTMLElement {
+    return this.radios(
+      legend,
+      hint,
+      values.map((value) => ({ value, label: format(value) })),
+      read,
+      patch,
+      // Numbers are never exact: a step is the chosen one when the stored value is this close.
+      (current, value) => Math.abs(current - value) < 0.001
+    );
+  }
+
+  /** One radio button per option; `chosen` tells whether an option is the current value. */
+  private radios<T extends string | number>(
+    legend: string,
+    hint: string,
+    options: Option<T>[],
+    read: (config: Config) => T,
+    patch: (value: T) => DeepPartial<A11yConfig>,
+    chosen: (current: T, value: T) => boolean = (current, value) => current === value
+  ): HTMLElement {
     const fieldset = make("fieldset", "choice-field");
     const hintId = nextId("hint");
     fieldset.setAttribute("aria-describedby", hintId);
     fieldset.appendChild(make("legend", "field-name", legend));
     const hintEl = make("p", "field-desc", hint);
     hintEl.id = hintId;
-    const options = make("div", "choices");
+    const list = make("div", "choices");
     const name = nextId("choice");
-    for (const value of values) {
+    for (const { value, label } of options) {
       const option = make("label", "choice");
       const input = make("input");
       input.type = "radio";
@@ -313,14 +400,34 @@ export class SettingsScreen {
       input.addEventListener("change", () => {
         this.a11y.updateConfig(patch(value));
       });
-      option.append(input, make("span", "", format(value)));
-      options.appendChild(option);
+      option.append(input, make("span", "", label));
+      list.appendChild(option);
       this.syncs.push((config) => {
-        input.checked = Math.abs(read(config) - value) < 0.001;
+        input.checked = chosen(read(config), value);
       });
     }
-    fieldset.append(hintEl, options);
+    fieldset.append(hintEl, list);
     return fieldset;
+  }
+
+  /**
+   * The outline colour of everything this game tags, next to its name. The colours are
+   * SuperAble's (`visual.getOutlineStyle()`), so the legend always matches the picture.
+   */
+  private outlineLegend(): HTMLElement {
+    const list = make("ul", "outline-legend");
+    list.setAttribute("aria-label", "Outline colours");
+    for (const { role, name } of OUTLINED) {
+      const item = make("li");
+      const swatch = make("span", "outline-swatch");
+      swatch.setAttribute("aria-hidden", "true");
+      item.append(swatch, name);
+      list.appendChild(item);
+      this.syncs.push(() => {
+        swatch.style.backgroundColor = this.a11y.visual.getOutlineStyle().colors[role];
+      });
+    }
+    return list;
   }
 
   private slider(

@@ -45,7 +45,7 @@ export class AudioCues implements AudioModule {
 
   constructor(
     private readonly store: ConfigStore,
-    private readonly camera: unknown
+    private readonly getCamera: () => unknown
   ) {
     this.paused = store.get().paceAudio.paused;
     this.unsubscribe = store.subscribe(({ paceAudio }) => {
@@ -120,7 +120,7 @@ export class AudioCues implements AudioModule {
         speaker: tracked.speaker,
         category: tracked.category,
         position: Object.freeze({ ...tracked.position }),
-        direction: freezeDirection(cueDirection(this.camera, tracked.position)),
+        direction: freezeDirection(cueDirection(this.getCamera(), tracked.position)),
         caption: captionsEnabled,
         radar: soundRadarEnabled,
         ageMs: tracked.ageMs,

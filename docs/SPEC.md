@@ -82,19 +82,19 @@ export interface A11yConfig {
     webcamHeadTrackingEnabled: boolean;
   };
 
-  /** Colorblind shaders, luminance/flash protection, motion reduction, and outlines. */
+  /** The picture: colour filter, brightness, contrast, flash limiter, outlines, less motion (see Visual Module). */
   visual: {
-    /** Post-processing color vision deficiency filter. */
+    /** Colour filter for one kind of colour blindness ("none": off). */
     colorblindMode: ColorblindMode;
-    /** Brightness adjustment multiplier (0.5 to 1.5, default 1.0). */
+    /** Brightness of the whole picture (0.5 to 1.5, default 1.0). */
     brightness: number;
-    /** Contrast adjustment multiplier (0.5 to 1.5, default 1.0). */
+    /** Contrast of the whole picture (0.5 to 1.5, default 1.0). */
     contrast: number;
-    /** Render high-contrast outlines around tagged scene objects. */
+    /** Outlines around the objects the game tagged with `visual.tag()`. */
     highContrastOutline: boolean;
-    /** Clamp rapid full-screen luminance spikes (<3Hz photosensitivity safety). */
+    /** Flash limiter: areas of the screen may brighten only so often and so fast. */
     antiFlashEnabled: boolean;
-    /** Reduce or disable camera shake and high-motion visual effects (honors OS prefers-reduced-motion). */
+    /** Less motion: the game skips camera shake and the like (`visual.shouldReduceMotion()`). Starts on when the system asks for reduced motion. */
     reduceMotion: boolean;
   };
 }
@@ -102,14 +102,16 @@ export interface A11yConfig {
 
 ### Default Presets Mapping
 
-| Preset             | Key Settings Applied                                                                                          |
-| ------------------ | ------------------------------------------------------------------------------------------------------------- |
-| `oneHand`          | Changes no stored value: while on, hold-to-toggle and anti-mashing are on for every action that supports them |
-| `lowVision`        | Sets `uiScale: 1.5`, `readableFont: true`, `highContrastOutline: true`, increases `contrast`                  |
-| `photosensitivity` | Enables `antiFlashEnabled: true`, `reduceMotion: true`, moderates `brightness`                                |
-| `noAudio`          | Enables `soundRadarEnabled: true`, `captionsEnabled: true`                                                    |
+| Preset             | Key Settings Applied                                                                                           |
+| ------------------ | -------------------------------------------------------------------------------------------------------------- |
+| `oneHand`          | Changes no stored value: while on, hold-to-toggle and anti-mashing are on for every action that supports them  |
+| `lowVision`        | Sets `uiScale` to at least 1.5, `readableFont: true`, `highContrastOutline: true`, `contrast` to at least 1.25 |
+| `photosensitivity` | Sets `antiFlashEnabled: true`, `reduceMotion: true`, `brightness` to at most 0.9                               |
+| `noAudio`          | Enables `soundRadarEnabled: true`, `captionsEnabled: true`                                                     |
 
-**Availability:** a preset is available only once the SDK delivers what its description promises: `photosensitivity` from Milestone 4. Until then the SDK keeps it off: `togglePreset()` and `updateConfig({ presets })` leave it off and log a console warning, and one saved as on by an older version is turned off when the settings load. `getPresets()` reports `available: false`, so the game shows it as "Coming soon" (disabled), never as a working option. `oneHand` is available since Milestone 3A; it works through the input module, so offer it only if the game uses `input.defineActions()` (the player's own choice for one action, in `input.holdToToggle` / `input.antiMashing`, always wins over the preset). `lowVision` is available, and its description only promises what works today (bigger text and captions, readable font); its `contrast` and `highContrastOutline` values take effect with Milestone 4.
+**Availability:** every preset is available in this version: `getPresets()` reports `available: true` for all four. The field stays in the API for presets whose features are not built yet. Such a preset is kept off (`togglePreset()` and `updateConfig({ presets })` leave it off and log a console warning, and one saved as on by an older version is turned off when the settings load), and the game shows it as "Coming soon" (disabled), never as a working option.
+
+**What a preset needs from the game:** `oneHand` works through the input module, so offer it only if the game uses `input.defineActions()` (the player's own choice for one action, in `input.holdToToggle` / `input.antiMashing`, always wins over the preset). The picture settings of `lowVision` and `photosensitivity` (contrast, outlines, brightness, flash limiter) reach the screen only if the game draws through `a11y.render()`, `visual.applyToCanvas()` or `visual.getPasses()`; outlines appear on the objects the game tagged; less motion is the game's part (`visual.shouldReduceMotion()`).
 
 Disabling a preset restores the values it replaced, except settings the user changed while it was on (their newer choice wins). The values to restore are persisted with the config (in a `_presetBackups` field of the same `localStorage` entry), so this also works after a reload.
 
@@ -132,7 +134,7 @@ import { SuperAble } from "superable"; // ESM only; `three` (>=0.150) is a peer 
 
 The package exposes exactly one runtime export, `SuperAble`, plus these types:
 
-`SuperAbleOptions`, `A11yConfig`, `A11yPresetsConfig`, `A11yUiConfig`, `A11yPaceAudioConfig`, `A11yInputConfig`, `A11yVisualConfig`, `PresetId`, `PresetInfo`, `ColorblindMode`, `ConfigListener`, `DeepPartial`, `DeepReadonly`, `PaceModule`, `AudioModule`, `AudioChannel`, `AudioCueCategory`, `AudioCueOptions`, `ActiveCue`, `CueDirectionWord`, `InputModule`, `ActionDefinition`, `ActionInfo`, `OnScreenActions`, `DwellState`, `HeadTrackingState`, `HeadTrackingStatus`, `HeadTrackingOptions`.
+`SuperAbleOptions`, `A11yConfig`, `A11yPresetsConfig`, `A11yUiConfig`, `A11yPaceAudioConfig`, `A11yInputConfig`, `A11yVisualConfig`, `PresetId`, `PresetInfo`, `ColorblindMode`, `ConfigListener`, `DeepPartial`, `DeepReadonly`, `PaceModule`, `AudioModule`, `AudioChannel`, `AudioCueCategory`, `AudioCueOptions`, `ActiveCue`, `CueDirectionWord`, `InputModule`, `ActionDefinition`, `ActionInfo`, `OnScreenActions`, `DwellState`, `HeadTrackingState`, `HeadTrackingStatus`, `HeadTrackingOptions`, `VisualModule`, `VisualPass`, `VisualTagRole`, `OutlineStyle`.
 
 Everything else in the package is internal and may change without notice. Adding or removing an export is an API change: update this section and the guard test `sdk/test/unit/public-api.test.ts` together.
 
@@ -169,7 +171,7 @@ import type { Camera, Object3D, Scene, WebGLRenderer } from "three";
 export interface SuperAbleOptions {
   renderer: WebGLRenderer;
   scene: Scene;
-  /** The camera the player looks through: sound directions are measured from it. */
+  /** The camera the player looks through: sound directions and outlines are measured from it. */
   camera: Camera;
   /** Log SDK lifecycle messages to the console (default false: the SDK is silent). */
   debug?: boolean | undefined;
@@ -192,14 +194,17 @@ export class SuperAble {
   /** SDK version (from the package's package.json). */
   readonly version: string;
   readonly renderer: WebGLRenderer;
-  readonly scene: Scene;
-  readonly camera: Camera;
+  /** The scene and camera in use: assign others when the game switches. */
+  scene: Scene;
+  camera: Camera;
   /** Slow motion and global pause (Milestone 2). */
   readonly pace: PaceModule;
   /** Volume channels and sound cues for captions and radar (Milestone 2). */
   readonly audio: AudioModule;
   /** Game actions on keyboard and gamepad: remapping, hold-to-toggle, anti-mashing, one-switch, eye gaze, webcam head-tracking (Milestones 3A–3C). */
   readonly input: InputModule;
+  /** Colour filter, brightness, contrast, flash limiter, outlines, reduced motion (Milestone 4). */
+  readonly visual: VisualModule;
 
   constructor(options: SuperAbleOptions);
 
@@ -213,12 +218,15 @@ export class SuperAble {
   /** Returns an unsubscribe function. A throwing listener never breaks the SDK or other listeners. */
   subscribe(listener: (config: DeepReadonly<A11yConfig>) => void): () => void;
 
-  /** Stops the SDK: forgets active cues and its listeners. Settings stay saved (from Milestone 4: also GPU resources). */
-  dispose(): void;
+  /**
+   * Draws the scene with the player's visual settings: call it in place of
+   * `renderer.render(scene, camera)`. With those settings off it is that same call.
+   * Games that draw their frame in their own way call `visual.applyToCanvas()` after it.
+   */
+  render(): void;
 
-  // Planned, not implemented yet:
-  // readonly visual: VisualModule; // Milestone 4
-  // render(): void;                // Milestone 4: renders through the visual pipeline (standalone mode)
+  /** Stops the SDK: forgets active cues, tags and its listeners, frees its GPU resources. Settings stay saved. */
+  dispose(): void;
 }
 ```
 
@@ -352,7 +360,7 @@ a11y.input.setEnabled(false);
 - **Hold-to-toggle** (actions with `supportsToggle`): one press turns the action on, the next turns it off; `isActive()` reports the switch. Show the switched-on state on screen (the demo shows "Sprint on").
 - **Anti-mashing** (actions with `supportsAntiMash`): while the key is held, `isTriggered()` keeps returning presses, `mashRate` per second (default 8), so holding replaces rapid pressing.
 - Both are on when the player chose so for that action (`config.input.holdToToggle[action]` / `antiMashing[action]`), or else while the `oneHand` preset is on. `getActions()` gives the result (`toggle`, `antiMash`): read it there, not from the config.
-- **`isTriggered()`** is true once per press, on the first call after it; read it once per frame. A press nobody read within 500 ms is dropped, so a key pressed while the game was not reading input never fires late.
+- **`isTriggered()`** is true once per press, on the first call after it; read it once per frame. A press nobody read is dropped after 500 ms and three frames of the page, so a key pressed while the game was not reading input never fires late, and a slow frame does not lose one.
 - **Keys that belong to the page:** a key typed in a text field (`input`, `textarea`, `select`, `contenteditable`), and Space or Enter on a button or link, never drive actions. Key releases always count, and everything is released when the window loses focus, so no key stays stuck.
 - **Remapping:** `captureKey()` waits for the player's next key or gamepad input (it reaches neither the game nor the page; Escape resolves `null`), `rebind(action, keys)` stores it, device by device: a new keyboard key replaces the action's keyboard keys and leaves its gamepad inputs alone, and the other way round; an empty list removes every key. A key drives one action at a time: other actions that can be used in the same context lose it and their ids are returned, so the game can tell the player. `resetBindings()` puts defaults back. `getKeyLabel(code)` names a key or gamepad input for display, following the player's keyboard layout where the browser knows it (Chrome, Edge); `subscribe()` listeners are called again once it is known.
 - **Contexts:** give actions a `context` (e.g. `"game"`, `"menu"`) and call `setContext()` when the game changes state: only the actions of the current context, and those without one, work, so the same key or button can do one thing in the menu and another in the game (Start: play / pause). Until `setContext()` is called, every action works. Changing context lets go of everything held or switched on.
@@ -397,7 +405,7 @@ if (screen) {
 ```
 
 - **`activate(action)`** does with one click what the action's key does: a short press for press actions; on/off for actions that are held, mashed or part of an axis (`axis`, `supportsToggle`, `supportsAntiMash`), where switching one direction of an axis on lets go of the other. An action switched on this way keeps pressing if it needs mashing.
-- **One-switch scanning** (`config.input.oneSwitchEnabled`): the actions light up one after the other, each for `oneSwitchIntervalMs` (500 to 3000); `scanIndex` is the lit one and `scanProgress` (0 to 1) how long it has been lit. When the player presses the switch, SuperAble activates the lit action, which stays lit for one more turn (so it can be repeated). The switch is Space, Enter, the gamepad's bottom button (`GamepadButton0`) or a click on the game canvas, the things switch interfaces send; while scanning, those keys do not do their own action. The scan starts again from the first action when the context changes.
+- **One-switch scanning** (`config.input.oneSwitchEnabled`): the actions light up one after the other, each for `oneSwitchIntervalMs` (500 to 3000); `scanIndex` is the lit one and `scanProgress` (0 to 1) how long it has been lit. When the player presses the switch, SuperAble activates the action that was lit on screen at that moment, even if the game stutters; it stays lit for one more turn (so it can be repeated). The switch is Space, Enter, the gamepad's bottom button (`GamepadButton0`) or a click on the game canvas, the things switch interfaces send; while scanning, those keys do not do their own action. The scan starts again from the first action when the context changes.
 - For the whole game to be playable with one switch, give starting and leaving the game an action too (e.g. `play` in a `"menu"` context, `pause` in `"game"`).
 
 **Eye-gaze mode (Milestone 3B).** Eye trackers and head mice move the system pointer, so a game that locks the pointer shuts them out. With `config.input.eyeGazeMode` on:
@@ -615,30 +623,153 @@ export interface InputModule {
 
 ---
 
-### Module APIs (Planned: Milestone 4, not implemented yet)
+### Visual Module (Milestone 4)
 
-#### Visual Module (`a11y.visual`)
+#### Visual Module (`a11y.visual`) and `a11y.render()`
+
+The visual module changes the game's finished picture to the player's settings in `config.visual`: a colour filter for colour blindness, brightness, contrast, a flash limiter, and outlines around the objects the game tagged. It also tells the game when to skip camera shake. It is still headless: it adds nothing to the page, and the only thing it adds to the picture is the outlines the player asked for.
 
 ```ts
+import type { Object3D, WebGLRenderer, WebGLRenderTarget } from "three";
+
+/** What a tagged object is to the player; each role gets its own outline colour. */
 export type VisualTagRole = "enemy" | "interactive" | "goal";
 
-export interface VisualModule {
-  /** Tag a Three.js Object3D so High-Contrast Outlines can highlight it by semantic role. */
-  tag(object3D: Object3D, role: VisualTagRole): void;
+/** How the outlines around tagged objects look: the colours and the width are the game's choice. */
+export interface OutlineStyle {
+  /** Line colour for each role, as "#rrggbb". */
+  readonly colors: Readonly<Record<VisualTagRole, string>>;
+  /** Line width in CSS pixels (2 to 8). */
+  readonly width: number;
+}
 
-  /** Remove an accessibility tag from an Object3D. */
-  untag(object3D: Object3D): void;
+/**
+ * SuperAble's post-processing pass. It has the shape of a Three.js `Pass`
+ * (`three/addons/postprocessing/Pass.js`), so an `EffectComposer` takes it as it is.
+ */
+export interface VisualPass {
+  readonly isPass: boolean;
+  /** True while a visual setting is on; SuperAble keeps it up to date. */
+  enabled: boolean;
+  needsSwap: boolean;
+  clear: boolean;
+  renderToScreen: boolean;
+  setSize(width: number, height: number): void;
+  render(
+    renderer: WebGLRenderer,
+    writeBuffer: WebGLRenderTarget,
+    readBuffer: WebGLRenderTarget,
+    deltaTime?: number,
+    maskActive?: boolean
+  ): void;
+  dispose(): void;
+}
+
+export interface VisualModule {
+  /**
+   * Marks an object (and everything inside it) as an enemy, something to interact with, or a
+   * goal: with `config.visual.highContrastOutline` on, it gets an outline in the role's colour.
+   * Tagging it again changes its role.
+   */
+  tag(object: Object3D, role: VisualTagRole): void;
+
+  /** Removes the mark. Call it when the object leaves the game for good. */
+  untag(object: Object3D): void;
 
   /**
-   * Returns modular post-processing passes for host games that manage their own EffectComposer.
-   * Allows zero-conflict integration without replacing the host rendering pipeline.
+   * Applies the player's visual settings to what is on the canvas now. For games that draw
+   * their frame in their own way (an effects library, several scenes or cameras): call it last,
+   * in the same frame, in place of `SuperAble.render()`. Does nothing while the settings are off.
    */
-  getPasses(): unknown[];
+  applyToCanvas(): void;
 
-  /** Returns true when reduceMotion is active (via user config or OS prefers-reduced-motion). */
+  /**
+   * For games with their own Three.js `EffectComposer`: the passes to add to it, last, after
+   * `OutputPass` (or after the gamma-correction pass of older set-ups). Always the same array.
+   */
+  getPasses(): ReadonlyArray<VisualPass>;
+
+  /**
+   * True when the player asked for less motion, in the game or in their system settings: skip
+   * camera shake, screen bobbing and other large moving effects.
+   */
   shouldReduceMotion(): boolean;
+
+  /** The outline colours and width in use (frozen; the same object until they change). */
+  getOutlineStyle(): OutlineStyle;
+
+  /** Changes outline colours ("#rrggbb" or 0xrrggbb) and/or width; what is left out stays. */
+  setOutlineStyle(style: {
+    colors?: Partial<Record<VisualTagRole, string | number>> | undefined;
+    width?: number | undefined;
+  }): void;
 }
 ```
+
+**Three ways to use it.** The settings always apply to the finished picture. Pick the way that fits how the game draws:
+
+1. _The game calls `renderer.render(scene, camera)` itself._ Call `a11y.render()` in its place. It makes that same call and then, only while a visual setting is on, takes the picture from the canvas and draws it back with the player's settings. With every visual setting off, `a11y.render()` is exactly `renderer.render(scene, camera)`.
+2. _The game draws its frame in any other way_ (an `EffectComposer`, the `postprocessing` library, several scenes, split parts of the canvas). Keep that code, and call `a11y.visual.applyToCanvas()` after it, in the same frame:
+
+   ```ts
+   composer.render();
+   a11y.visual.applyToCanvas();
+   ```
+
+3. _The game has a Three.js `EffectComposer` and wants no extra copy of the picture._ Add SuperAble's passes to it, last, and keep calling `composer.render()`:
+
+   ```ts
+   composer.addPass(new RenderPass(scene, camera));
+   // ... the game's own passes (bloom and so on)
+   composer.addPass(new OutputPass());
+   for (const pass of a11y.visual.getPasses()) {
+     composer.addPass(pass);
+   }
+   ```
+
+   They come after `OutputPass` (after the gamma-correction pass in set-ups older than Three.js r153), because they work on the finished picture: tone mapped, in display colours. A composer without either of them needs way 2. `getPasses()` always returns the same array (one pass today). SuperAble sets each pass's `enabled`: it is `false` while no visual setting is on, and the composer then skips it. A pass that is not the last one says so once in the console.
+
+When the game switches to another scene or camera, assign it: `a11y.scene = level2; a11y.camera = cutsceneCamera;`. `render()` draws them, and outlines and sound directions follow.
+
+**What each setting does to the picture.**
+
+| Setting               | Effect                                                                                                                                                                                                                                                                                                                                                    |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `colorblindMode`      | Moves the colour differences the player cannot see to where they can see them: red-green differences go to brightness and blue (`protanopia`, `deuteranopia`), blue-yellow differences go to red and green (`tritanopia`). Greys and white stay as they are. It does not give back missing colours: it makes colours that looked the same look different. |
+| `brightness`          | Below 1: the whole picture is dimmed, white too. Above 1: dark areas are lifted, white stays white.                                                                                                                                                                                                                                                       |
+| `contrast`            | Above 1: colours move away from middle grey. Below 1: towards it.                                                                                                                                                                                                                                                                                         |
+| `antiFlashEnabled`    | Flash limiter (below).                                                                                                                                                                                                                                                                                                                                    |
+| `highContrastOutline` | Outlines around tagged objects (below).                                                                                                                                                                                                                                                                                                                   |
+| `reduceMotion`        | Changes no pixel: the game asks `shouldReduceMotion()` and skips its own moving effects.                                                                                                                                                                                                                                                                  |
+
+They are applied in this order: colour filter, brightness, contrast, flash limiter, outlines. The outlines come last, so their colours are never filtered or dimmed. The colour filter uses the colour-blindness simulation of Machado, Oliveira and Fernandes (2009) and works in linear light.
+
+**Flash limiter.** The screen is split into 16 × 9 regions, and the average brightness of each (relative luminance: 0 is black, 1 is white) is measured from every pixel of the finished picture. Three rules decide how much brighter a region may get:
+
+- _How often:_ coming up after a fall costs 0.1, paid from a budget of 0.25 that regains 0.125 per second. Once paid, the rise may go on: a door that opens pays once, a strobe runs out of budget and is held at its dark level. Ripples of up to a tenth of the brightness (at most 0.04) are free, so a scrolling pattern is not taken for a flash.
+- _How fast:_ a region rises by at most 5 per second (black to white in a fifth of a second), which leaves room for bright things that move into it, and the average of the whole screen by at most 1.5 per second, so a single white flash comes out as a mild one and a cut to a bright scene takes up to two thirds of a second.
+- _Never held back:_ getting darker. Nothing is ever made brighter than the game drew it, and pixels that did not get brighter are left exactly as they are, so a flashing sign does not make the wall around it flicker.
+
+Saturated red (red minus green minus blue, in linear light) has the same rules and a budget of its own, because WCAG counts a much smaller change of it as a flash.
+
+Why these numbers: WCAG 2.3.1 counts a flash as a rise and a fall of 10% or more of full white, and allows at most three in any one second. Each such rise costs a region 0.1, and it can spend at most 0.25 + 0.125 = 0.375 in a second: the average of a region cannot flash more than three times. The limiter runs on real time, so the frame rate does not matter; it remembers what was shown through stalls and changes of canvas size.
+
+What it does not promise: it works on averages of regions (1/144 of the screen), so a pattern finer than that whose light and dark parts swap places without changing the average is not limited, and neither are many flashes that each stay small. It lowers the risk; it is not a certificate. Avoid flashes and strobes in the game itself, and test with a flash analysis tool.
+
+**Outlines.** `tag(object, role)` tells SuperAble what matters in the scene. With `highContrastOutline` on, every tagged object that is in the scene and visible gets a line in its role's colour and, next to it, a thin edge that contrasts with the line (black next to light colours, white next to dark ones: at least 4.5:1), so the line shows on any background. The line is hidden where something solid is in front of the object; glass, smoke, screen effects, sprites and invisible helpers do not hide it. Invisible parts of a tagged object (a hitbox) get no line. A tag inside a tagged object wins for its part. Where two roles overlap, an enemy's line is drawn over the others, and an interactive object's over a goal's. The default colours are enemy `#d55e00`, interactive `#f0e442`, goal `#56b4e9`: three colours of the Okabe-Ito palette that stay apart for the common kinds of colour blindness and differ in lightness too. The default width is 3 CSS pixels. Both are the game's choice: `setOutlineStyle()` takes colours as `"#rrggbb"`, `"#rgb"` or `0xrrggbb` and a width, kept between 2 and 8 CSS pixels (thinner lines are easy to miss, thicker ones hide the game); a colour it cannot read is ignored with a console warning. `subscribe()` listeners are called when the style changes, so a legend on the game's settings screen can show `getOutlineStyle().colors`. `tag()` ignores an unknown role or something that is not a Three.js object, with a console warning. SuperAble keeps a tagged object until `untag()` or `dispose()`.
+
+**Less motion.** `shouldReduceMotion()` is true when `config.visual.reduceMotion` is on or the player's system asks for reduced motion (`prefers-reduced-motion`, read each time, so a change while the game runs counts). `reduceMotion` also starts on when the system asks for it.
+
+**Cost.** While every visual setting is off, the pass is disabled, `a11y.render()` is one `renderer.render()` call, and nothing is created on the graphics card. With a setting on, the picture takes one extra full-screen draw. The flash limiter adds two full-screen draws and a few tiny ones. Outlines add one full-screen draw and, while a tagged object is on show, two draws of the scene without its shading (first what can hide a line, then what is tagged). `renderer.info` counts the game's own draws and these together.
+
+**Limits.**
+
+- `a11y.render()` and `applyToCanvas()` work on the canvas. If a render target of the game is active, they leave the picture alone, with one console warning. During a VR or AR session they leave the headset's picture alone. Three.js's built-in `renderer.setEffects()` is not supported: use an `EffectComposer`.
+- The visual settings reach what the game draws with WebGL in its canvas, not HTML or video placed over it.
+- The flash limiter needs a graphics card that can render to float textures (every WebGL 2 browser on desktop); without that it stays off, with one console warning.
+- Outlines are drawn for one camera (`a11y.camera`), in the part of the canvas the renderer's viewport is set to when `render()` or `applyToCanvas()` is called. In an `EffectComposer` they take the whole picture.
+- Outlines follow an object's plain shape: sprites, points and fat lines (`Line2`) get none, a shape moved by a custom vertex shader is outlined where it would be without it, and a cut-out texture (`alphaTest`) is outlined as a whole.
+- Tested on a real WebGL canvas in Chromium (software rendering), with the oldest Three.js the package accepts (r150) and the one it is developed with (r188). Not yet tested on physical graphics cards of different makers, in Firefox, with a flash analysis tool, or with players.
 
 ---
 
@@ -646,4 +777,5 @@ export interface VisualModule {
 
 - **Headless:** the SDK renders no UI. It adds no elements, styles, fonts or window listeners to the page; every visible piece of accessibility (settings screen, captions, radar) is drawn by the game from the public API, in the game's style.
 - **Zero-Byte Lazy Loading:** `@mediapipe/tasks-vision` is imported in one place only (`sdk/src/input/webcam/loader.ts`), with a dynamic `import()` that runs only after the player turned `config.input.webcamHeadTrackingEnabled` on and the camera was granted. It stays external in the SDK bundle. While the setting is off, nothing of it is downloaded and the camera is never asked for.
+- **Composable Visual Pipeline:** the visual module is one post-processing pass that works standalone (`a11y.render()`), on a frame the game drew in its own way (`a11y.visual.applyToCanvas()`) and inside a game's own `EffectComposer` (`a11y.visual.getPasses()`). It imports nothing from `three/addons`, and while every visual setting is off it is disabled and draws nothing.
 - **No Demo Leakage:** the demo consumes `superable` purely as an external library. It builds its own settings screen, captions and radar with the public API, like any game, but never reimplements or polyfills SDK logic (rules, ranges, presets, timing, directions, saving).

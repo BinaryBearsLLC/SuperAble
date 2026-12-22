@@ -22,8 +22,15 @@ import type {
 } from "./types.js";
 import { HeadTracker, isHeadCode } from "./webcam/head-tracker.js";
 
-/** A press nobody read within this time is dropped, so it never fires late (ms). */
+/**
+ * A press nobody read is dropped, so it never fires late: once it is this old (ms) and the page
+ * drew a few frames without the game asking for it. The frames tell a game that is not reading
+ * input (a cutscene) from one that stutters: a slow frame must not cost the player a press.
+ */
 const PRESS_TTL_MS = 500;
+const PRESS_TTL_FRAMES = 3;
+/** Whatever the frames say, a press never counts after this time (ms). */
+const PRESS_LIMIT_MS = 5000;
 const DEFAULT_MASH_RATE = 8;
 /** How long an action stays on after `activate()` when it is a press, not a hold (ms). */
 const TAP_MS = 150;
@@ -58,6 +65,8 @@ interface ActionState {
   tapUntil: number;
   /** When the last unread press happened, or null. */
   pressedAt: number | null;
+  /** Frames the page drew since that press. */
+  framesSincePress: number;
   /** Clock of the presses made by holding the key (anti-mashing). */
   repeatAt: number;
 }
@@ -123,6 +132,9 @@ export class InputAdapter implements InputModule {
   private onScreen: ReadonlyArray<ActionInfo> | null = null;
   /** One-switch scanning: when the first action was (or would have been) lit. */
   private scanStartedAt = 0;
+  /** One-switch scanning: the action the game shows as lit, since when, and the one before it. */
+  private lit: { readonly index: number; readonly since: number; readonly before: number } | null =
+    null;
   private readonly gaze: GazePointer;
   private readonly head: HeadTracker;
   private layout: KeyboardLayout | null = null;
@@ -131,6 +143,7 @@ export class InputAdapter implements InputModule {
   /** Key whose release must not reach the page (it ended a `captureKey`). */
   private swallowKeyUp: string | null = null;
   private readonly warned = new Set<string>();
+  private countingFrames = false;
 
   private switchClicks = false;
 
@@ -149,7 +162,7 @@ export class InputAdapter implements InputModule {
       const scanning = this.config.input.oneSwitchEnabled;
       this.config = config;
       if (config.input.oneSwitchEnabled && !scanning) {
-        this.scanStartedAt = now();
+        this.restartScan();
       }
       this.applyConfig();
     });
@@ -164,7 +177,7 @@ export class InputAdapter implements InputModule {
         this.actions.set(id, state);
       }
     }
-    this.scanStartedAt = now();
+    this.restartScan();
     this.applyConfig();
     if (this.actions.size > 0) {
       this.listen();
@@ -185,7 +198,7 @@ export class InputAdapter implements InputModule {
     }
     const time = now();
     if (state.pressedAt !== null) {
-      const fresh = time - state.pressedAt <= PRESS_TTL_MS;
+      const fresh = time - state.pressedAt <= PRESS_LIMIT_MS;
       state.pressedAt = null;
       if (fresh) {
         return true;
@@ -228,7 +241,7 @@ export class InputAdapter implements InputModule {
     }
     this.enabled = enabled;
     this.onScreen = null;
-    this.scanStartedAt = now();
+    this.restartScan();
     if (!enabled) {
       this.releaseAll();
     }
@@ -241,7 +254,7 @@ export class InputAdapter implements InputModule {
     }
     this.context = next;
     this.onScreen = null;
-    this.scanStartedAt = now();
+    this.restartScan();
     // What was held or switched on belongs to the part of the game the player just left.
     this.releaseAll();
   }
@@ -343,7 +356,7 @@ export class InputAdapter implements InputModule {
     const time = now();
     const isHeld = state.axis !== undefined || state.supportsToggle || state.supportsAntiMash;
     if (!isHeld) {
-      state.pressedAt = time;
+      this.notePress(state, time);
       state.tapUntil = time + TAP_MS;
       return;
     }
@@ -351,7 +364,7 @@ export class InputAdapter implements InputModule {
     if (!state.latched) {
       return;
     }
-    state.pressedAt = time;
+    this.notePress(state, time);
     state.repeatAt = time;
     // One direction at a time: going left lets go of going right.
     for (const other of this.actions.values()) {
@@ -374,7 +387,11 @@ export class InputAdapter implements InputModule {
     if (!oneSwitchEnabled) {
       return { actions, scanIndex: -1, scanProgress: 0 };
     }
-    const { index, progress } = this.scanAt(now(), actions.length);
+    const time = now();
+    const { index, progress } = this.scanAt(time, actions.length);
+    if (index !== this.lit?.index) {
+      this.lit = { index, since: time, before: this.lit?.index ?? index };
+    }
     return { actions, scanIndex: index, scanProgress: progress };
   }
 
@@ -455,6 +472,7 @@ export class InputAdapter implements InputModule {
       latched: false,
       tapUntil: 0,
       pressedAt: null,
+      framesSincePress: 0,
       repeatAt: 0,
     };
   }
@@ -559,24 +577,69 @@ export class InputAdapter implements InputModule {
     return { index: Math.floor(steps) % count, progress: steps - Math.floor(steps) };
   }
 
-  /** The switch was pressed: does the lit action, which stays lit for one more turn. */
-  private pickScanned(time: number): void {
+  private restartScan(): void {
+    this.scanStartedAt = now();
+    this.lit = null;
+  }
+
+  /**
+   * The switch was pressed: does the lit action, which stays lit for one more turn. Lit is what
+   * the player saw when they pressed: in a game that stutters, the press can be handled late, and
+   * the scan can have moved on without a frame to show it.
+   */
+  private pickScanned(pressedAt: number): void {
     const actions = this.getOnScreenList();
-    const { index } = this.scanAt(time, actions.length);
+    const { lit } = this;
+    const index = lit
+      ? lit.since <= pressedAt
+        ? lit.index
+        : lit.before
+      : this.scanAt(pressedAt, actions.length).index;
     const picked = actions[index];
     if (picked) {
-      this.scanStartedAt = time - index * this.config.input.oneSwitchIntervalMs;
+      this.scanStartedAt = now() - index * this.config.input.oneSwitchIntervalMs;
       this.activate(picked.id);
     }
   }
 
+  /** Keeps a press until the game reads it (`isTriggered`) or it gets too old. */
+  private notePress(state: ActionState, time: number): void {
+    state.pressedAt = time;
+    state.framesSincePress = 0;
+    if (!this.countingFrames && typeof requestAnimationFrame === "function") {
+      this.countingFrames = true;
+      requestAnimationFrame(this.onFrame);
+    }
+  }
+
+  /** Runs once per frame, only while a press waits to be read. */
+  private readonly onFrame = (): void => {
+    const time = now();
+    let waiting = false;
+    for (const state of this.actions.values()) {
+      if (state.pressedAt === null) {
+        continue;
+      }
+      state.framesSincePress += 1;
+      if (state.framesSincePress >= PRESS_TTL_FRAMES && time - state.pressedAt > PRESS_TTL_MS) {
+        state.pressedAt = null;
+      } else {
+        waiting = true;
+      }
+    }
+    this.countingFrames = waiting;
+    if (waiting) {
+      requestAnimationFrame(this.onFrame);
+    }
+  };
+
   /** A key or gamepad input went down. */
-  private press(code: string, time: number): void {
+  private press(code: string, time: number, pressedAt = time): void {
     if (!this.enabled) {
       return;
     }
     if (SWITCH_KEYS.includes(code) && this.isScanning()) {
-      this.pickScanned(time);
+      this.pickScanned(pressedAt);
       return;
     }
     for (const state of this.keyMap.get(code) ?? []) {
@@ -586,7 +649,7 @@ export class InputAdapter implements InputModule {
       const wasUp = state.held.size === 0;
       state.held.add(code);
       if (wasUp) {
-        state.pressedAt = time;
+        this.notePress(state, time);
         state.repeatAt = time;
         if (this.usesToggle(state)) {
           state.toggled = !state.toggled;
@@ -768,7 +831,7 @@ export class InputAdapter implements InputModule {
     if (event.repeat || belongsToControl(event)) {
       return;
     }
-    this.press(event.code, now());
+    this.press(event.code, now(), event.timeStamp);
   };
 
   private readonly onKeyUp = (event: KeyboardEvent): void => {
@@ -798,7 +861,7 @@ export class InputAdapter implements InputModule {
     const target = event.composedPath()[0] ?? event.target;
     // Only the game canvas: a click on one of the game's buttons is for that button.
     if (event.button === 0 && target !== null && target === this.getArea() && this.isScanning()) {
-      this.pickScanned(now());
+      this.pickScanned(event.timeStamp);
     }
   };
 

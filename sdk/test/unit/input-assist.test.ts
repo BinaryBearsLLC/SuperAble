@@ -449,6 +449,33 @@ describe("one-switch scanning", () => {
     expect(input.getOnScreenActions()?.scanIndex).toBe(4);
   });
 
+  it("in a game that stutters, the switch does what was lit on screen when it was pressed", () => {
+    const { input } = scanning();
+    const pressSwitch = (pressedAt: number): void => {
+      const event = new KeyboardEvent("keydown", { code: "Space", key: " ", bubbles: true });
+      Object.defineProperty(event, "timeStamp", { value: pressedAt });
+      window.dispatchEvent(event);
+    };
+    wait(3500);
+    const drawnAt = performance.now();
+    expect(input.getOnScreenActions()?.actions[3]?.id).toBe("jump");
+
+    // The picture stands still for 1.4 seconds: "jump" stays lit on screen.
+    wait(1400);
+    pressSwitch(drawnAt + 1200);
+    expect(input.isTriggered("jump")).toBe(true);
+    // It stays lit for a whole turn from now on.
+    wait(999);
+    expect(input.getOnScreenActions()?.scanIndex).toBe(3);
+
+    // Pressed just before the next action was lit, handled just after.
+    const pressedAt = performance.now();
+    wait(1);
+    expect(input.getOnScreenActions()?.scanIndex).toBe(4);
+    pressSwitch(pressedAt);
+    expect(input.isTriggered("jump")).toBe(true);
+  });
+
   it("the switch keys stop doing their own action", () => {
     const { input } = scanning();
 

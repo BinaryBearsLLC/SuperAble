@@ -23,15 +23,15 @@ export const PRESET_DEFINITIONS: ReadonlyArray<PresetMeta> = [
   {
     id: "lowVision",
     label: "Low vision",
-    // Contrast and outlines are set too, but only take effect from Milestone 4.
-    description: "Bigger text and captions, in a more readable font.",
+    description:
+      "Bigger text and captions in a more readable font, stronger contrast, outlines around important objects.",
     available: true,
   },
   {
     id: "photosensitivity",
     label: "Photosensitivity",
-    description: "Blocks flashes, calms camera motion, lowers brightness.",
-    available: false, // Milestone 4: anti-flash, reduced motion and brightness
+    description: "Limits flashes, calms camera motion, lowers brightness.",
+    available: true,
   },
   {
     id: "noAudio",

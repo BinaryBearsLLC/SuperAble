@@ -38,11 +38,13 @@ import type {
   CueDirectionWord,
   PaceModule,
 } from "./pace-audio/types.js";
+import type { OutlineStyle, VisualModule, VisualPass, VisualTagRole } from "./visual/types.js";
+import { Visual } from "./visual/visual.js";
 
 export interface SuperAbleOptions {
   renderer: WebGLRenderer;
   scene: Scene;
-  /** The camera the player looks through: sound directions are measured from it. */
+  /** The camera the player looks through: sound directions and outlines are measured from it. */
   camera: Camera;
   /** Log SDK lifecycle messages to the console (default: `false`). */
   debug?: boolean | undefined;
@@ -71,8 +73,10 @@ export class SuperAble {
   /** SDK version, read from package.json at build time. */
   public readonly version: string = PACKAGE_VERSION;
   public readonly renderer: WebGLRenderer;
-  public readonly scene: Scene;
-  public readonly camera: Camera;
+  /** The scene in use: assign another one when the game switches scenes. */
+  public scene: Scene;
+  /** The camera the player looks through: assign another one when the game switches cameras. */
+  public camera: Camera;
   /** Slow motion and global pause: scale your frame delta with `pace.getDelta()`. */
   public readonly pace: PaceModule;
   /** Volume channels, captions and sound radar: report sounds with `audio.emitCue()`. */
@@ -82,10 +86,16 @@ export class SuperAble {
    * hold-to-toggle, anti-mashing, one-switch scanning and eye-gaze mode: `input.defineActions()`.
    */
   public readonly input: InputModule;
+  /**
+   * Colour filter, brightness, contrast, flash limiter and outlines around tagged objects:
+   * draw with `render()`, or see `visual.applyToCanvas()` and `visual.getPasses()`.
+   */
+  public readonly visual: VisualModule;
 
   private readonly store: ConfigStore;
   private readonly cues: AudioCues;
   private readonly inputAdapter: InputAdapter;
+  private readonly visualModule: Visual;
   private readonly debug: boolean;
   private disposed = false;
 
@@ -108,7 +118,7 @@ export class SuperAble {
 
     this.store = new ConfigStore(STORAGE_KEY);
     this.pace = new Pace(this.store);
-    this.cues = new AudioCues(this.store, camera);
+    this.cues = new AudioCues(this.store, () => this.camera);
     this.audio = this.cues;
     // Eye-gaze mode measures the pointer against the game canvas.
     this.inputAdapter = new InputAdapter(
@@ -120,6 +130,8 @@ export class SuperAble {
       headTracking ?? {}
     );
     this.input = this.inputAdapter;
+    this.visualModule = new Visual(this.store, renderer, this);
+    this.visual = this.visualModule;
 
     this.log("SDK initialized");
   }
@@ -147,6 +159,16 @@ export class SuperAble {
     return PRESETS;
   }
 
+  /**
+   * Draws the scene with the player's visual settings (colour filter, brightness, contrast,
+   * flash limiter, outlines): call it in place of `renderer.render(scene, camera)`. With
+   * those settings off it is that same call. Games that draw their frame in their own way
+   * keep doing so, and call `visual.applyToCanvas()` after it.
+   */
+  public render(): void {
+    this.visualModule.render();
+  }
+
   /** Restores every setting to its default value. */
   public resetConfig(): void {
     this.store.reset();
@@ -157,7 +179,7 @@ export class SuperAble {
     return this.store.subscribe(listener);
   }
 
-  /** Stops the SDK: forgets active cues and removes its listeners. Settings stay saved. */
+  /** Stops the SDK: forgets active cues, removes its listeners, frees its graphics memory. Settings stay saved. */
   public dispose(): void {
     if (this.disposed) {
       return;
@@ -165,6 +187,7 @@ export class SuperAble {
     this.disposed = true;
     this.cues.dispose();
     this.inputAdapter.dispose();
+    this.visualModule.dispose();
 
     const registry = globalThis as InstanceRegistry;
     if (registry[ACTIVE_INSTANCE] === this) {
@@ -195,7 +218,11 @@ export type {
   HeadTrackingStatus,
   InputModule,
   OnScreenActions,
+  OutlineStyle,
   PaceModule,
+  VisualModule,
+  VisualPass,
+  VisualTagRole,
   A11yConfig,
   A11yInputConfig,
   A11yPaceAudioConfig,

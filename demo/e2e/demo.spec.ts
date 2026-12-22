@@ -146,17 +146,25 @@ test.describe("the game's accessibility settings", () => {
     expect(rootFontSize).toBe(24);
   });
 
-  test("presets SuperAble cannot deliver yet are shown as coming soon", async ({ page }) => {
+  test("every preset can be turned on, and sets the options it stands for", async ({ page }) => {
     await page.goto("/");
     await openSettings(page);
-
-    const preset = page.getByRole("switch", { name: "Photosensitivity" });
-    await expect(preset).toBeDisabled();
-    await expect(preset).not.toBeChecked();
-    await expect(preset).toHaveAccessibleDescription(/Coming soon/);
-    for (const name of ["One hand", "No sound"]) {
+    for (const name of ["One hand", "Low vision", "Photosensitivity", "No sound"]) {
       await expect(page.getByRole("switch", { name, exact: true })).toBeEnabled();
     }
+
+    await page.getByRole("switch", { name: "Photosensitivity" }).check();
+
+    await expect(page.getByRole("switch", { name: "Limit flashes" })).toBeChecked();
+    await expect(page.getByRole("switch", { name: "Less motion" })).toBeChecked();
+    await expect(page.locator("#raw-config")).toContainText('"brightness": 0.9');
+
+    await page.getByRole("switch", { name: "Low vision" }).check();
+
+    await expect(page.getByRole("switch", { name: "Outlines" })).toBeChecked();
+    await expect(
+      page.getByRole("group", { name: "Contrast" }).getByRole("radio", { name: "125%" })
+    ).toBeChecked();
   });
 
   test("every change goes to SuperAble's config", async ({ page }) => {
@@ -258,11 +266,13 @@ test.describe("demo panel", () => {
   test("lists every built-in problem with its fix", async ({ page }) => {
     await page.goto("/");
 
-    await expect(page.locator("#ready-list > li")).toHaveCount(6);
-    const planned = page.locator("#planned-list > li");
-    await expect(planned).toHaveCount(3);
-    await expect(planned.first()).toContainText("White flash every 5 seconds");
-    await expect(planned.first()).toContainText("Milestone 4");
+    const problems = page.locator("#ready-list > li");
+    await expect(problems).toHaveCount(9);
+    await expect(problems.filter({ hasText: "White flash every 5 seconds" })).toContainText(
+      "Flash limiter"
+    );
+    // Every problem has its fix in this build: no list of fixes to come.
+    await expect(page.locator("#planned-list")).toHaveCount(0);
   });
 
   test("tabs work with the arrow keys", async ({ page }) => {
@@ -285,27 +295,307 @@ test.describe("demo panel", () => {
     const code = page.locator("#integration-code");
     await expect(code).toContainText("new SuperAble({");
     await expect(code).toContainText("a11y.audio.getCues()");
+    await expect(code).toContainText("a11y.render()");
+    await expect(code).toContainText("a11y.visual.tag(");
+    await expect(code).toContainText("a11y.visual.shouldReduceMotion()");
     await expect(page.getByRole("button", { name: "Copy code" })).toBeVisible();
   });
 
-  test("F triggers the white flash on demand", async ({ page }) => {
+  test("the picture problems follow the player's settings", async ({ page }) => {
+    await page.goto("/");
+    const state = (title: string) =>
+      page.locator("#ready-list > li", { hasText: title }).locator(".state");
+    const titles = [
+      "White flash every 5 seconds",
+      "Camera shake with each flash",
+      "Red enemy and green exit on a green floor",
+    ];
+    for (const title of titles) {
+      await expect(state(title)).toHaveText("Off");
+    }
+
+    await openSettings(page);
+    await page.getByRole("switch", { name: "Photosensitivity" }).check();
+    await page.getByRole("switch", { name: "Outlines" }).check();
+    await page.getByRole("tab", { name: "Problems" }).click();
+
+    for (const title of titles) {
+      await expect(state(title)).toHaveText("On");
+    }
+  });
+
+  test("the system's reduced-motion setting counts as Less motion", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto("/");
+
+    const shake = page.locator("#ready-list > li", { hasText: "Camera shake with each flash" });
+    await expect(shake.locator(".state")).toHaveText("On");
+    await openSettings(page);
+    await expect(page.getByRole("switch", { name: "Less motion" })).toBeChecked();
+  });
+});
+
+/** What the picture tools report about a frame, compared with the still picture they kept. */
+interface FrameStats {
+  /** Mean lightness of the frame, 0 to 255. */
+  lightness: number;
+  /** Pixels that differ from the still picture by more than the tolerance. */
+  changed: number;
+  /** Pixels clearly darker than in the still picture. */
+  darker: number;
+}
+
+/** Helpers that live in the page (see `installPictureTools`). */
+interface PictureTools {
+  /** True when two frames in a row are the same picture. */
+  isStill(): Promise<boolean>;
+  /** Keeps the next frame as the still picture; gives its mean lightness. */
+  keep(): Promise<number>;
+  compare(tolerance: number): Promise<FrameStats>;
+  /** How many pixels of the next frame have this colour ("rgb(r, g, b)"). */
+  count(color: string): Promise<number>;
+  /** Starts comparing every frame with the still picture. */
+  watch(): void;
+  /** Frames seen since `watch()` that look like the still picture again, after a change. */
+  calmFrames(): number;
+  /** Ends the watch: the lightest frame, and the most "darker" pixels seen in one frame. */
+  stop(): { peak: number; darker: number };
+}
+
+/** In the page, `picture` is `window.picture`. */
+declare const picture: PictureTools;
+
+/**
+ * Reads the game's picture in the page. A WebGL canvas only holds a frame until the browser
+ * shows it, so every read happens in a frame callback registered after the game's own: the
+ * game has drawn, the browser has not shown yet.
+ */
+function installPictureTools(): void {
+  const probe = document.createElement("canvas");
+  let kept: Uint8ClampedArray | null = null;
+  let watching = false;
+  let frames: FrameStats[] = [];
+
+  const read = (): Uint8ClampedArray => {
+    const canvas = document.querySelector("canvas");
+    if (!canvas) {
+      throw new Error("The game has no canvas yet");
+    }
+    if (probe.width !== canvas.width || probe.height !== canvas.height) {
+      probe.width = canvas.width;
+      probe.height = canvas.height;
+    }
+    const context = probe.getContext("2d", { willReadFrequently: true });
+    if (!context) {
+      throw new Error("No 2D canvas in this browser");
+    }
+    context.drawImage(canvas, 0, 0);
+    return context.getImageData(0, 0, probe.width, probe.height).data;
+  };
+  const nextFrame = (): Promise<Uint8ClampedArray> =>
+    new Promise((resolve) => {
+      requestAnimationFrame(() => {
+        resolve(read());
+      });
+    });
+  const light = (data: Uint8ClampedArray, index: number): number =>
+    ((data[index] ?? 0) + (data[index + 1] ?? 0) + (data[index + 2] ?? 0)) / 3;
+  const measure = (data: Uint8ClampedArray, tolerance: number): FrameStats => {
+    let sum = 0;
+    let changed = 0;
+    let darker = 0;
+    for (let index = 0; index < data.length; index += 4) {
+      sum += light(data, index);
+      if (!kept) {
+        continue;
+      }
+      for (let channel = 0; channel < 3; channel += 1) {
+        const difference = (data[index + channel] ?? 0) - (kept[index + channel] ?? 0);
+        if (Math.abs(difference) > tolerance) {
+          changed += 1;
+          break;
+        }
+      }
+      if (light(data, index) < light(kept, index) - 12) {
+        darker += 1;
+      }
+    }
+    return { lightness: sum / (data.length / 4), changed, darker };
+  };
+
+  const tools: PictureTools = {
+    isStill: async () => {
+      const first = await nextFrame();
+      const second = await nextFrame();
+      return (
+        first.length === second.length && first.every((value, index) => value === second[index])
+      );
+    },
+    keep: async () => {
+      kept = await nextFrame();
+      return measure(kept, 0).lightness;
+    },
+    compare: async (tolerance) => measure(await nextFrame(), tolerance),
+    count: async (color) => {
+      const [red = 0, green = 0, blue = 0] = (color.match(/\d+/g) ?? []).map(Number);
+      const data = await nextFrame();
+      let found = 0;
+      for (let index = 0; index < data.length; index += 4) {
+        if (
+          Math.abs((data[index] ?? 0) - red) <= 6 &&
+          Math.abs((data[index + 1] ?? 0) - green) <= 6 &&
+          Math.abs((data[index + 2] ?? 0) - blue) <= 6
+        ) {
+          found += 1;
+        }
+      }
+      return found;
+    },
+    watch: () => {
+      frames = [];
+      watching = true;
+      const step = (): void => {
+        if (!watching) {
+          return;
+        }
+        // Small differences are rounding in the visual pass, not a change of picture.
+        frames.push(measure(read(), 8));
+        requestAnimationFrame(step);
+      };
+      requestAnimationFrame(step);
+    },
+    calmFrames: () => {
+      const firstChange = frames.findIndex((frame) => frame.changed > 0);
+      if (firstChange < 0) {
+        return 0;
+      }
+      let calm = 0;
+      for (let index = frames.length - 1; index > firstChange; index -= 1) {
+        if ((frames[index]?.changed ?? 1) > 0) {
+          break;
+        }
+        calm += 1;
+      }
+      return calm;
+    },
+    stop: () => {
+      watching = false;
+      return {
+        peak: Math.max(0, ...frames.map((frame) => frame.lightness)),
+        darker: Math.max(0, ...frames.map((frame) => frame.darker)),
+      };
+    },
+  };
+  Object.assign(window, { picture: tools });
+}
+
+test.describe("the game's picture", () => {
+  // A smaller window: fewer pixels to draw without a graphics card.
+  test.use({ viewport: { width: 960, height: 540 } });
+
+  test.beforeEach(async ({ page }) => {
+    await page.addInitScript(installPictureTools);
+  });
+
+  /**
+   * Opens the game and pauses it, so that every frame is the same picture until something
+   * visual happens. Returns the mean lightness of that still picture (0 to 255).
+   */
+  async function freeze(page: Page): Promise<number> {
     await page.goto("/");
     await expect(page.locator("canvas")).toBeVisible();
-    // Record the brightest flash frame: it fades out within a fraction of a second.
+    await openSettings(page);
+    await page.getByRole("switch", { name: "Pause game" }).check();
+    await expect.poll(() => page.evaluate(() => picture.isStill())).toBe(true);
+    return page.evaluate(() => picture.keep());
+  }
+
+  /** Triggers the game's flash (with its camera shake) and watches it until it is over. */
+  async function flash(page: Page): Promise<{ peak: number; darker: number }> {
     await page.evaluate(() => {
-      const overlay = document.getElementById("flash-overlay");
-      const state = window as unknown as { maxFlash: number };
-      state.maxFlash = 0;
-      new MutationObserver(() => {
-        state.maxFlash = Math.max(state.maxFlash, Number(overlay?.style.opacity ?? 0));
-      }).observe(overlay as Node, { attributes: true, attributeFilter: ["style"] });
+      picture.watch();
     });
-
     await page.keyboard.press("KeyF");
-
     await expect
-      .poll(() => page.evaluate(() => (window as unknown as { maxFlash: number }).maxFlash))
-      .toBeGreaterThan(0.5);
+      .poll(() => page.evaluate(() => picture.calmFrames()), { timeout: 20_000 })
+      .toBeGreaterThanOrEqual(3);
+    return page.evaluate(() => picture.stop());
+  }
+
+  test("F flashes the picture, and Limit flashes makes the flash milder", async ({ page }) => {
+    const still = await freeze(page);
+
+    const full = await flash(page);
+    expect(full.peak, "a near-white flash").toBeGreaterThan(still + 40);
+
+    await page.getByRole("switch", { name: "Limit flashes" }).check();
+    const limited = await flash(page);
+    // Still a flash the player notices, but a much smaller jump in brightness.
+    expect(limited.peak).toBeGreaterThan(still);
+    expect(limited.peak).toBeLessThan(full.peak - 15);
+  });
+
+  test("Less motion stops the camera shake, not the flash", async ({ page }) => {
+    const still = await freeze(page);
+
+    // A flash alone only makes pixels lighter: darker ones mean the camera moved.
+    const shaking = await flash(page);
+    expect(shaking.darker, "the camera shakes").toBeGreaterThan(0);
+
+    await page.getByRole("switch", { name: "Less motion" }).check();
+    const calm = await flash(page);
+    expect(calm.darker, "the camera stays put").toBe(0);
+    expect(calm.peak).toBeGreaterThan(still + 40);
+  });
+
+  test("a colour filter and brightness change the picture, and off is the game's own picture", async ({
+    page,
+  }) => {
+    const still = await freeze(page);
+    const compare = (tolerance: number): Promise<FrameStats> =>
+      page.evaluate((allowed) => picture.compare(allowed), tolerance);
+    const filter = page.getByRole("group", { name: "Colour filter" });
+    const brightness = page.getByRole("group", { name: "Brightness" });
+
+    await filter.getByRole("radio", { name: "Deuteranopia (green)" }).check();
+    await expect.poll(async () => (await compare(8)).changed).toBeGreaterThan(1000);
+    await expect(page.locator("#raw-config")).toContainText('"colorblindMode": "deuteranopia"');
+
+    await filter.getByRole("radio", { name: "Off" }).check();
+    // Not one pixel differs: with the settings off, SuperAble leaves the picture alone.
+    await expect.poll(async () => (await compare(0)).changed).toBe(0);
+
+    await brightness.getByRole("radio", { name: "50%", exact: true }).check();
+    await expect.poll(async () => (await compare(8)).lightness).toBeLessThan(still - 20);
+
+    await brightness.getByRole("radio", { name: "100%", exact: true }).check();
+    await expect.poll(async () => (await compare(0)).changed).toBe(0);
+  });
+
+  test("Outlines draw lines in the legend's colours around the enemy and the exit", async ({
+    page,
+  }) => {
+    await freeze(page);
+    const count = (color: string): Promise<number> =>
+      page.evaluate((wanted) => picture.count(wanted), color);
+    const legend = page.getByRole("list", { name: "Outline colours" });
+    await expect(legend.getByRole("listitem")).toHaveText(["Enemy", "Exit"]);
+    // The game shows SuperAble's colours (vermillion and sky blue unless the game picks others).
+    const colors = await legend
+      .locator(".outline-swatch")
+      .evaluateAll((swatches) =>
+        swatches.map((swatch) => getComputedStyle(swatch).backgroundColor)
+      );
+    expect(colors).toEqual(["rgb(213, 94, 0)", "rgb(86, 180, 233)"]);
+    const before = [await count(colors[0] ?? ""), await count(colors[1] ?? "")];
+
+    await page.getByRole("switch", { name: "Outlines" }).check();
+
+    for (const [index, color] of colors.entries()) {
+      await expect
+        .poll(() => count(color), { message: `a line in ${color}` })
+        .toBeGreaterThan((before[index] ?? 0) + 60);
+    }
   });
 });
 
@@ -551,7 +841,7 @@ test.describe("one-switch scanning", () => {
     await page.waitForFunction(
       (label) => document.querySelector("#action-bar .is-lit .action-name")?.textContent === label,
       action,
-      { timeout: 15_000 }
+      { timeout: 30_000 }
     );
   }
 
@@ -559,6 +849,11 @@ test.describe("one-switch scanning", () => {
     test.slow();
     await page.goto("/");
     await openSettings(page);
+    // The longest turns: this machine draws without a GPU, so a press can take a second to arrive.
+    await page
+      .getByRole("group", { name: "Scan time" })
+      .getByRole("radio", { name: "3 s" })
+      .check();
     await page.getByRole("switch", { name: "One-switch scanning" }).check();
     await expect(page.locator("#action-bar .action-name")).toHaveText(["Play"]);
     await waitUntilLit(page, "Play");

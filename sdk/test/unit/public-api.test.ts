@@ -1,3 +1,5 @@
+import type { Object3D } from "three";
+import type { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { describe, expect, expectTypeOf, it } from "vitest";
 import { version } from "../../package.json";
 import * as publicApi from "../../src/index.js";
@@ -26,11 +28,15 @@ import type {
   HeadTrackingStatus,
   InputModule,
   OnScreenActions,
+  OutlineStyle,
   PaceModule,
   PresetId,
   PresetInfo,
   SuperAble,
   SuperAbleOptions,
+  VisualModule,
+  VisualPass,
+  VisualTagRole,
 } from "../../src/index.js";
 
 /**
@@ -91,6 +97,18 @@ describe("public API", () => {
     >();
     expectTypeOf<HeadTrackingState["stream"]>().toEqualTypeOf<MediaStream | null>();
     expectTypeOf<InputModule["calibrateHead"]>().returns.toEqualTypeOf<void>();
+    expectTypeOf<SuperAble["visual"]>().toEqualTypeOf<VisualModule>();
+    expectTypeOf<SuperAble["render"]>().returns.toEqualTypeOf<void>();
+    expectTypeOf<VisualModule["tag"]>().parameter(0).toEqualTypeOf<Object3D>();
+    expectTypeOf<VisualModule["tag"]>().parameter(1).toEqualTypeOf<VisualTagRole>();
+    expectTypeOf<VisualTagRole>().toEqualTypeOf<"enemy" | "interactive" | "goal">();
+    expectTypeOf<VisualModule["getPasses"]>().returns.toEqualTypeOf<ReadonlyArray<VisualPass>>();
+    expectTypeOf<VisualModule["shouldReduceMotion"]>().returns.toEqualTypeOf<boolean>();
+    expectTypeOf<VisualModule["getOutlineStyle"]>().returns.toEqualTypeOf<OutlineStyle>();
+    expectTypeOf<OutlineStyle["colors"]>().toEqualTypeOf<Readonly<Record<VisualTagRole, string>>>();
+    expectTypeOf<OutlineStyle["width"]>().toEqualTypeOf<number>();
+    // A game's EffectComposer takes the pass as it is: composer.addPass(pass).
+    expectTypeOf<VisualPass>().toExtend<Parameters<EffectComposer["addPass"]>[0]>();
   });
 
   it("has no menu methods: the game builds its own UI", () => {
@@ -101,6 +119,7 @@ describe("public API", () => {
       "getConfig",
       "getPresets",
       "log",
+      "render",
       "resetConfig",
       "subscribe",
       "togglePreset",
