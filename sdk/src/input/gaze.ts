@@ -59,7 +59,7 @@ export class GazePointer {
     this.running = true;
     window.addEventListener("pointermove", this.onMove, { capture: true, passive: true });
     window.addEventListener("pointerdown", this.onDown, { capture: true, passive: true });
-    window.addEventListener("blur", this.onLeave);
+    window.addEventListener("blur", this.onBlur);
     document.documentElement.addEventListener("pointerleave", this.onLeave);
   }
 
@@ -70,7 +70,7 @@ export class GazePointer {
     this.running = false;
     window.removeEventListener("pointermove", this.onMove, { capture: true });
     window.removeEventListener("pointerdown", this.onDown, { capture: true });
-    window.removeEventListener("blur", this.onLeave);
+    window.removeEventListener("blur", this.onBlur);
     document.documentElement.removeEventListener("pointerleave", this.onLeave);
     this.onLeave();
   }
@@ -167,6 +167,17 @@ export class GazePointer {
   private readonly onDown = (): void => {
     this.clearTimer();
     this.clicked = true;
+  };
+
+  /**
+   * Another window took over (the eye tracker's own, for one): nothing is clicked meanwhile.
+   * The pointer may still be on a control that was clicked, which must not be clicked again.
+   */
+  private readonly onBlur = (): void => {
+    this.overArea = false;
+    if (!this.clicked) {
+      this.setTarget(null);
+    }
   };
 
   /** The pointer left the page: nothing is under it any more. */

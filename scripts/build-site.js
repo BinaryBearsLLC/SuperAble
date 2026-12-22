@@ -30,6 +30,7 @@ const pages = [
   "llms.txt",
   "skills/superable/SKILL.md",
   "skills/superable/retrofit.md",
+  "skills/superable/react-three-fiber.md",
   "skills/superable/a11yBridge.ts",
   "dist/index.d.ts",
 ];

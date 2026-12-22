@@ -20,7 +20,9 @@ export default defineConfig(
     languageOptions: {
       globals: { ...globals.browser },
       parserOptions: {
-        projectService: { allowDefaultProject: ["*.js", "playwright.config.ts"] },
+        projectService: {
+          allowDefaultProject: ["*.js", "playwright.config.ts", "playwright.firefox.config.ts"],
+        },
         tsconfigRootDir: import.meta.dirname,
       },
     },

@@ -852,6 +852,27 @@ describe("eye-gaze mode", () => {
     expect(click).not.toHaveBeenCalled();
   });
 
+  it("another window taking over neither clicks nor allows a second click", () => {
+    gazing();
+    const button = addButton();
+    const click = vi.fn();
+    button.addEventListener("click", click);
+
+    movePointer(button, 10, 10);
+    wait(200);
+    window.dispatchEvent(new Event("blur"));
+    wait(1000);
+    expect(click).not.toHaveBeenCalled();
+
+    movePointer(button, 11, 10);
+    wait(500);
+    expect(click).toHaveBeenCalledOnce();
+    window.dispatchEvent(new Event("blur"));
+    movePointer(button, 12, 10);
+    wait(1000);
+    expect(click).toHaveBeenCalledOnce();
+  });
+
   it("ignores plain text and disabled controls", () => {
     const { input } = gazing();
     const text = document.createElement("p");

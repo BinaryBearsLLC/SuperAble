@@ -50,6 +50,7 @@ Keep the repository strictly divided into two top-level code folders:
    - `npm test` — SDK unit tests (Vitest, `sdk/test/unit`).
    - `npm run lint:package` — Validates the packed SDK as consumers receive it (`publint`, `arethetypeswrong`).
    - `npm run test:e2e` — Builds `sdk/` and `demo/`, then runs browser tests in Chromium (Playwright: `sdk/test/browser`, `demo/e2e`).
+   - `npm run test:firefox` — The browser tests in Firefox (setup in `playwright.firefox.config.ts`). Not part of `check`: CI runs it in a job of its own.
    - `npm run build:site` — The demo, the guides and the package as one static site (`site/`, see `docs/RELEASING.md`). Not part of `check`.
    - `npm run dev` — Demo dev server; the SDK is rebuilt live on every change.
 4. **Test Every Behavior Change:** Add or update tests with every change. Pure logic → `sdk/test/unit`. Anything that depends on a real browser (CSS cascade, keyboard, focus, WebGL) → `sdk/test/browser`. Integration as a third-party game → `demo/e2e`.

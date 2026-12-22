@@ -21,7 +21,7 @@ The demo needs HTTPS for the webcam (every host below has it).
 ## The package on npm
 
 1. Set the version in `sdk/package.json`, run `npm install` so that the lock file follows, and run `npm run check`.
-2. Look at what will be published: `npm pack --dry-run --workspace=sdk`. It must list `dist/index.js`, `dist/index.d.ts`, `llms.txt`, the three files in `skills/superable/` and `LICENSE`, and nothing from `src` or `test`.
+2. Look at what will be published: `npm pack --dry-run --workspace=sdk`. It must list `dist/index.js`, `dist/index.d.ts`, `llms.txt`, the four files in `skills/superable/` and `LICENSE`, and nothing from `src` or `test`.
 3. Log in as a member of the npm account that owns the name, then publish. A version such as `0.1.0-alpha` needs a tag, so that `npm install superable` never picks it by itself:
 
 ```bash

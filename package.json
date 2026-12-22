@@ -24,6 +24,7 @@
     "test": "npm run test --workspace=sdk",
     "test:watch": "npm run test:watch --workspace=sdk",
     "test:e2e": "npm run build && playwright test",
+    "test:firefox": "npm run build && playwright test --config playwright.firefox.config.ts",
     "check": "npm run format:check && npm run lint && npm run typecheck && npm run test && npm run lint:package && npm run test:e2e"
   },
   "devDependencies": {
