@@ -273,6 +273,6 @@ Run the game and check each point; do not report a point that was not run.
 - The picture settings change the game's WebGL canvas, not HTML or video on top of it.
 - `renderer.setEffects()` of recent Three.js versions is not supported: use an `EffectComposer`.
 - Sprites, points, fat lines and shapes made by a custom vertex shader get no correct outline.
-- The flash limiter lowers the risk; it is not a certificate. Avoid strobes in the game itself.
+- The flash limiter lowers the risk; it is not a certificate. Avoid strobes in the game itself. With it on, a game that draws only when something changes has to go on drawing for a second after each change.
 - Webcam head-tracking downloads its files from a public CDN only when the player turns it on; `headTracking: { wasmUrl, modelUrl }` in the constructor points to copies the game hosts.
 - Desktop Chrome, Edge and Firefox are the target. There is no touch input and no screen-reader description of the 3D world.

@@ -1,14 +1,19 @@
 import {
   BackSide,
   Color,
+  CustomBlending,
   DoubleSide,
   FrontSide,
+  MaxEquation,
   MeshBasicMaterial,
   NearestFilter,
+  NormalBlending,
+  Object3D,
+  OneFactor,
   UnsignedByteType,
   WebGLRenderTarget,
 } from "three";
-import type { Camera, Material, Object3D, Scene, Side, Vector4, WebGLRenderer } from "three";
+import type { Camera, Material, Scene, Side, Vector4, WebGLRenderer } from "three";
 import type { VisualTagRole } from "./types.js";
 
 export const ROLES: ReadonlyArray<VisualTagRole> = ["enemy", "interactive", "goal"];
@@ -27,22 +32,25 @@ type Drawable = Object3D & {
   isLine?: boolean;
   isSprite?: boolean;
   isPoints?: boolean;
+  isBatchedMesh?: boolean;
 };
 
-const ignoreDraw = (): void => undefined;
+const MOST_MATERIALS = 200;
 
 /** The game never shows it: an invisible hitbox, for example. */
 function isInvisible(material: Material): boolean {
   return !material.visible || (material.transparent && material.opacity === 0);
 }
 
-/** Glass, smoke, screen effects: the player sees what is behind. */
+/** Glass, smoke, a cage, a backdrop, screen effects: the player sees what is behind. */
 function isSeeThrough(material: Material): boolean {
   const { transmission } = material as { transmission?: number };
   return (
     isInvisible(material) ||
     material.transparent ||
     !material.depthWrite ||
+    !material.depthTest ||
+    (material as { wireframe?: boolean }).wireframe === true ||
     (transmission !== undefined && transmission > 0)
   );
 }
@@ -107,6 +115,10 @@ export class TagMask {
   ): WebGLRenderTarget | null {
     const { scene, camera } = this.host.view;
     const target = this.getTarget(width, height);
+    if (this.flat.size > MOST_MATERIALS) {
+      // A game that keeps making new cut-open objects leaves unused ones behind.
+      this.clearFlat();
+    }
     if (viewport) {
       target.viewport.copy(viewport);
     } else {
@@ -169,6 +181,10 @@ export class TagMask {
   public dispose(): void {
     this.target?.dispose();
     this.target = null;
+    this.clearFlat();
+  }
+
+  private clearFlat(): void {
     for (const material of this.flat.values()) {
       material.dispose();
     }
@@ -196,30 +212,44 @@ export class TagMask {
       return;
     }
     const role = this.host.tags.get(object) ?? outerRole;
-    // Callbacks of the game (reflections drawn on the side, for example) are for its own draws.
-    const own = object as { onBeforeRender?: unknown; onAfterRender?: unknown };
-    let keepsCallbacks = false;
+    this.silence(object);
     if ((object as Partial<Drawable>).material !== undefined) {
-      keepsCallbacks = this.sort(object as Drawable, role);
-    }
-    if (!keepsCallbacks) {
-      for (const name of ["onBeforeRender", "onAfterRender"] as const) {
-        if (Object.prototype.hasOwnProperty.call(object, name)) {
-          const callback = own[name];
-          own[name] = ignoreDraw;
-          this.undo.push(() => {
-            own[name] = callback;
-          });
-        }
-      }
+      this.sort(object as Drawable, role);
     }
     for (const child of object.children) {
       this.visit(child, role);
     }
   }
 
-  /** True when the object is drawn with its own material, and so needs its callbacks. */
-  private sort(object: Drawable, role: VisualTagRole | undefined): boolean {
+  /**
+   * Callbacks of the game (a mirror that draws its reflection, values set for each object) are
+   * for its own draw, and expect its own materials. What they set then still holds.
+   */
+  private silence(object: Object3D): void {
+    const own = object as unknown as Record<string, unknown>;
+    for (const name of ["onBeforeRender", "onAfterRender"] as const) {
+      const callback = own[name];
+      // A BatchedMesh needs its own, from Three.js, to draw at all.
+      const prototype: unknown = (object as Drawable).isBatchedMesh
+        ? Object.getPrototypeOf(object)
+        : Object3D.prototype;
+      const neutral = (prototype as Record<string, unknown>)[name];
+      if (callback === neutral) {
+        continue;
+      }
+      const isOwn = Object.prototype.hasOwnProperty.call(object, name);
+      own[name] = neutral;
+      this.undo.push(() => {
+        if (isOwn) {
+          own[name] = callback;
+        } else {
+          delete own[name];
+        }
+      });
+    }
+  }
+
+  private sort(object: Drawable, role: VisualTagRole | undefined): void {
     const { material, layers } = object;
     this.borrowed.push(object);
     this.materials.push(material);
@@ -231,16 +261,16 @@ export class TagMask {
         this.tagged.push({ object, role });
       }
       layers.mask = 0;
-      return false;
+      return;
     }
     if (object.isSprite || every(material, isSeeThrough)) {
       layers.mask = 0;
-      return false;
+      return;
     }
     this.solid.push(object);
     if (hasShape && !some(material, shapesItself)) {
       object.material = this.getFlat(material, null);
-      return false;
+      return;
     }
     for (const one of Array.isArray(material) ? material : [material]) {
       const { colorWrite } = one;
@@ -249,7 +279,6 @@ export class TagMask {
         one.colorWrite = colorWrite;
       });
     }
-    return true;
   }
 
   private getFlat(original: Material, role: VisualTagRole | null): Material;
@@ -266,14 +295,28 @@ export class TagMask {
     }
     const side: Side =
       original.side === DoubleSide || original.side === BackSide ? original.side : FrontSide;
-    const visible = role === null ? !isSeeThrough(original) : !isInvisible(original);
-    const key = `${role ?? "depth"}:${side}:${visible}`;
+    const seeThrough = isSeeThrough(original);
+    const visible = role === null ? !seeThrough : !isInvisible(original);
+    const { depthTest } = original;
+    const planes = original.clippingPlanes?.length ? original.clippingPlanes : null;
+    // Clipping planes belong to one material of the game; the rest is shared by all.
+    const key = [role ?? "depth", side, visible, seeThrough, depthTest, planes && original.uuid]
+      .map(String)
+      .join();
     let material = this.flat.get(key);
     if (!material) {
       material = createFlatMaterial(role, side);
       material.visible = visible;
+      material.depthTest = depthTest;
+      if (role !== null && seeThrough) {
+        // What is tagged behind tagged glass is still seen, and keeps its line.
+        material.transparent = true;
+        material.depthWrite = false;
+      }
       this.flat.set(key, material);
     }
+    material.clippingPlanes = planes;
+    material.clipIntersection = original.clipIntersection;
     return material;
   }
 }
@@ -285,6 +328,11 @@ function createFlatMaterial(role: VisualTagRole | null, side: Side): MeshBasicMa
     fog: false,
     toneMapped: false,
     colorWrite: role !== null,
+    // Roles add up where they overlap.
+    blending: role === null ? NormalBlending : CustomBlending,
+    blendEquation: MaxEquation,
+    blendSrc: OneFactor,
+    blendDst: OneFactor,
   });
   const index = role === null ? -1 : ROLES.indexOf(role);
   const channels = [0, 1, 2].map((channel) => (channel === index ? "1.0" : "0.0")).join(", ");

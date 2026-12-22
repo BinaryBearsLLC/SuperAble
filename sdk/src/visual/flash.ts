@@ -44,6 +44,12 @@ export const RED_WEIGHT = 1.6;
 /** The screen is split into at most this many regions. */
 export const FLASH_COLUMNS = 16;
 export const FLASH_ROWS = 9;
+/**
+ * A region that is held back stays a little so for its neighbours too, so that no hard border
+ * shows; how fast that wears off, per second. Slower than a strobe, or what moves next to one
+ * would start to flicker with it.
+ */
+export const SHARE_RECOVERY = 4;
 
 export interface FlashState {
   /** The level shown at the last frame. */

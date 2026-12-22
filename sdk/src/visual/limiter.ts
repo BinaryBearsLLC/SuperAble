@@ -16,10 +16,12 @@ import {
   BLOCKS_SHADER,
   COPY_SHADER,
   REGIONS_SHADER,
+  SHARE_DETAIL,
   SHARE_SHADER,
   SHOWN_SHADER,
   SOFT_SHARE_SHADER,
   STATE_SHADER,
+  WHOLE_SHADER,
 } from "./shaders.js";
 
 type Pair = [WebGLRenderTarget, WebGLRenderTarget];
@@ -31,15 +33,17 @@ interface Targets {
   regions: WebGLRenderTarget;
   state: Pair;
   /** How much of its rise each region may show, and the same without hard borders. */
-  share: WebGLRenderTarget;
+  share: Pair;
   softShare: WebGLRenderTarget;
+  /** One pixel: how much of what is left the screen as a whole may show. */
+  whole: WebGLRenderTarget;
 }
 
 /** What the composite needs to limit a pixel. */
 export interface LimiterResult {
   readonly shown: Texture;
   readonly share: Texture;
-  readonly shareScale: Vector2;
+  readonly whole: Texture;
 }
 
 /**
@@ -49,16 +53,21 @@ export interface LimiterResult {
 export class FlashLimiter {
   private targets: Targets | null = null;
   private lastFrameAt = 0;
+  /** How long the last frame took, in seconds. */
+  private lastSeconds = 0;
   /** The next frame is the first one: it is shown as it is. */
   private restart = true;
+  /** The last frame was the first one. */
+  private restarted = true;
   private readonly size = new Vector2(0, 0);
-  private readonly shareScale = new Vector2(1, 1);
+  private readonly blockCount = new Vector2(1, 1);
 
   private readonly blocks;
   private readonly regions;
   private readonly share;
   private readonly state;
   private readonly softShare;
+  private readonly whole;
   private readonly shown;
   private readonly copy;
 
@@ -69,29 +78,35 @@ export class FlashLimiter {
       tDiffuse: { value: null },
       tShown: { value: null },
       uSize: { value: this.size },
+      uBlocks: { value: this.blockCount },
     });
     this.regions = createShader(REGIONS_SHADER, {
       tBlocks: { value: null },
-      uBlocks: { value: new Vector2(1, 1) },
+      uBlocks: { value: this.blockCount },
       uSize: { value: this.size },
     });
-    const state = { tRegions: { value: null }, tState: { value: null }, uSeconds: { value: 0 } };
-    this.share = createShader(SHARE_SHADER, { ...state, uRegions: { value: new Vector2(1, 1) } });
-    this.state = createShader(STATE_SHADER, {
-      ...state,
-      tShare: { value: null },
+    const createStateUniforms = (): Record<string, { value: unknown }> => ({
+      tRegions: { value: null },
+      tState: { value: null },
+      uSeconds: { value: 0 },
       uReset: { value: 1 },
     });
-    this.softShare = createShader(SOFT_SHARE_SHADER, {
-      tShare: { value: null },
-      uReset: { value: 1 },
+    this.state = createShader(STATE_SHADER, createStateUniforms());
+    this.share = createShader(SHARE_SHADER, {
+      ...createStateUniforms(),
+      tHeld: { value: null },
+    });
+    this.softShare = createShader(SOFT_SHARE_SHADER, { tShare: { value: null } });
+    this.whole = createShader(WHOLE_SHADER, {
+      ...createStateUniforms(),
+      tSoft: { value: null },
     });
     this.shown = createShader(SHOWN_SHADER, {
       ...grade,
       tDiffuse: { value: null },
       tShown: { value: null },
       tShare: { value: null },
-      uShareScale: { value: this.shareScale },
+      tWhole: { value: null },
     });
     this.copy = createShader(COPY_SHADER, { tDiffuse: { value: null } });
   }
@@ -134,42 +149,56 @@ export class FlashLimiter {
     setUniform(this.regions, "tBlocks", targets.blocks.texture);
     draw(this.regions, targets.regions);
 
-    // The regions, their state and the time are shared by the next two shaders.
+    // Where the last frame left each region, judged by what was really shown.
     const [stateBefore, stateNow] = targets.state;
     setUniform(this.state, "tRegions", targets.regions.texture);
     setUniform(this.state, "tState", stateBefore.texture);
-    setUniform(this.state, "uSeconds", seconds);
-    draw(this.share, targets.share);
-    setUniform(this.state, "tShare", targets.share.texture);
-    setUniform(this.state, "uReset", this.restart ? 1 : 0);
+    setUniform(this.state, "uSeconds", this.lastSeconds);
+    setUniform(this.state, "uReset", this.restarted ? 1 : 0);
     draw(this.state, stateNow);
 
-    // The first frame is shown as it is: nothing is known yet that it could be a flash of.
-    setUniform(this.softShare, "tShare", targets.share.texture);
-    setUniform(this.softShare, "uReset", this.restart ? 1 : 0);
+    // What each region may show now. The first frame is shown as it is: nothing is known yet
+    // that it could be a flash of.
+    const [shareBefore, shareNow] = targets.share;
+    for (const material of [this.share, this.whole]) {
+      setUniform(material, "tRegions", targets.regions.texture);
+      setUniform(material, "tState", stateNow.texture);
+      setUniform(material, "uSeconds", seconds);
+      setUniform(material, "uReset", this.restart ? 1 : 0);
+    }
+    setUniform(this.share, "tHeld", shareBefore.texture);
+    draw(this.share, shareNow);
+    setUniform(this.softShare, "tShare", shareNow.texture);
     draw(this.softShare, targets.softShare);
+    setUniform(this.whole, "tSoft", targets.softShare.texture);
+    draw(this.whole, targets.whole);
+
+    this.lastSeconds = seconds;
+    this.restarted = this.restart;
     // While the graphics card is lost nothing is remembered: the first frame after it counts.
     this.restart = renderer.getContext().isContextLost();
 
     setUniform(this.shown, "tDiffuse", input);
     setUniform(this.shown, "tShown", shownBefore.texture);
     setUniform(this.shown, "tShare", targets.softShare.texture);
+    setUniform(this.shown, "tWhole", targets.whole.texture);
     draw(this.shown, shownNow);
 
     targets.shown = [shownNow, shownBefore];
     targets.state = [stateNow, stateBefore];
+    targets.share = [shareNow, shareBefore];
     return {
       shown: shownBefore.texture,
       share: targets.softShare.texture,
-      shareScale: this.shareScale,
+      whole: targets.whole.texture,
     };
   }
 
   /** Frees the graphics memory; the limiter starts afresh if it is used again. */
   public dispose(): void {
     if (this.targets) {
-      const { shown, blocks, regions, state, share, softShare } = this.targets;
-      for (const target of [...shown, blocks, regions, ...state, share, softShare]) {
+      const { shown, blocks, regions, state, share, softShare, whole } = this.targets;
+      for (const target of [...shown, blocks, regions, ...state, ...share, softShare, whole]) {
         target.dispose();
       }
       this.targets = null;
@@ -180,6 +209,7 @@ export class FlashLimiter {
       this.share,
       this.state,
       this.softShare,
+      this.whole,
       this.shown,
       this.copy,
     ]) {
@@ -201,23 +231,11 @@ export class FlashLimiter {
     this.size.set(width, height);
     const blocksX = Math.ceil(width / BLOCK);
     const blocksY = Math.ceil(height / BLOCK);
-    const perRegionX = Math.ceil(blocksX / FLASH_COLUMNS);
-    const perRegionY = Math.ceil(blocksY / FLASH_ROWS);
-    setUniform(this.regions, "uBlocks", new Vector2(blocksX, blocksY));
-    // On small pictures the last regions can lie wholly outside of it.
-    setUniform(
-      this.share,
-      "uRegions",
-      new Vector2(Math.ceil(blocksX / perRegionX), Math.ceil(blocksY / perRegionY))
-    );
+    this.blockCount.set(blocksX, blocksY);
     setDefines(this.regions, {
-      SA_BLOCKS_X: String(perRegionX),
-      SA_BLOCKS_Y: String(perRegionY),
+      SA_BLOCKS_X: String(Math.ceil(width / (BLOCK * FLASH_COLUMNS)) + 1),
+      SA_BLOCKS_Y: String(Math.ceil(height / (BLOCK * FLASH_ROWS)) + 1),
     });
-    this.shareScale.set(
-      width / (perRegionX * BLOCK * FLASH_COLUMNS),
-      height / (perRegionY * BLOCK * FLASH_ROWS)
-    );
 
     // Averages need more than 8 bits; the levels per pixel are packed into plain bytes.
     const type = renderer.extensions.has("EXT_color_buffer_float") ? FloatType : HalfFloatType;
@@ -225,14 +243,21 @@ export class FlashLimiter {
     const createShown = (): WebGLRenderTarget => createTarget(width, height, UnsignedByteType);
     const targets: Targets = {
       shown: [createShown(), createShown()],
-      blocks: createTarget(blocksX, blocksY, type),
-      regions: old?.regions ?? createTarget(FLASH_COLUMNS, FLASH_ROWS, type),
+      // Two halves: this frame, and what the last one showed.
+      blocks: createTarget(blocksX, blocksY * 2, type),
+      regions: old?.regions ?? createTarget(FLASH_COLUMNS, FLASH_ROWS * 2, type),
       state: old?.state ?? [
         createTarget(FLASH_COLUMNS, FLASH_ROWS * 2, type),
         createTarget(FLASH_COLUMNS, FLASH_ROWS * 2, type),
       ],
-      share: old?.share ?? createTarget(FLASH_COLUMNS, FLASH_ROWS, type),
-      softShare: old?.softShare ?? createTarget(FLASH_COLUMNS, FLASH_ROWS, HalfFloatType, true),
+      share: old?.share ?? [
+        createTarget(FLASH_COLUMNS, FLASH_ROWS, type),
+        createTarget(FLASH_COLUMNS, FLASH_ROWS, type),
+      ],
+      softShare:
+        old?.softShare ??
+        createTarget(FLASH_COLUMNS * SHARE_DETAIL, FLASH_ROWS * SHARE_DETAIL, HalfFloatType, true),
+      whole: old?.whole ?? createTarget(1, 1, type),
     };
     if (old) {
       // Another canvas size in the middle of the game: what was shown still counts.

@@ -45,8 +45,13 @@ const FIXTURE = `<!doctype html>
       window.clock = 1000;
       performance.now = () => window.clock;
 
+      const canvas = document.getElementById("game");
       const renderer = new THREE.WebGLRenderer({
-        canvas: document.getElementById("game"),
+        canvas,
+        // Some games create the context themselves.
+        ...(options.has("opaque") && {
+          context: canvas.getContext("webgl2", { alpha: false, preserveDrawingBuffer: true }),
+        }),
         antialias: options.has("antialias"),
         alpha: options.has("alpha"),
         preserveDrawingBuffer: true,
@@ -169,6 +174,29 @@ const FIXTURE = `<!doctype html>
           gl.readPixels(x * scale + half, size.y - 1 - (y * scale + half), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, out);
           return Array.from(out).slice(0, options.has("alpha") ? 4 : 3);
         },
+        /** The red channel of a row of the picture, in pixels of the graphics card. */
+        readRow: (y) => {
+          const gl = renderer.getContext();
+          const out = new Uint8Array(gl.drawingBufferWidth * 4);
+          renderer.setRenderTarget(null);
+          gl.readPixels(0, y, gl.drawingBufferWidth, 1, gl.RGBA, gl.UNSIGNED_BYTE, out);
+          return Array.from(out).filter((_, index) => index % 4 === 0);
+        },
+        /** A class of the game with its own drawing hook, as a method. */
+        addMirror: () => {
+          class Mirror extends THREE.Mesh {
+            calls = 0;
+            onBeforeRender(...[, , , , material]) {
+              // Works only with the material the game gave it.
+              if (material !== this.material || !material.userData.isMirror) throw new Error("not mine");
+              this.calls += 1;
+            }
+          }
+          const mirror = new Mirror(new THREE.PlaneGeometry(4, 4), flat(0.05, 0.05, 0.05));
+          mirror.material.userData.isMirror = true;
+          scene.add(mirror);
+          return mirror;
+        },
         /** A game with its own EffectComposer; SuperAble's passes come last. */
         createComposer: ({ withPasses = true } = {}) => {
           const composer = new EffectComposer(renderer);
@@ -207,6 +235,7 @@ interface FixtureObject {
   position: { x: number; z: number };
   scale: { set(x: number, y: number, z: number): void };
   layers: { mask: number };
+  renderOrder: number;
   onBeforeRender: () => void;
 }
 
@@ -229,6 +258,8 @@ interface FixtureWindow {
   // The real Three.js; only what the tests use is described.
   THREE: {
     ACESFilmicToneMapping: number;
+    Plane: new (normal: unknown, constant: number) => unknown;
+    Vector3: new (x: number, y: number, z: number) => unknown;
     Color: new () => { setRGB(r: number, g: number, b: number): unknown };
     SpriteMaterial: new (options: object) => unknown;
     Sprite: new (material: unknown) => FixtureObject;
@@ -237,6 +268,7 @@ interface FixtureWindow {
     render: (scene: unknown, camera: unknown) => void;
     toneMapping: number;
     toneMappingExposure: number;
+    localClippingEnabled: boolean;
     setSize: (width: number, height: number) => void;
     setViewport: (x: number, y: number, width: number, height: number) => void;
     setScissor: (x: number, y: number, width: number, height: number) => void;
@@ -266,6 +298,8 @@ interface FixtureWindow {
   readState: () => Record<string, unknown>;
   pixel: (x: number, y: number) => Bytes;
   rowMean: (y: number, x1: number, x2: number) => number;
+  readRow: (y: number) => number[];
+  addMirror: () => FixtureObject & { calls: number };
   createComposer: (options?: { withPasses: boolean }) => { render: () => void };
   square: FixtureObject;
 }
@@ -429,6 +463,34 @@ test.describe("flash limiter", () => {
     );
 
   const byte = (linear: number): number => Math.round(linearToSrgb(linear) * 255);
+
+  /** The most flashes in any one second (60 frames): rises of 0.1 or more after such a fall. */
+  const countFlashes = (levels: number[]): number => {
+    const rises: number[] = [];
+    let low = levels[0]!;
+    let high = levels[0]!;
+    let isUp = false;
+    levels.forEach((level, frame) => {
+      if (isUp) {
+        high = Math.max(high, level);
+        if (high - level >= 0.1) {
+          isUp = false;
+          low = level;
+        }
+      } else {
+        low = Math.min(low, level);
+        if (level - low >= 0.1) {
+          isUp = true;
+          high = level;
+          rises.push(frame);
+        }
+      }
+    });
+    return Math.max(
+      0,
+      ...rises.map((from) => rises.filter((at) => at >= from && at < from + 60).length)
+    );
+  };
   /** The most the whole screen may brighten in one of these frames. */
   const STEP = SCREEN_RISE_SPEED * 0.016;
 
@@ -512,6 +574,45 @@ test.describe("flash limiter", () => {
 
     expect(new Set(result.still)).toEqual(new Set([byte(0.6)]));
     expect(Math.max(...result.bar.slice(90))).toBeLessThan(byte(0.15));
+  });
+
+  test("what moves next to a strobe does not flicker with it, and stays bright further away", async ({
+    page,
+  }) => {
+    // A strobe of 100 × 80 pixels, 10 times a second, on stripes that scroll.
+    const drawAll = (limited: boolean): Promise<{ near: number[]; away: number[] }> =>
+      page.evaluate((antiFlashEnabled) => {
+        const { sdk, scene, addPlane, rowMean } = game();
+        sdk.updateConfig({ visual: { antiFlashEnabled } });
+        for (const child of [...scene.children]) scene.remove(child);
+        game().setBackground(0, 0, 0);
+        const stripes = game().addGroup();
+        for (let index = 0; index < 86; index += 1) {
+          addPlane({ w: 0.1, h: 9, x: -8.55 + index * 0.2, grey: 1, parent: stripes });
+        }
+        const patch = { w: 5, h: 4, x: -0.5, y: 0.5 };
+        const white = addPlane({ ...patch, z: 1, grey: 1 });
+        addPlane({ ...patch, z: 0.5, grey: 0 });
+        const near: number[] = [];
+        const away: number[] = [];
+        for (let frame = 0; frame < 150; frame += 1) {
+          game().clock += 1000 / 60;
+          white.visible = frame % 6 >= 3;
+          stripes.position.x = (frame % 4) * 0.05;
+          sdk.render();
+          // The region at the right of the strobe, and one four regions further.
+          near.push(rowMean(90, 200, 220));
+          away.push(rowMean(90, 280, 300));
+        }
+        return { near, away };
+      }, limited);
+
+    const free = await drawAll(false);
+    const limited = await drawAll(true);
+
+    expect(countFlashes(free.near)).toBe(0);
+    expect(countFlashes(limited.near)).toBeLessThanOrEqual(3);
+    expect(Math.min(...limited.away)).toBeGreaterThan(0.45);
   });
 
   test("something bright that moves across the screen stays as bright as it is", async ({
@@ -778,6 +879,90 @@ test.describe("outlines around tagged objects", () => {
 
     expectColor(pixels.body, VERMILLION);
     expectColor(pixels.hitbox, shown(BACKGROUND));
+  });
+
+  test("a cage of wires, a backdrop without depth and a wall cut open do not hide it", async ({
+    page,
+  }) => {
+    const lines = await page.evaluate(() => {
+      const { THREE, scene, sdk, pixel, addPlane } = game();
+      game().renderer.localClippingEnabled = true;
+      sdk.visual.tag(game().square, "enemy");
+      const wall = { w: 7, h: 9, x: -4.5, z: 5, grey: 0.2 };
+      const line = (options: object): Bytes => {
+        const plane = addPlane({ ...wall, ...options });
+        sdk.render();
+        const result = pixel(118, 90);
+        scene.remove(plane);
+        return result;
+      };
+      // Keeps what is above, or below, the middle of the picture (row 90).
+      const cut = (up: number, y: number): unknown[] => [
+        new THREE.Plane(new THREE.Vector3(0, up, 0), y),
+      ];
+      return {
+        wires: line({ wireframe: true }),
+        cutAway: line({ clippingPlanes: cut(1, -2) }),
+        notThere: line({ clippingPlanes: cut(1, 2) }),
+      };
+    });
+
+    expectColor(lines.wires, VERMILLION);
+    expectColor(lines.cutAway, VERMILLION);
+    expectColor(lines.notThere, shown([0.2, 0.2, 0.2]));
+  });
+
+  test("what is tagged behind tagged glass, or drawn over everything, keeps its line", async ({
+    page,
+  }) => {
+    const pixels = await page.evaluate(() => {
+      const { sdk, pixel, addPlane, scene } = game();
+      sdk.visual.tag(game().square, "enemy");
+      const glass = addPlane({ w: 8, h: 8, z: 2, grey: 1, transparent: true, opacity: 0.01 });
+      sdk.visual.tag(glass, "interactive");
+      sdk.render();
+      const behind = { enemy: pixel(118, 90), glass: pixel(78, 90) };
+      scene.remove(glass);
+      // A marker that shows through walls.
+      addPlane({ w: 16, h: 9, z: 3, grey: 0.2 });
+      const marker = addPlane({ w: 2, h: 2, x: 5, grey: 0.05, depthTest: false });
+      sdk.visual.tag(marker, "goal");
+      marker.renderOrder = 1;
+      sdk.render();
+      return { ...behind, marker: pixel(238, 90), hidden: pixel(118, 90) };
+    });
+
+    expectColor(pixels.enemy, VERMILLION);
+    expectColor(pixels.glass, [240, 228, 66]);
+    expectColor(pixels.marker, SKY_BLUE);
+    expectColor(pixels.hidden, shown([0.2, 0.2, 0.2]));
+  });
+
+  test("a class with its own drawing hook can be tagged, and the hook runs once per frame", async ({
+    page,
+  }) => {
+    const result = await page.evaluate(() => {
+      const { sdk, pixel, scene, addMirror } = game();
+      scene.remove(game().square);
+      const mirror = addMirror();
+      sdk.visual.tag(mirror, "enemy");
+      sdk.render();
+      const line = pixel(118, 90);
+      sdk.visual.untag(mirror);
+      sdk.visual.tag(game().addPlane({ w: 1, h: 1, x: 5 }), "goal");
+      sdk.render();
+      return {
+        line,
+        goal: pixel(248, 90),
+        calls: mirror.calls,
+        untouched: !Object.prototype.hasOwnProperty.call(mirror, "onBeforeRender"),
+      };
+    });
+
+    expectColor(result.line, VERMILLION);
+    expectColor(result.goal, SKY_BLUE);
+    expect(result.calls).toBe(2);
+    expect(result.untouched).toBe(true);
   });
 
   test("a tagged part of a tagged object keeps its own role, and its own looks", async ({
@@ -1171,6 +1356,93 @@ test("works on an antialiased high-density canvas, and after the game resizes it
   expectColor(result.before.far, half);
   expectColor(result.after.line, [213, 94, 0]);
   expectColor(result.after.far, half);
+});
+
+test("the picture stays sharp when the pixel ratio does not divide the canvas evenly", async ({
+  page,
+}) => {
+  await openGame(page, "?ratio=1.5");
+
+  const rows = await page.evaluate(() => {
+    const { renderer, scene, camera, sdk } = game();
+    // 481.5 pixels wide: the canvas gets 481. Black and white lines as thin as they come.
+    renderer.setSize(321, 180);
+    game().setBackground(0, 0, 0);
+    for (let index = 0; index < 160; index += 1) {
+      game().addPlane({ w: 0.05, h: 9, x: -8 + index * 0.1, grey: 1 });
+    }
+    renderer.render(scene, camera);
+    const own = game().readRow(100);
+    // Next to no change: the pass runs, and every pixel has to come back where it was.
+    sdk.updateConfig({ visual: { brightness: 0.999 } });
+    sdk.render();
+    return { own, superable: game().readRow(100) };
+  });
+
+  expect(rows.own).toHaveLength(481);
+  expect(new Set(rows.own).size).toBeGreaterThan(1);
+  rows.superable.forEach((value, index) => {
+    expect(Math.abs(value - rows.own[index]!), `pixel ${index}`).toBeLessThanOrEqual(1);
+  });
+});
+
+test("on a see-through canvas the page shows through as before", async ({ page }) => {
+  await openGame(page, "?alpha");
+
+  const pixels = await page.evaluate(() => {
+    const { scene, renderer, sdk, pixel, addPlane } = game();
+    scene.background = null;
+    renderer.setClearColor(0x000000, 0);
+    addPlane({ w: 4, h: 4, x: -4, grey: 1, transparent: true, opacity: 0.2 });
+    addPlane({ w: 4, h: 4, x: 4, grey: 1 });
+    const look = (visual: object): Bytes[] => {
+      sdk.updateConfig({ visual });
+      sdk.render();
+      return [pixel(160, 10), pixel(80, 90), pixel(240, 90)];
+    };
+    return {
+      own: look({}),
+      bright: look({ brightness: 1.5 }),
+      soft: look({ brightness: 1, contrast: 0.5 }),
+      steady: look({ contrast: 1, antiFlashEnabled: true }),
+    };
+  });
+
+  // Nothing there stays nothing; white at a fifth stays white at a fifth.
+  expect(pixels.own[0]).toEqual([0, 0, 0, 0]);
+  expect(pixels.own[1]).toEqual([51, 51, 51, 51]);
+  expect(pixels.bright).toEqual(pixels.own);
+  expect(pixels.steady).toEqual(pixels.own);
+  expect(pixels.soft[0]).toEqual([0, 0, 0, 0]);
+  // The colour of a solid object, at a fifth.
+  const solid = pixels.soft[2]![0];
+  expect(solid).toBeLessThan(230);
+  const fifth = Math.round(solid / 5);
+  expectColor(pixels.soft[1]!.slice(0, 3) as Bytes, [fifth, fifth, fifth], 1);
+  expect(pixels.soft[1]!.at(-1)).toBe(51);
+});
+
+test("a context without alpha that the game created keeps the game's picture, and says why", async ({
+  page,
+}) => {
+  await openGame(page, "?opaque");
+
+  const pixels = await page.evaluate(() => {
+    const { sdk, pixel } = game();
+    game().setBackground(0.5, 0.5, 0.5);
+    sdk.updateConfig({ visual: { brightness: 0.5 } });
+    sdk.render();
+    sdk.render();
+    const standalone = pixel(160, 90);
+    game().createComposer().render();
+    return { standalone, composer: pixel(160, 90) };
+  });
+
+  expectColor(pixels.standalone, shown([0.5, 0.5, 0.5]));
+  expectColor(pixels.composer, shown([0.25, 0.25, 0.25]));
+  const warnings = problems.filter((text) => text.includes("alpha: false"));
+  expect(warnings).toHaveLength(1);
+  problems = problems.filter((text) => !warnings.includes(text));
 });
 
 test("reduced motion follows the player's setting and the system's", async ({ page }) => {

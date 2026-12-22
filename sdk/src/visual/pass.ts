@@ -59,7 +59,7 @@ export class SuperAblePass implements VisualPass {
     tDiffuse: { value: null },
     tShown: { value: null },
     tShare: { value: null },
-    uShareScale: { value: new Vector2(1, 1) },
+    tWhole: { value: null },
     tSpread: { value: null },
     uTexel: { value: this.texel },
     uWidth: { value: 3 },
@@ -191,7 +191,7 @@ export class SuperAblePass implements VisualPass {
         );
         setUniform(this.composite, "tShown", limited.shown);
         setUniform(this.composite, "tShare", limited.share);
-        setUniform(this.composite, "uShareScale", limited.shareScale);
+        setUniform(this.composite, "tWhole", limited.whole);
         defines.SA_FLASH = "";
       }
       if (this.outline) {

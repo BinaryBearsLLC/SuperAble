@@ -37,6 +37,7 @@ export class Visual implements VisualModule {
   private readonly drawnTo = new Vector4();
   private disposed = false;
   private warnedAboutTarget = false;
+  private canCopy: boolean | undefined;
   private reducedMotionQuery: MediaQueryList | null | undefined;
 
   constructor(
@@ -154,13 +155,19 @@ export class Visual implements VisualModule {
     if (width < 1 || height < 1) {
       return;
     }
+    if (!this.canCopyCanvas()) {
+      return;
+    }
     const screen = this.copyScreen(width, height);
     // The picture is put back over the whole canvas, whatever part of it the game draws to.
     renderer.getViewport(this.viewport);
     renderer.getCurrentViewport(this.drawnTo);
     const scissor = renderer.getScissorTest();
-    renderer.getSize(this.size);
-    renderer.setViewport(0, 0, this.size.x, this.size.y);
+    // From the pixels, not from the size in CSS pixels: with a fractional pixel ratio that one
+    // can come out a pixel wider than the canvas, which would blur the picture. The quarter
+    // makes both ways of rounding (down, or to the nearest) end on the right number.
+    const ratio = renderer.getPixelRatio();
+    renderer.setViewport(0, 0, (width + 0.25) / ratio, (height + 0.25) / ratio);
     renderer.setScissorTest(false);
     try {
       pass.draw(renderer, screen, null, width, height, this.drawnTo);
@@ -186,6 +193,21 @@ export class Visual implements VisualModule {
       return;
     }
     this.pass.update(this.store.get().visual, this.style);
+  }
+
+  /** False when the game created the WebGL context itself, without an alpha channel. */
+  private canCopyCanvas(): boolean {
+    if (this.canCopy === undefined) {
+      this.canCopy = this.renderer.getContext().getContextAttributes()?.alpha !== false;
+      if (!this.canCopy) {
+        console.warn(
+          "[SuperAble] The visual settings are off: the game's own WebGL context was created with " +
+            "{ alpha: false }. Create it with alpha: true, or draw through an EffectComposer with " +
+            "visual.getPasses()."
+        );
+      }
+    }
+    return this.canCopy;
   }
 
   /** A texture with what is on the canvas right now. */

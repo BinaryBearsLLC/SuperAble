@@ -11,6 +11,7 @@ import {
   RIPPLE_SHARE,
   RISE_SPEED,
   SCREEN_RISE_SPEED,
+  SHARE_RECOVERY,
 } from "./flash.js";
 
 /**
@@ -58,11 +59,22 @@ vec3 saGrade(vec3 display) {
   #endif
   return min(c, 1.0);
 }
+
+// How much of the web page behind a see-through canvas the pixel covers. Its colour has been
+// multiplied by that; light that only adds to the page (alpha 0) counts as its own cover.
+float saCover(vec4 texel) {
+  vec4 t = clamp(texel, 0.0, 1.0);
+  return max(t.a, max(t.r, max(t.g, t.b)));
+}
+
+vec3 saGradeTexel(vec4 texel, float cover) {
+  return cover > 0.0 ? saGrade(clamp(texel.rgb, 0.0, 1.0) / cover) : vec3(0.0);
+}
 `;
 
 /**
- * Flash limiter, per pixel. The levels are brightness and saturated red. \`tShown\` keeps what
- * was shown at the last frame (two levels of 16 bits); \`tShare\` how much of a rise each region
+ * Flash limiter, per pixel. The levels are brightness and saturated red. `tShown` keeps what
+ * was shown at the last frame (two levels of 16 bits); `tShare` how much of a rise each region
  * lets through now. A pixel that did not get brighter is never touched.
  */
 const LIMIT = /* glsl */ `
@@ -99,50 +111,69 @@ export const BLOCK = 8;
 
 /**
  * Flash limiter, step 1: average levels of each block of 8 × 8 pixels, every pixel counted.
- * rg: as the game draws it now; ba: with every rise since the last frame taken away.
+ * Lower half of the texture, rg: as the game draws it now; ba: with every rise since the last
+ * frame taken away. Upper half, rg: what was shown at the last frame.
  */
 export const BLOCKS_SHADER = /* glsl */ `
 uniform sampler2D tDiffuse;
 uniform vec2 uSize;
+uniform vec2 uBlocks;
 ${GRADE}
 ${LIMIT}
 void main() {
-  vec2 corner = floor(gl_FragCoord.xy) * ${number(BLOCK)};
+  vec2 cell = floor(gl_FragCoord.xy);
+  bool isBefore = cell.y >= uBlocks.y;
+  vec2 corner = (isBefore ? cell - vec2(0.0, uBlocks.y) : cell) * ${number(BLOCK)};
   vec4 sum = vec4(0.0);
+  float count = 0.0;
   for (int y = 0; y < ${BLOCK}; y++) {
     for (int x = 0; x < ${BLOCK}; x++) {
       vec2 at = corner + vec2(float(x), float(y)) + 0.5;
-      vec2 inside = step(at, uSize);
-      vec2 levels = saLevels(saGrade(texture2D(tDiffuse, at / uSize).rgb));
-      float kept = saKept(levels, saUnpack(texture2D(tShown, at / uSize)));
-      sum += vec4(levels, levels * kept) * inside.x * inside.y;
+      float inside = step(at.x, uSize.x) * step(at.y, uSize.y);
+      count += inside;
+      vec2 before = saUnpack(texture2D(tShown, at / uSize));
+      if (isBefore) {
+        sum += vec4(before, 0.0, 0.0) * inside;
+      } else {
+        vec4 texel = texture2D(tDiffuse, at / uSize);
+        float cover = saCover(texel);
+        vec2 levels = saLevels(saGradeTexel(texel, cover) * cover);
+        sum += vec4(levels, levels * saKept(levels, before)) * inside;
+      }
     }
   }
-  gl_FragColor = sum / ${number(BLOCK * BLOCK)};
+  gl_FragColor = sum / max(count, 1.0);
 }
 `;
 
-/** Flash limiter, step 2: the same averages for whole regions of SA_BLOCKS_X × SA_BLOCKS_Y blocks. */
+/**
+ * Flash limiter, step 2: the same averages for each region. A block that lies across a border
+ * counts for each side by its part there. SA_BLOCKS_X, SA_BLOCKS_Y: the most a region touches.
+ */
 export const REGIONS_SHADER = /* glsl */ `
 uniform sampler2D tBlocks;
 uniform vec2 uBlocks;
 uniform vec2 uSize;
 
 void main() {
-  vec2 blocks = vec2(float(SA_BLOCKS_X), float(SA_BLOCKS_Y));
-  vec2 corner = floor(gl_FragCoord.xy) * blocks;
+  // In blocks.
+  vec2 region = uSize / vec2(${number(BLOCK * FLASH_COLUMNS)}, ${number(BLOCK * FLASH_ROWS)});
+  vec2 cell = floor(gl_FragCoord.xy);
+  // The two halves of the texture, as in step 1.
+  float upper = step(${number(FLASH_ROWS)}, cell.y);
+  vec2 from = (cell - vec2(0.0, upper * ${number(FLASH_ROWS)})) * region;
   vec4 sum = vec4(0.0);
+  float area = 0.0;
   for (int y = 0; y < SA_BLOCKS_Y; y++) {
     for (int x = 0; x < SA_BLOCKS_X; x++) {
-      vec2 at = corner + vec2(float(x), float(y)) + 0.5;
-      vec2 inside = step(at, uBlocks);
-      sum += texture2D(tBlocks, at / uBlocks) * inside.x * inside.y;
+      vec2 block = floor(from) + vec2(float(x), float(y));
+      vec2 part = max(min(from + region, block + 1.0) - max(from, block), 0.0);
+      vec2 at = min(block, uBlocks - 1.0) + 0.5 + vec2(0.0, upper * uBlocks.y);
+      sum += texture2D(tBlocks, at / vec2(uBlocks.x, 2.0 * uBlocks.y)) * part.x * part.y;
+      area += part.x * part.y;
     }
   }
-  // Regions at the border can lie partly (or wholly) outside of the picture.
-  vec2 covered = clamp(uSize / ${number(BLOCK)} - corner, vec2(0.0), blocks);
-  float area = covered.x * covered.y;
-  gl_FragColor = area > 0.0 ? sum / area : vec4(0.0);
+  gl_FragColor = sum / area;
 }
 `;
 
@@ -154,6 +185,7 @@ const STATE = /* glsl */ `
 uniform sampler2D tRegions;
 uniform sampler2D tState;
 uniform float uSeconds;
+uniform float uReset;
 
 float saRipple(vec4 state) {
   return min(${number(RIPPLE_MAX)}, ${number(RIPPLE_SHARE)} * state.r);
@@ -164,9 +196,42 @@ float saBudget(vec4 state) {
 }
 `;
 
-/** Flash limiter, step 3: how much of its rise each region may show now (0 to 1). */
+/**
+ * Flash limiter, step 3: each region's state after the last frame, from what was really shown
+ * then. `uSeconds`: how long that frame took. `uReset`: it was the first one.
+ */
+export const STATE_SHADER = /* glsl */ `
+varying vec2 vUv;
+${STATE}
+void main() {
+  float isRed = step(0.5, vUv.y);
+  vec4 before = texture2D(tRegions, vec2(vUv.x, fract(vUv.y * 2.0) * 0.5 + 0.5));
+  float shown = mix(before.r, before.g, isRed);
+  if (uReset > 0.5) {
+    gl_FragColor = vec4(shown, ${number(FLASH_BUDGET)}, 0.0, ${number(FLASH_BODY)});
+    return;
+  }
+  vec4 state = texture2D(tState, vUv);
+  float size = saRipple(state);
+  float position = min(state.b, size) + shown - state.r;
+  float ripple = clamp(position, 0.0, size);
+  float fallen = clamp(state.a - (position - ripple), 0.0, ${number(FLASH_BODY)});
+  float cost = max(0.0, state.a - fallen) * ${number(FLASH_COST / FLASH_BODY)};
+  gl_FragColor = vec4(shown, max(0.0, saBudget(state) - cost), ripple, fallen);
+}
+`;
+
+/** The shares are drawn with this many pixels per region and side. */
+export const SHARE_DETAIL = 8;
+
+/**
+ * Flash limiter, step 4: how much of its rise each region may show now (0 to 1), by its own
+ * rules (r). g: the same, but once held back it is let go step by step: this one is for the
+ * neighbours (`tHeld` is this texture at the last frame). `uReset`: this is the first frame,
+ * shown as it is.
+ */
 export const SHARE_SHADER = /* glsl */ `
-uniform vec2 uRegions;
+uniform sampler2D tHeld;
 varying vec2 vUv;
 ${STATE}
 // Share of the rise from \`low\` to \`high\` that keeps the region at the level it may show.
@@ -183,7 +248,68 @@ float saShare(vec4 state, float high, float low) {
   return rise >= wanted ? 1.0 : clamp((state.r + rise - low) / (high - low), 0.0, 1.0);
 }
 
-// The same for the average of the whole screen, which has only a speed limit.
+void main() {
+  if (uReset > 0.5) {
+    gl_FragColor = vec4(1.0);
+    return;
+  }
+  vec4 level = texture2D(tRegions, vec2(vUv.x, vUv.y * 0.5));
+  vec4 brightness = texture2D(tState, vec2(vUv.x, vUv.y * 0.5));
+  vec4 red = texture2D(tState, vec2(vUv.x, vUv.y * 0.5 + 0.5));
+  float own = min(saShare(brightness, level.r, level.b), saShare(red, level.g, level.a));
+  float held = min(own, texture2D(tHeld, vUv).g + ${number(SHARE_RECOVERY)} * uSeconds);
+  gl_FragColor = vec4(own, held, 0.0, 1.0);
+}
+`;
+
+/**
+ * Flash limiter, step 5: the shares as a small picture that is stretched over the screen. No
+ * pixel gets more than its own region may show; around a region that is held back, the
+ * neighbours fade from its share to their own within half a region, so no border shows.
+ */
+export const SOFT_SHARE_SHADER = /* glsl */ `
+uniform sampler2D tShare;
+varying vec2 vUv;
+
+void main() {
+  vec2 cells = vec2(${number(FLASH_COLUMNS)}, ${number(FLASH_ROWS)});
+  vec2 at = vUv * cells;
+  float share = texture2D(tShare, (floor(at) + 0.5) / cells).r;
+  for (int y = -1; y <= 1; y++) {
+    for (int x = -1; x <= 1; x++) {
+      if (x == 0 && y == 0) {
+        continue;
+      }
+      vec2 cell = floor(at) + vec2(float(x), float(y));
+      vec2 away = max(max(cell - at, at - cell - 1.0), 0.0);
+      // The first pixel outside still counts as inside: the stretching mixes it in.
+      float fade = max(0.0, length(away) - ${number(1 / SHARE_DETAIL)}) / ${number(0.5 - 1 / SHARE_DETAIL)};
+      vec2 from = (clamp(cell, vec2(0.0), cells - 1.0) + 0.5) / cells;
+      share = min(share, texture2D(tShare, from).g + fade);
+    }
+  }
+  gl_FragColor = vec4(share, 0.0, 0.0, 1.0);
+}
+`;
+
+/**
+ * Flash limiter, step 6: how much of what is left of the rises the screen as a whole may show
+ * (one pixel). Its average has only a speed limit.
+ */
+export const WHOLE_SHADER = /* glsl */ `
+${STATE}
+uniform sampler2D tSoft;
+
+// Average over the region at \`at\` (0 to 1) of the shares that step 5 drew.
+float saSoft(vec2 at) {
+  vec2 quarter = 0.25 / vec2(${number(FLASH_COLUMNS)}, ${number(FLASH_ROWS)});
+  vec2 other = vec2(quarter.x, -quarter.y);
+  return 0.25 * (
+    texture2D(tSoft, at + quarter).r + texture2D(tSoft, at - quarter).r +
+    texture2D(tSoft, at + other).r + texture2D(tSoft, at - other).r
+  );
+}
+
 float saScreenShare(float shown, float high, float low) {
   float wanted = high - shown;
   float rise = ${number(SCREEN_RISE_SPEED)} * min(uSeconds, ${number(LONGEST_FRAME)});
@@ -194,93 +320,40 @@ float saScreenShare(float shown, float high, float low) {
 }
 
 void main() {
-  vec4 level = texture2D(tRegions, vUv);
-  vec4 brightness = texture2D(tState, vec2(vUv.x, vUv.y * 0.5));
-  vec4 red = texture2D(tState, vec2(vUv.x, vUv.y * 0.5 + 0.5));
-  float share = min(saShare(brightness, level.r, level.b), saShare(red, level.g, level.a));
-
-  vec4 screen = vec4(0.0);
+  if (uReset > 0.5) {
+    gl_FragColor = vec4(1.0);
+    return;
+  }
+  vec4 sum = vec4(0.0);
   vec2 shown = vec2(0.0);
   for (int y = 0; y < ${FLASH_ROWS}; y++) {
     for (int x = 0; x < ${FLASH_COLUMNS}; x++) {
       vec2 at = (vec2(float(x), float(y)) + 0.5) / vec2(${number(FLASH_COLUMNS)}, ${number(FLASH_ROWS)});
-      screen += texture2D(tRegions, at);
+      vec4 level = texture2D(tRegions, vec2(at.x, at.y * 0.5));
+      sum += vec4(mix(level.ba, level.rg, saSoft(at)), level.ba);
       shown.x += texture2D(tState, vec2(at.x, at.y * 0.5)).r;
       shown.y += texture2D(tState, vec2(at.x, at.y * 0.5 + 0.5)).r;
     }
   }
-  float count = uRegions.x * uRegions.y;
-  screen /= count;
-  shown /= count;
-  share = min(share, saScreenShare(shown.x, screen.r, screen.b));
-  share = min(share, saScreenShare(shown.y, screen.g, screen.a));
-  gl_FragColor = vec4(share, 0.0, 0.0, 1.0);
+  sum /= ${number(FLASH_COLUMNS * FLASH_ROWS)};
+  shown /= ${number(FLASH_COLUMNS * FLASH_ROWS)};
+  gl_FragColor = vec4(min(saScreenShare(shown.x, sum.x, sum.z), saScreenShare(shown.y, sum.y, sum.w)));
 }
 `;
 
-/** Flash limiter, step 4: each region's state after this frame. */
-export const STATE_SHADER = /* glsl */ `
-uniform sampler2D tShare;
-uniform float uReset;
-varying vec2 vUv;
-${STATE}
-void main() {
-  float isRed = step(0.5, vUv.y);
-  vec2 cell = vec2(vUv.x, fract(vUv.y * 2.0));
-  vec4 level = texture2D(tRegions, cell);
-  vec4 state = texture2D(tState, vUv);
-  float high = mix(level.r, level.g, isRed);
-  float low = mix(level.b, level.a, isRed);
-  if (uReset > 0.5) {
-    gl_FragColor = vec4(high, ${number(FLASH_BUDGET)}, 0.0, ${number(FLASH_BODY)});
-    return;
-  }
-  float share = texture2D(tShare, cell).r;
-  float shown = share >= 1.0 ? high : low + share * (high - low);
-  float size = saRipple(state);
-  float position = min(state.b, size) + shown - state.r;
-  float ripple = clamp(position, 0.0, size);
-  float fallen = clamp(state.a - (position - ripple), 0.0, ${number(FLASH_BODY)});
-  float cost = max(0.0, state.a - fallen) * ${number(FLASH_COST / FLASH_BODY)};
-  gl_FragColor = vec4(shown, max(0.0, saBudget(state) - cost), ripple, fallen);
-}
-`;
-
-/**
- * Flash limiter, step 5: the shares as a small picture that is stretched over the screen
- * without hard borders. Each region takes the strictest of its neighbours, so the blend
- * between two regions never lets through more than either may.
- */
-export const SOFT_SHARE_SHADER = /* glsl */ `
-uniform sampler2D tShare;
-uniform float uReset;
-varying vec2 vUv;
-
-void main() {
-  vec2 cells = vec2(${number(FLASH_COLUMNS)}, ${number(FLASH_ROWS)});
-  float share = 1.0;
-  for (int y = -1; y <= 1; y++) {
-    for (int x = -1; x <= 1; x++) {
-      vec2 at = floor(vUv * cells) + vec2(float(x), float(y));
-      share = min(share, texture2D(tShare, (clamp(at, vec2(0.0), cells - 1.0) + 0.5) / cells).r);
-    }
-  }
-  gl_FragColor = vec4(max(share, uReset), 0.0, 0.0, 1.0);
-}
-`;
-
-/** What to multiply the pixel's light by. */
+/** What to multiply the pixel's light `c` (its cover included) by. */
 const LIMIT_PIXEL = /* glsl */ `
 uniform sampler2D tShare;
-uniform vec2 uShareScale;
+uniform sampler2D tWhole;
 
 float saLimit(vec3 c) {
   float kept = saKept(saLevels(c), saUnpack(texture2D(tShown, vUv)));
-  return mix(kept, 1.0, clamp(texture2D(tShare, vUv * uShareScale).r, 0.0, 1.0));
+  float share = texture2D(tShare, vUv).r * texture2D(tWhole, vec2(0.5)).r;
+  return mix(kept, 1.0, clamp(share, 0.0, 1.0));
 }
 `;
 
-/** Flash limiter, step 6: remembers the levels shown now, for the next frame. */
+/** Flash limiter, step 7: remembers the levels shown now, for the next frame. */
 export const SHOWN_SHADER = /* glsl */ `
 uniform sampler2D tDiffuse;
 varying vec2 vUv;
@@ -288,7 +361,9 @@ ${GRADE}
 ${LIMIT}
 ${LIMIT_PIXEL}
 void main() {
-  vec3 c = saGrade(texture2D(tDiffuse, vUv).rgb);
+  vec4 texel = texture2D(tDiffuse, vUv);
+  float cover = saCover(texel);
+  vec3 c = saGradeTexel(texel, cover) * cover;
   gl_FragColor = saPack(saLevels(c * saLimit(c)));
 }
 `;
@@ -350,11 +425,13 @@ ${LIMIT_PIXEL}
 
 void main() {
   vec4 texel = texture2D(tDiffuse, vUv);
-  vec3 c = saGrade(texel.rgb);
+  float cover = saCover(texel);
+  vec3 c = saGradeTexel(texel, cover);
   float alpha = texel.a;
   #ifdef SA_FLASH
-    c *= saLimit(c);
+    c *= saLimit(c * cover);
   #endif
+  vec3 display = saToDisplay(c) * cover;
   #ifdef SA_OUTLINE
     // Outlines, step 2: from the distances along the rows to the distance to each role's
     // nearest object. Around it: a line in the role's colour, then a thin edge that contrasts
@@ -371,10 +448,14 @@ void main() {
     vec3 free = 1.0 - vec3(inside.r, max(inside.r, inside.g), saMost(inside));
     vec3 line = clamp(uWidth + 1.0 - far, 0.0, 1.0) * free;
     vec3 edge = clamp(uWidth + uEdgeWidth + 1.0 - far, 0.0, 1.0) * free;
-    c = mix(c, saPick(edge, uEdge[0], uEdge[1], uEdge[2]), saMost(edge));
-    c = mix(c, saPick(line, uLine[0], uLine[1], uLine[2]), saMost(line));
-    alpha = mix(alpha, 1.0, saMost(edge));
+    if (saMost(edge) > 0.0) {
+      c = saToLinear(display);
+      c = mix(c, saPick(edge, uEdge[0], uEdge[1], uEdge[2]), saMost(edge));
+      c = mix(c, saPick(line, uLine[0], uLine[1], uLine[2]), saMost(line));
+      display = saToDisplay(c);
+      alpha = mix(alpha, 1.0, saMost(edge));
+    }
   #endif
-  gl_FragColor = vec4(saToDisplay(c), alpha);
+  gl_FragColor = vec4(display, alpha);
 }
 `;
