@@ -55,6 +55,10 @@ if (a11y.input.isPointerLockAllowed()) {
 }
 const look = a11y.input.getEdgeLook();
 
+// Your menus, with a gamepad or one
+// switch: say which one is open.
+a11y.input.setMenu(pauseScreen);
+
 // Webcam head-tracking: "HeadYaw+" and
 // the like are inputs, next to keys.
 // Show its state on your settings screen.
@@ -63,11 +67,9 @@ preview.srcObject = head.stream;
 
 // When a sound plays: report it, and
 // play it at the player's volume.
-const position =
-  speaker.getWorldPosition(new Vector3());
 a11y.audio.emitCue({
   label: "Beep",
-  position,
+  source: speaker,
   category: "danger",
 });
 gain.gain.value =

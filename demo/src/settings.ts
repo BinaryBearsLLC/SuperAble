@@ -5,6 +5,7 @@ import type {
   DeepPartial,
   DeepReadonly,
   HeadTrackingState,
+  SettingRange,
   SuperAble,
   VisualTagRole,
 } from "superable";
@@ -23,8 +24,8 @@ const SPEEDS = [0.25, 0.5, 0.75, 1];
 const TEXT_SIZES = [1, 1.25, 1.5, 1.75, 2];
 const DEAD_ZONES = [0, 0.15, 0.3, 0.45, 0.6];
 const SENSITIVITIES = [0.5, 0.75, 1, 1.5, 2];
-const SCAN_TIMES_MS = [3000, 2000, 1200, 800, 500];
-const DWELL_TIMES_MS = [800, 500, 300];
+const SCAN_TIMES_MS = [6000, 4000, 3000, 2000, 1200, 800, 500];
+const DWELL_TIMES_MS = [2000, 1200, 800, 500, 300];
 const BRIGHTNESS_LEVELS = [0.5, 0.75, 1, 1.25, 1.5];
 const CONTRAST_LEVELS = [0.5, 0.75, 1, 1.25, 1.5];
 
@@ -98,6 +99,7 @@ export class SettingsScreen {
     root: HTMLElement
   ) {
     this.status.setAttribute("role", "status");
+    const ranges = a11y.getRanges().paceAudio;
     root.replaceChildren(
       this.presets(),
       this.group("Sound", [
@@ -115,21 +117,25 @@ export class SettingsScreen {
         ),
         this.slider(
           "All sound",
+          ranges.masterVolume,
           (config) => config.paceAudio.masterVolume,
           (masterVolume) => ({ paceAudio: { masterVolume } })
         ),
         this.slider(
           "Effects",
+          ranges.sfxVolume,
           (config) => config.paceAudio.sfxVolume,
           (sfxVolume) => ({ paceAudio: { sfxVolume } })
         ),
         this.slider(
           "Music",
+          ranges.musicVolume,
           (config) => config.paceAudio.musicVolume,
           (musicVolume) => ({ paceAudio: { musicVolume } })
         ),
         this.slider(
           "Voices",
+          ranges.voiceVolume,
           (config) => config.paceAudio.voiceVolume,
           (voiceVolume) => ({ paceAudio: { voiceVolume } })
         ),
@@ -169,10 +175,11 @@ export class SettingsScreen {
       this.group("One button", [
         this.switchField(
           "One-switch scanning",
-          "Play with one button. Actions light up one by one: press your button to do the lit one (Space, Enter, the gamepad's bottom button or a click on the game).",
+          "Play with one button. Actions and menu controls light up one by one: press your button to use the lit one.",
           (config) => config.input.oneSwitchEnabled,
           (oneSwitchEnabled) => ({ input: { oneSwitchEnabled } })
         ),
+        this.switchKeyField(),
         this.choices(
           "Scan time",
           "How long each action stays lit.",
@@ -236,7 +243,7 @@ export class SettingsScreen {
         ),
         this.switchField(
           "Less motion",
-          "No camera shake. Always on when your system asks for less motion.",
+          "No camera shake. Follows your system's setting until you choose here.",
           (config) => config.visual.reduceMotion,
           (reduceMotion) => ({ visual: { reduceMotion } })
         ),
@@ -279,14 +286,25 @@ export class SettingsScreen {
     document.body.classList.toggle("readable-font", config.ui.readableFont);
   }
 
-  private group(title: string, fields: HTMLElement[], hint?: string): HTMLElement {
-    const fieldset = make("fieldset", "settings-group");
-    fieldset.appendChild(make("legend", "settings-title", title));
+  /**
+   * One heading with its settings. Closed until the player opens it: with one switch or a
+   * gamepad, a hundred controls in a row would take minutes to go through.
+   */
+  private group(title: string, fields: HTMLElement[], hint?: string): HTMLDetailsElement {
+    const group = make("details", "settings-group");
+    const summary = make("summary", "settings-title");
+    const name = make("span", "", title);
+    name.id = nextId("group");
+    summary.appendChild(name);
+    const body = make("div", "settings-fields");
+    body.setAttribute("role", "group");
+    body.setAttribute("aria-labelledby", name.id);
     if (hint) {
-      fieldset.appendChild(make("p", "settings-hint", hint));
+      body.appendChild(make("p", "settings-hint", hint));
     }
-    fieldset.append(...fields);
-    return fieldset;
+    body.append(...fields);
+    group.append(summary, body);
+    return group;
   }
 
   private presets(): HTMLElement {
@@ -303,7 +321,9 @@ export class SettingsScreen {
           : null
       )
     );
-    return this.group("Presets", fields, "Combine as many as you need.");
+    const group = this.group("Presets", fields, "Combine as many as you need.");
+    group.open = true;
+    return group;
   }
 
   /** A switch; `onChange` null means SuperAble cannot deliver it yet ("Coming soon"). */
@@ -430,8 +450,10 @@ export class SettingsScreen {
     return list;
   }
 
+  /** A slider over the values SuperAble allows (`getRanges()`), in percent. */
   private slider(
     label: string,
+    range: SettingRange,
     read: (config: Config) => number,
     patch: (value: number) => DeepPartial<A11yConfig>
   ): HTMLElement {
@@ -446,9 +468,9 @@ export class SettingsScreen {
     const input = make("input", "slider");
     input.id = id;
     input.type = "range";
-    input.min = "0";
-    input.max = "100";
-    input.step = "5";
+    input.min = String(range.min * 100);
+    input.max = String(range.max * 100);
+    input.step = String(range.step * 100);
     input.addEventListener("input", () => {
       this.a11y.updateConfig(patch(Number(input.value) / 100));
     });
@@ -460,6 +482,40 @@ export class SettingsScreen {
       value.textContent = percent(current);
     });
     return field;
+  }
+
+  /** The button a one-switch player plays with: shown, and changed by pressing another one. */
+  private switchKeyField(): HTMLElement {
+    const row = make("div", "key-field");
+    const keys = make("span", "key-list");
+    const change = make("button", "btn-secondary btn-small");
+    change.type = "button";
+    const idle = (): void => {
+      change.textContent = "Change";
+      change.setAttribute("aria-label", "Change your button for one-switch scanning");
+    };
+    idle();
+    change.addEventListener("click", () => {
+      change.textContent = "Press your button (Esc cancels)";
+      this.status.textContent = "Press the button you want to play with. Escape cancels.";
+      void this.a11y.input.captureKey().then((code) => {
+        idle();
+        if (code !== null) {
+          this.a11y.updateConfig({ input: { switchKeys: [code] } });
+        }
+        this.status.textContent =
+          code === null
+            ? "Button not changed"
+            : `Your button is now ${this.a11y.input.getKeyLabel(code)}`;
+      });
+    });
+    row.append(make("span", "field-name", "Your button"), keys, change);
+    this.syncs.push((config) => {
+      keys.replaceChildren(
+        ...config.input.switchKeys.map((code) => make("kbd", "", this.a11y.input.getKeyLabel(code)))
+      );
+    });
+    return row;
   }
 
   /**

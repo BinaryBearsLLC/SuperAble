@@ -680,37 +680,63 @@ body.gaze-mode .reset-buttons {
 
 /* --- The game's accessibility settings (built by settings.ts) --- */
 
-.settings-group,
 .choice-field {
   min-width: 0;
   border: 0;
 }
 
 .settings-group {
-  margin-top: 22px;
+  border-bottom: 1px solid var(--ink);
+}
+
+.settings-group:first-child {
+  margin-top: 14px;
+  border-top: 1px solid var(--ink);
+}
+
+/* The heading of a group opens and closes it. */
+.settings-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 60px;
+  gap: 12px;
+  cursor: pointer;
+  font-size: 1.375rem;
+  font-weight: 700;
+  list-style: none;
+}
+
+.settings-title::-webkit-details-marker {
+  display: none;
+}
+
+.settings-title::after {
+  content: "+";
+  font-family: var(--mono);
+  font-size: 1.5rem;
+}
+
+.settings-group[open] > .settings-title::after {
+  content: "−";
+}
+
+.settings-fields {
+  padding-bottom: 18px;
 }
 
 /* Legends: floated so they lay out like headings. */
-.settings-group > legend,
 .choice-field > legend {
   float: left;
   width: 100%;
 }
 
-.settings-group > legend + *,
 .choice-field > legend + * {
   clear: both;
 }
 
-.settings-title {
-  padding-bottom: 8px;
-  border-bottom: 1px solid var(--ink);
-  font-size: 1.375rem;
-  font-weight: 700;
-}
-
 .settings-hint {
-  padding-top: 8px;
+  padding-top: 0;
   color: var(--muted);
   font-size: 1.25rem;
 }

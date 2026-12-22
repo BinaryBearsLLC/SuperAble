@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 
 /**
  * Tests of the hostile demo, which uses "superable" exactly like a third-party game: its
@@ -30,9 +30,15 @@ async function textSmallerThan(page: Page, minPx: number): Promise<string[]> {
   }, minPx);
 }
 
+/** Opens the settings screen, with every group unfolded. */
 async function openSettings(page: Page): Promise<void> {
   await page.getByRole("button", { name: /accessibility settings/i }).click();
   await expect(page.getByRole("tabpanel", { name: "Accessibility" })).toBeVisible();
+  await page.evaluate(() => {
+    for (const group of document.querySelectorAll<HTMLDetailsElement>(".settings-group")) {
+      group.open = true;
+    }
+  });
 }
 
 test("loads without errors or Three.js deprecation warnings", async ({ page }) => {
@@ -833,6 +839,39 @@ test.describe("gamepad", () => {
     // The gamepad input changed; the keyboard key stayed.
     await expect(jumpRow.locator("kbd")).toHaveText(["Space", "Gamepad top button"]);
   });
+
+  test("works the menus: tabs, groups, switches and Play, without a mouse", async ({ page }) => {
+    test.slow();
+    await plugGamepad(page);
+    await page.goto("/");
+    await expect(page.locator("canvas")).toBeVisible();
+    const DOWN = 13;
+    const PRESS = 0;
+    const goTo = async (target: Locator): Promise<void> => {
+      for (let i = 0; i < 25; i += 1) {
+        if (await target.evaluate((node) => node === document.activeElement)) {
+          return;
+        }
+        await tapButton(page, DOWN);
+      }
+      await expect(target).toBeFocused();
+    };
+
+    await goTo(page.getByRole("button", { name: /accessibility settings/i }));
+    await tapButton(page, PRESS);
+    await expect(page.getByRole("switch", { name: "One hand" })).toBeFocused();
+
+    // A folded group is one stop; opened, its settings follow.
+    const game = page.locator(".settings-group > summary", { hasText: "Game" }).first();
+    await goTo(game);
+    await tapButton(page, PRESS);
+    const pause = page.getByRole("switch", { name: "Pause game" });
+    await goTo(pause);
+    await tapButton(page, PRESS);
+    await expect(pause).toBeChecked();
+    await tapButton(page, PRESS);
+    await expect(pause).not.toBeChecked();
+  });
 });
 
 test.describe("one-switch scanning", () => {
@@ -855,8 +894,13 @@ test.describe("one-switch scanning", () => {
       .getByRole("radio", { name: "3 s" })
       .check();
     await page.getByRole("switch", { name: "One-switch scanning" }).check();
-    await expect(page.locator("#action-bar .action-name")).toHaveText(["Play"]);
-    await waitUntilLit(page, "Play");
+    // In the panel its controls light up one by one, with a frame around the lit one.
+    await expect(page.locator("#action-bar")).toBeHidden();
+    await expect(page.locator("#dwell")).toBeVisible();
+    await page.locator("#hide-panel").focus();
+    await page.waitForFunction(() => document.activeElement?.id === "play", undefined, {
+      timeout: 30_000,
+    });
 
     // A switch can be a mouse button: a click on the game does the lit action, Play.
     await page.locator("canvas").click({ position: { x: 900, y: 300 } });
@@ -881,6 +925,19 @@ test.describe("one-switch scanning", () => {
     await waitUntilLit(page, "Back to the panel");
     await page.keyboard.press("Space");
     await expect(page.locator("body")).not.toHaveClass(/is-playing/);
+  });
+
+  test("the player picks the button they play with", async ({ page }) => {
+    await page.goto("/");
+    await openSettings(page);
+    const row = page.locator(".key-field", { hasText: "Your button" });
+    await expect(row.locator("kbd")).toHaveText(["Space", "Enter", "Gamepad bottom button"]);
+
+    await row.getByRole("button").click();
+    await page.keyboard.press("KeyJ");
+
+    await expect(row.locator("kbd")).toHaveText(["J"]);
+    await expect(page.getByRole("status")).toHaveText("Your button is now J");
   });
 
   test("no buttons on screen unless the player asks for them", async ({ page }) => {

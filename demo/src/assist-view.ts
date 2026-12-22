@@ -3,11 +3,14 @@ import type { ActionInfo, SuperAble } from "superable";
 /**
  * The game's own on-screen help for players who cannot press its keys, drawn from SuperAble's
  * data: `getOnScreenActions()` says which actions to offer as buttons and which one the
- * one-switch scan has lit, `isActive()` what is on, and `getDwell()` which control an
- * eye-gaze pointer is about to click. A click on a button goes back to SuperAble with
+ * one-switch scan has lit, `isActive()` what is on, `getDwell()` which control an eye-gaze
+ * pointer is about to click, and `getMenuScan()` which control of the open menu the scan has
+ * lit. A click on a button goes back to SuperAble with
  * `activate()`. SuperAble holds the rules (scan timing, dwell time); the look is this game's.
  */
 const FRAME_GAP = 8;
+/** The bar that fills up is under the control, as in style.css. */
+const BAR_HEIGHT = 10;
 
 export function createAssistView(a11y: SuperAble): () => void {
   const bar = document.getElementById("action-bar");
@@ -44,8 +47,10 @@ export function createAssistView(a11y: SuperAble): () => void {
 
   return (): void => {
     const screen = a11y.input.getOnScreenActions();
-    bar.hidden = screen === null;
-    document.body.classList.toggle("has-action-bar", screen !== null);
+    // Nothing to offer while a menu is open: its own controls are the ones to use.
+    const hasActions = screen !== null && screen.actions.length > 0;
+    bar.hidden = !hasActions;
+    document.body.classList.toggle("has-action-bar", hasActions);
     if (screen) {
       // SuperAble returns the same list until the actions on offer change.
       if (screen.actions !== shown) {
@@ -64,14 +69,14 @@ export function createAssistView(a11y: SuperAble): () => void {
       shown = null;
     }
 
-    const resting = a11y.input.getDwell();
+    const resting = a11y.input.getDwell() ?? a11y.input.getMenuScan();
     dwell.hidden = resting === null;
     if (resting) {
       // A frame around the control, with a little room so it covers none of its text.
       const rect = resting.target.getBoundingClientRect();
       dwell.style.transform = `translate(${rect.left - FRAME_GAP}px, ${rect.top - FRAME_GAP}px)`;
       dwell.style.width = `${rect.width + 2 * FRAME_GAP}px`;
-      dwell.style.height = `${rect.height + 2 * FRAME_GAP}px`;
+      dwell.style.height = `${rect.height + 2 * FRAME_GAP + BAR_HEIGHT}px`;
       dwell.style.setProperty("--dwell", resting.progress.toFixed(3));
     }
   };

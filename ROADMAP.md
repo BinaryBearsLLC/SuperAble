@@ -65,7 +65,7 @@ No new accessibility features: make what exists reliable and easy to integrate.
 - [x] Standard `Web Gamepad API` input as binding codes (`GamepadButton0`, `GamepadAxis0+`) next to the keys, read only when the game asks for input; the player's radial dead zone and sensitivity; every connected gamepad counts (co-pilot); remapping by pressing the new button (supports Xbox Adaptive Controller + Logitech Adaptive Gaming Kit, QuadStick, 8BitDo Lite SE, PlayStation Access Controller: not yet tested on the physical devices).
 - [x] Action contexts (`context`, `setContext`): the same key or button can serve the menu and the game, so a game can be started and left from any device.
 - [x] **One-Switch Scanning**: `getOnScreenActions()` gives the actions and the one that is lit (the game draws its own bar), `oneSwitchIntervalMs` sets the pace, the switch (Space, Enter, gamepad bottom button or a click on the canvas) does the lit action through `activate()`.
-- [x] **Eye-Gaze / No-Pointer-Lock Mode**: `isPointerLockAllowed()`, edge-of-screen camera rotation (`getEdgeLook()`), Dwell-to-Click `300–800ms` done by the SDK with `getDwell()` for the game to draw (for Tobii Dynavox PCEye/TD Control & GlassOuse head-mouse: not yet tested on the physical devices).
+- [x] **Eye-Gaze / No-Pointer-Lock Mode**: `isPointerLockAllowed()`, edge-of-screen camera rotation (`getEdgeLook()`), Dwell-to-Click `300–3000ms` done by the SDK with `getDwell()` for the game to draw (for Tobii Dynavox PCEye/TD Control & GlassOuse head-mouse: not yet tested on the physical devices).
 - [x] Demo: gamepad defaults, look with arrow keys or right stick, its own on-screen action bar and dwell marker, bigger targets in eye-gaze mode, Start plays and pauses.
 - _Targets:_ quadriplegia (C4–C6), ALS/MND, cerebral palsy, Parkinson's, essential tremor, ataxia.
 
@@ -88,8 +88,8 @@ No new accessibility features: make what exists reliable and easy to integrate.
 - [x] Colorblind post-processing (`protanopia`, `deuteranopia`, `tritanopia`): moves the colour differences the player cannot see to where they can see them (daltonization); greys stay as they are.
 - [x] Brightness & contrast (0.5 to 1.5).
 - [x] Anti-Flash: a flash limiter per screen region (16 × 9), for brightness and for saturated red. A rise after a fall costs budget, so the average of a region cannot flash more than three times a second (WCAG 2.3.1); rises have a speed limit, so a single flash is milder; steady pixels, moving objects and getting darker are left alone.
-- [x] `reduceMotion` (starts on with OS `prefers-reduced-motion`; `shouldReduceMotion()` also follows the system setting while the game runs; the demo skips its camera shake).
-- [x] High-Contrast Outlines on objects tagged via `a11y.visual.tag(object3D, 'enemy' | 'interactive' | 'goal')`: a line in the role's colour with a contrasting edge, hidden behind solid objects. Colours (colour-blind-safe defaults) and width (2 to 8 px) are the game's choice (`setOutlineStyle`).
+- [x] `reduceMotion` (follows the system's `prefers-reduced-motion`, also while the game runs, until the player chooses; the demo skips its camera shake).
+- [x] High-Contrast Outlines on objects tagged via `a11y.visual.tag(object3D, 'enemy' | 'interactive' | 'goal' | 'player')`: a line in the role's colour with a contrasting edge, hidden behind solid objects. Colours (colour-blind-safe defaults) and width (2 to 8 px) are the game's choice (`setOutlineStyle`).
 - [x] The game can switch scene and camera (`a11y.scene`, `a11y.camera`): drawing, outlines and sound directions follow.
 - [x] The _Photosensitivity_ preset is available, and the _Low vision_ description includes contrast and outlines.
 - [x] Demo: draws through `a11y.render()`, its flash is part of the 3D picture, the enemy and the exit gate are tagged, the camera shake follows `shouldReduceMotion()`, and its settings have a "Picture" group with a legend of the outline colours.
@@ -101,9 +101,15 @@ No new accessibility features: make what exists reliable and easy to integrate.
 ## Milestone 5 — AI-Agent Integration (`SKILL.md`, `llms.txt`), Retrofit Playbook & v0.1.0 Release
 
 - [x] Guides for AI agents and developers that ship inside the package: `llms.txt` and the skill `skills/superable` (`SKILL.md`: steps, settings table, final checks). Every code example is type-checked against the real API by `sdk/test/unit/agent-docs.test.ts`, which also compares function names, setting ranges, presets and links with the code.
-- [x] Retrofit playbook for existing Three.js games (`retrofit.md`): read-only audit with a template for `AUDIT_A11Y.md`, one bridge file (`a11yBridge.ts`), three tiers that ship one by one, React Three Fiber.
-- [x] `npm pack --dry-run` checked: nine files (built code, types, guides, licence), no sources or tests.
+- [x] Retrofit playbook for existing Three.js games (`retrofit.md`): read-only audit with a template for `AUDIT_A11Y.md`, one bridge file (`a11yBridge.ts`), three tiers that ship one by one, and a guide for React Three Fiber.
+- [x] `npm pack --dry-run` checked: ten files (built code, types, guides, licence), no sources or tests.
 - [x] Static deployment prepared: `npm run build:site` puts the demo, the guides and the package in `site/`; GitHub Pages workflow started by hand (`.github/workflows/pages.yml`), Cloudflare Pages settings in `docs/RELEASING.md`.
+- [x] Trial integrations: three games written without SuperAble (a first-person shooter in TypeScript, a React Three Fiber runner, a top-down arcade game without a bundler), each integrated by an agent that had only the npm package, one of them then play-tested by another agent. What they ran into was fixed:
+  - `new SuperAble()` before there is a renderer, `attach()`, `getRanges()`, warnings for unknown keys and settings.
+  - Menus with a gamepad or one switch (`setMenu`, `getMenuScan`), the player's own switch keys, longer scan and dwell times.
+  - Mouse buttons as bindings, actions in several contexts, `cancelCapture()`, `release()`, held keys that survive a pause, every press of a mashed action, sensitivity that never slows walking down (`look: true` for the camera).
+  - Sounds without a place, `source` to tell equal sounds apart, `listener` for games seen from outside, `clearCues()`, `setPaused()`, `getSpeed()`.
+  - A `player` outline role, `insets` for minimaps, contrast that keeps dark detail, red flashes without a dark blink.
 - [ ] Publish the demo and the package on npm (by the owner: see `docs/RELEASING.md`).
 
 ---

@@ -1,30 +1,38 @@
 ---
 name: superable
-description: Adds accessibility to a Three.js / WebGL game with the superable SDK - remappable keys, gamepad, one-switch, eye-gaze and head-tracking input, captions and sound radar, colour-blindness filters, outlines, flash limiter, slow motion, volumes. Use when a game that uses Three.js should become playable for people with motor, visual, hearing, photosensitivity or cognitive disabilities, or when code imports "superable".
+description: Adds accessibility to a Three.js / WebGL game with the superable SDK - remappable keys, mouse buttons and gamepad, one-switch, eye-gaze and head-tracking input, menus without a mouse, captions and sound radar, colour-blindness filters, outlines, flash limiter, slow motion, volumes. Use when a game that uses Three.js should become playable for people with motor, visual, hearing, photosensitivity or cognitive disabilities, or when code imports "superable".
 ---
 
 # Accessibility for a Three.js game with SuperAble
 
 SuperAble holds the player's accessibility settings and the rules behind them. It draws no interface and adds nothing to the page: **the game draws everything the player sees** (settings screen, captions, radar, on-screen buttons) in its own style, from SuperAble's data.
 
-- **Existing game:** follow [retrofit.md](./retrofit.md). It starts with an audit that changes no code.
+- **Existing game:** follow [retrofit.md](./retrofit.md). It starts with an audit that changes no code, and points back here for the details.
 - **New game:** follow the steps below in order.
+- **React Three Fiber:** read [react-three-fiber.md](./react-three-fiber.md) too.
 - **Exact API:** read `node_modules/superable/dist/index.d.ts` (every method is documented there). If a method is not in that file, it does not exist: do not guess.
 
 ## Rules
 
-1. Never write accessibility logic that SuperAble already has: no own presets, ranges, cue timing, sound directions, key remapping or filters. Read values from `getConfig()`, write them with `updateConfig()` and `togglePreset()`.
-2. Never offer a setting that does nothing in this game. Add a control to the settings screen only after the step that makes it work (see [the table](#4-the-settings-screen)).
+1. Never write accessibility logic that SuperAble already has: no own presets, ranges, cue timing, sound directions, key remapping, menu navigation or filters. Read values from `getConfig()`, write them with `updateConfig()` and `togglePreset()`.
+2. Never offer a setting that does nothing in this game. Add a control to the settings screen only after the step that makes it work (see [the tables](#8-the-settings-screen)).
 3. The look is the game's: colours, fonts, icons, layout, wording. Do not add a default-looking overlay to a game that has a style.
-4. Create one `SuperAble` for the page, after the renderer, and keep it. A second one replaces the first.
-5. Do not tell anyone the game is "accessible" or "compliant" because of this package. Say what was added and what was not tested with players.
+4. Create one `SuperAble` for the page, once, and keep it. A second one replaces the first.
+5. A `[SuperAble]` warning in the console is a mistake in the integration (a wrong key name, an unknown setting, a cue without a label): fix it.
+6. Do not tell anyone the game is "accessible" or "compliant" because of this package. Say what was added and what was not tested with players.
 
 ## 1. Create it and draw through it
+
+Create it in a module of its own, before there is anything to draw, and give it the renderer, scene and camera where the game makes them. Everything except drawing works from the start: settings, keys, tagged objects, sounds.
 
 ```ts
 import { SuperAble } from "superable";
 
-const a11y = new SuperAble({ renderer, scene, camera });
+export const a11y = new SuperAble();
+
+// Where the game makes its renderer. Call it again when the game shows another scene or looks
+// through another camera: what is left out stays.
+a11y.attach({ renderer, scene, camera });
 ```
 
 Pick one way to draw, by how the game draws its frame today:
@@ -35,17 +43,37 @@ Pick one way to draw, by how the game draws its frame today:
 | Anything else: `EffectComposer`, the `postprocessing` library, React Three Fiber, several scenes, split views | Keep it, and call `a11y.visual.applyToCanvas()` right after it, in the same frame, as the last draw     |
 | A Three.js `EffectComposer`, where one more copy of the picture costs too much                                | Add every pass of `a11y.visual.getPasses()` to it, last, after `OutputPass`, and do not call the others |
 
-When the game changes scene or camera: `a11y.scene = nextScene; a11y.camera = nextCamera;`.
-
-## 2. Time and volume
+A minimap or a rear mirror drawn over the main view: name its place, so that no outline of the main view crosses it.
 
 ```ts
-// Game loop: everything that moves the game world uses dt. Menus and effects that must not
-// slow down keep the raw time.
-const dt = a11y.pace.getDelta(rawDelta);
+// The numbers the game gives to renderer.setViewport() for it.
+a11y.visual.applyToCanvas({ insets: [{ x: 16, y: 16, width: 200, height: 200 }] });
+```
 
-// Pause screen, or a key:
-a11y.pace.togglePause();
+**No bundler:** the browser needs an import map for `three`, `superable` and `@mediapipe/tasks-vision` (only fetched when the player turns head-tracking on). The server must send `.mjs` files as JavaScript and `.wasm` files as `application/wasm`.
+
+```html
+<script type="importmap">
+  {
+    "imports": {
+      "three": "./node_modules/three/build/three.module.js",
+      "three/addons/": "./node_modules/three/examples/jsm/",
+      "superable": "./node_modules/superable/dist/index.js",
+      "@mediapipe/tasks-vision": "./node_modules/@mediapipe/tasks-vision/vision_bundle.mjs"
+    }
+  }
+</script>
+```
+
+## 2. Time, pause and volume
+
+```ts
+// Game loop. Limit long frames first, then slow down; the other way round, slow motion would
+// be lost in every long frame.
+const dt = a11y.pace.getDelta(Math.min(rawDelta, 0.05));
+
+// The game has a pause of its own: say so whenever it changes, so that captions wait too.
+a11y.pace.setPaused(isPaused);
 
 // The game's own volume times the player's. Again after every settings change.
 function applyVolume(): void {
@@ -56,28 +84,41 @@ applyVolume();
 a11y.subscribe(applyVolume);
 ```
 
-Physics engines, animation mixers and tweens need `dt` too (`mixer.update(dt)`); a `setTimeout` that belongs to the game world becomes a timer that counts `dt`.
+- **Uses `dt`:** movement, enemies, timers of the game world, `mixer.update(dt)`, the time added to a physics engine's fixed steps. A `setTimeout` that belongs to the game world becomes a timer that counts `dt`.
+- **Uses the raw time:** looking around (mouse, stick, keys), menus, effects that fade on the screen. Slow motion must not make the camera sluggish.
+- **Wants a speed, not a time** (a tween library's time scale, a sound's `playbackRate`): `a11y.pace.getSpeed()`, 0 while paused, again after every settings change.
+- **The game already has volume sliders:** keep them and multiply; offer SuperAble's only for what the game has none for. Two sliders for one thing confuse.
 
-## 3. Sounds, objects, motion, keys
+## 3. Sounds
 
-**Every sound that tells the player something** is also reported where it is played:
+**Every sound that tells the player something** is also reported where it is played. Skip constant background noise.
 
 ```ts
 growl.play();
 a11y.audio.emitCue({
   label: "Growl",
-  position: enemy.position, // in world space: use getWorldPosition() for a child object
+  source: enemy, // a Three.js object: gives the place, and is followed while it moves
   category: "danger", // or "interaction", "environment", "dialogue"
 });
 
+// From a place without an object: `position`. Speech: who speaks, and time to read it.
 a11y.audio.emitCue({
   label: line.text,
   speaker: line.name,
-  position: npc.position,
+  position: npc.position, // in world space
   category: "dialogue",
   durationMs: 1500 + line.text.length * 60,
 });
+
+// Without a place (the player's own gun, a narrator, "Wave 3"): a caption, no direction.
+a11y.audio.emitCue({ label: "Reloading", category: "interaction" });
+
+// A new game or another level:
+a11y.audio.clearCues();
 ```
+
+- Several enemies of one kind: always give `source`, or their equal sounds count as one.
+- The camera is behind or above the player's character: `a11y.listener = player;`, so directions are measured from the character.
 
 Every frame, after drawing, the game shows the active cues in its own style. Reuse elements by `cue.id`. Tell categories apart by an icon or a word, not only by colour; put captions on a solid background; name the speaker.
 
@@ -89,12 +130,16 @@ for (const cue of a11y.audio.getCues()) {
 }
 ```
 
+## 4. Objects, motion, flashes
+
 **Objects that matter** get a tag, once, and lose it when they leave the game for good:
 
 ```ts
-a11y.visual.tag(enemy, "enemy"); // or "interactive", "goal"
+a11y.visual.tag(enemy, "enemy"); // what harms, also bullets and traps
+a11y.visual.tag(npc, "interactive"); // or "goal"
+a11y.visual.tag(player, "player"); // the player's character, where the game shows it
 a11y.visual.untag(enemy);
-a11y.visual.setOutlineStyle({ width: 4, colors: { goal: "#ffffff" } }); // optional
+a11y.visual.setOutlineStyle({ width: 4, colors: { goal: "#00c2ff" } }); // optional
 ```
 
 **Camera shake, head bob, screen tilt, speed lines, zoom punches** only run when this is false:
@@ -105,7 +150,31 @@ if (!a11y.visual.shouldReduceMotion()) {
 }
 ```
 
-**Keys** become actions. SuperAble then listens to the keyboard, gamepads and head movements, and the game asks for actions, not keys. Remove the game's own `keydown` / `keyup` handling of these keys.
+**Flashes** that are HTML over the canvas (hit, explosion, fade to white) are out of the flash limiter's reach. Draw them in the scene, at the same strength:
+
+```ts
+const flash = new THREE.Mesh(
+  new THREE.PlaneGeometry(10, 10),
+  new THREE.MeshBasicMaterial({
+    color: "white",
+    transparent: true,
+    opacity: 0, // the game's flash code sets this, and `visible`
+    depthTest: false,
+    depthWrite: false,
+    fog: false,
+    toneMapped: false,
+  })
+);
+flash.position.z = -2 * camera.near; // right in front of the camera
+flash.renderOrder = 999;
+flash.visible = false;
+camera.add(flash);
+scene.add(camera); // what hangs on the camera is only drawn when the camera is in the scene
+```
+
+## 5. Keys, mouse buttons, gamepad
+
+They become actions: the game asks for actions, not keys. SuperAble listens to what is named here, applies the player's remapping and options, and keeps used keys from scrolling the page. Remove the game's own `keydown` / `mousedown` / gamepad handling of the same inputs, or they fire twice.
 
 ```ts
 a11y.input.defineActions({
@@ -121,10 +190,28 @@ a11y.input.defineActions({
     axis: { name: "moveX", value: 1 },
     context: "game",
   },
+  // `look`: turns the camera or moves a cursor. A low sensitivity slows it down.
+  lookLeft: {
+    label: "Look left",
+    defaultKeys: ["ArrowLeft", "GamepadAxis2-", "HeadYaw-"],
+    axis: { name: "lookX", value: -1, look: true },
+    context: "game",
+  },
+  lookRight: {
+    label: "Look right",
+    defaultKeys: ["ArrowRight", "GamepadAxis2+", "HeadYaw+"],
+    axis: { name: "lookX", value: 1, look: true },
+    context: "game",
+  },
+  shoot: {
+    label: "Shoot",
+    defaultKeys: ["MouseButton0", "GamepadButton7"],
+    context: "game",
+  },
   // Must be held: the player may turn it into on/off.
-  sprint: {
-    label: "Sprint",
-    defaultKeys: ["ShiftLeft", "GamepadButton10"],
+  aim: {
+    label: "Aim",
+    defaultKeys: ["MouseButton2", "GamepadButton6"],
     supportsToggle: true,
     context: "game",
   },
@@ -136,35 +223,75 @@ a11y.input.defineActions({
     context: "game",
   },
   jump: { label: "Jump", defaultKeys: ["Space", "GamepadButton0"], context: "game" },
-  pause: { label: "Pause", defaultKeys: ["KeyP", "GamepadButton9"], context: "game" },
-  play: { label: "Play", defaultKeys: ["GamepadButton9"], context: "menu" },
+  // One action for both ways, so that a new key works for both.
+  pause: {
+    label: "Pause or go on",
+    defaultKeys: ["KeyP", "GamepadButton9"],
+    context: ["game", "paused"],
+  },
 });
-a11y.input.setContext("menu"); // "game" while playing
+a11y.input.setContext("menu"); // "game" while playing, "paused" on the pause screen
 
-// Game loop: read each isTriggered() once per frame.
+// Game loop, once per frame:
 player.position.x += a11y.input.getAxis("moveX") * SPEED * dt;
-if (a11y.input.isActive("sprint")) sprint();
+if (a11y.input.isActive("aim")) aim();
 if (a11y.input.isTriggered("jump")) jump();
+// Presses that count one by one: all of them, also when the game lags.
+while (a11y.input.isTriggered("breakFree")) hits += 1;
 ```
 
-A game with mouse look needs three more lines, so that eye trackers and head mice can play it:
+- **Names:** `KeyboardEvent.code` (`"KeyW"`, `"ArrowUp"`, `"Space"`), `"MouseButton0"` left, `"MouseButton1"` middle, `"MouseButton2"` right, `"GamepadButton0"` to `"GamepadButton16"`, `"GamepadAxis0+"` / `"GamepadAxis0-"`, `"HeadYaw+"` right, `"HeadPitch+"` up, `"HeadRoll+"` tilted right, and their opposites.
+- **`supportsToggle`** is for sprint, crouch, aim. Not for walking or steering.
+- **Contexts:** `setContext()` switches toggles off and keeps held keys held. A key may do different things in different contexts. Actions without a context always work.
+- **When the game ends an action** (out of breath, a new run), `a11y.input.release("sprint")`; all of them: `release()`.
+- **Sticks:** the dead zone and the sensitivity are already in `getAxis()`. Remove the game's own.
+- **Texts such as "Press E":** build them from `getActions()` and `getKeyLabel()`, again after every settings change, so that they name the player's key.
+- **A key that opens the settings at any time** may stay a `keydown` listener of the game.
+
+A game with mouse look needs this, so that eye trackers and head mice can play it:
 
 ```ts
 if (a11y.input.isPointerLockAllowed()) {
   canvas.requestPointerLock();
 }
 
-// Game loop (zero unless the player uses eye-gaze mode):
-const look = a11y.input.getEdgeLook();
-camera.rotation.y -= look.x * TURN_SPEED * dt;
+document.addEventListener("mousemove", (event) => {
+  if (document.pointerLockElement === canvas) {
+    camera.rotation.y -= event.movementX * 0.002 * a11y.getConfig().input.sensitivity;
+  }
+});
+
+// Game loop. The edges of the screen turn the camera in eye-gaze mode, and give 0 otherwise.
+const turn = a11y.input.getAxis("lookX") + a11y.input.getEdgeLook().x;
+camera.rotation.y -= turn * TURN_SPEED * rawDelta;
 ```
 
-Players who cannot press keys get the actions on screen, as real `<button>` elements of the game (at least 44 px, better 64 px):
+"Playing" and "the pointer is locked" are then two different things: a game that pauses because the pointer is free would never run in eye-gaze mode, or when it was started with a gamepad.
+
+## 6. Menus without a mouse
+
+Name the menu that is open, and its buttons, switches, sliders and lists work with a gamepad (D-pad or left stick, bottom button) and with one switch, in addition to mouse and keyboard:
 
 ```ts
-// Every frame. null unless the player uses one-switch scanning or eye-gaze mode.
+a11y.input.setMenu(pauseMenu); // an element; the innermost one when a dialog is on top
+a11y.input.setMenu(null); // playing
+```
+
+- SuperAble moves the keyboard focus. Give `:focus` (not only `:focus-visible`) a clear style.
+- Use real `<button>`, `<input>`, `<select>`, `<summary>` with labels. A clickable `<div>` is not reached.
+- A long settings screen: fold its groups (`<details>`, tabs). With one switch, a hundred controls in a row take minutes.
+- One switch: draw a frame around `getMenuScan().target`, and its `progress` if you like.
+- The game draws its menu in the canvas: make "up", "down" and "choose" actions of the menu's context, and it works with the gamepad and with one switch as they do.
+
+## 7. Actions on screen
+
+Players who cannot press keys get the actions on screen, as real `<button>` elements of the game (at least 44 px, better 64 px), away from the middle of the screen:
+
+```ts
+// Every frame. null unless the player uses one-switch scanning or eye-gaze mode; an empty list
+// while a menu is open.
 const onScreen = a11y.input.getOnScreenActions();
-actionBar.hidden = !onScreen;
+actionBar.hidden = !onScreen?.actions.length;
 onScreen?.actions.forEach((action, index) => {
   drawActionButton(action.id, action.label, {
     lit: index === onScreen.scanIndex, // the one the switch would press now
@@ -172,13 +299,20 @@ onScreen?.actions.forEach((action, index) => {
     onClick: () => a11y.input.activate(action.id),
   });
 });
+
+// Eye gaze: the button about to be clicked. One switch in a menu: the control that is lit.
+const waiting = a11y.input.getDwell() ?? a11y.input.getMenuScan();
+if (waiting) drawFrameAround(waiting.target, waiting.progress);
 ```
 
-With one switch the whole game must be reachable: starting and leaving it are actions too (`play`, `pause` above).
+- With one switch the whole game must be reachable, also starting and leaving it.
+- Fewer actions make a faster turn: `onScreen: false` hides those that others cover (walking back, looking up).
+- What needs aiming needs a helper that exists only on screen: an action with `defaultKeys: []`, such as "Turn to the nearest enemy".
+- The switch is Space, Enter, the gamepad's bottom button or a click on the game, unless the player picked others (`input.switchKeys`).
 
-## 4. The settings screen
+## 8. The settings screen
 
-Build it with the game's own UI. The player must be able to open it **before playing** (title screen, first start) and from the pause menu, with keyboard, mouse and gamepad alike. Use real HTML controls (`<button>`, `<input>`, `<select>`, with labels) unless the game has its own accessible ones.
+Build it with the game's own UI. The player must be able to open it **before playing** (title screen, first start) and from the pause menu, with keyboard, mouse and gamepad alike.
 
 Start with the presets, one switch each, then the single settings:
 
@@ -192,8 +326,7 @@ for (const preset of a11y.getPresets()) {
 }
 
 addSlider("Game speed", {
-  min: 0.25,
-  max: 1,
+  ...a11y.getRanges().paceAudio.gameSpeed, // min, max, step
   value: () => a11y.getConfig().paceAudio.gameSpeed,
   onChange: (gameSpeed) => a11y.updateConfig({ paceAudio: { gameSpeed } }),
 });
@@ -202,7 +335,7 @@ addSlider("Game speed", {
 a11y.subscribe(refreshControls);
 ```
 
-Settings are checked, limited to their range and saved in `localStorage` by SuperAble. Offer a control only when the game did what the last column says:
+Settings are checked, limited to their range and saved in `localStorage` by SuperAble. `visual.reduceMotion` follows the player's system until they choose. Offer a control only when the game did what the last column says:
 
 | Setting                           | Values                                             | Works once the game                                                             |
 | --------------------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------- |
@@ -223,7 +356,7 @@ Settings are checked, limited to their range and saved in `localStorage` by Supe
 | `visual.reduceMotion`             | on / off                                           | asks `visual.shouldReduceMotion()` before every shake                           |
 | `input.deadzone`                  | 0 to 0.6                                           | defines actions with gamepad inputs                                             |
 | `input.sensitivity`               | 0.2 to 2.5                                         | defines actions with gamepad inputs; multiplies its own mouse look by it        |
-| `input.oneSwitchEnabled`          | on / off                                           | draws `getOnScreenActions()`                                                    |
+| `input.oneSwitchEnabled`          | on / off                                           | draws `getOnScreenActions()` and names its menus with `setMenu()`               |
 | `input.oneSwitchIntervalMs`       | 500 to 10000                                       | same                                                                            |
 | `input.switchKeys`                | list of key codes                                  | same; lets the player pick their switch with `captureKey()`                     |
 | `input.eyeGazeMode`               | on / off                                           | uses `isPointerLockAllowed()`, `getEdgeLook()` and draws `getOnScreenActions()` |
@@ -241,7 +374,8 @@ The controls list comes from `getActions()`; a "press a key" button remaps:
 
 ```ts
 async function remap(action: string): Promise<void> {
-  const key = await a11y.input.captureKey(); // null: the player pressed Escape
+  // null: the player pressed Escape, or the game called cancelCapture() or setContext().
+  const key = await a11y.input.captureKey();
   if (key) {
     const losers = a11y.input.rebind(action, [key]);
     showMessage(losers.length > 0 ? `That key no longer does: ${losers.join(", ")}` : "Saved");
@@ -257,17 +391,19 @@ for (const action of a11y.input.getActions()) {
 }
 ```
 
-## 5. Check it
+The player's switch is picked in the same way: `updateConfig({ input: { switchKeys: [key] } })`. Call `cancelCapture()` when the screen closes while it waits for a key, and offer a "Cancel" button: not every player has an Escape key. Head-tracking: show the `status` of `getHeadTracking()`, its `stream` as a small mirrored preview, and a button that calls `calibrateHead()`.
+
+## 9. Check it
 
 Run the game and check each point; do not report a point that was not run.
 
-1. With every setting off, the game looks, sounds and plays exactly as before, and the console has no `[SuperAble]` warning.
+1. With every setting off, the game looks, sounds and plays exactly as before, and the console has no `[SuperAble]` warning. Existing text keeps its size.
 2. Each control on the settings screen visibly changes something, and still holds after a reload.
-3. The settings screen opens and works with the keyboard alone, with the focus always visible.
+3. The settings screen opens and works with the keyboard alone, and with a gamepad alone, with the focus always visible.
 4. Captions and radar appear for each sound that matters, and point the right way when the camera turns.
-5. With One hand on, sprint-like actions stay on after one press, and mash-like actions work by holding.
-6. With One switch on (Space), the game can be started, played and left.
-7. Text: at least 18 px at 1080p, 4.5:1 contrast, and nothing cut off at `uiScale` 2.
+5. With One hand on, aim-like actions stay on after one press, and mash-like actions work by holding.
+6. With One switch on and only Space, the game can be started, played, paused and left, and the settings can be changed.
+7. Text added for accessibility (captions, settings, prompts) is at least 18 px at 1080p with 4.5:1 contrast. The game's older text gets there with `uiScale`, and nothing is cut off at 2.
 
 ## Limits to tell the developer about
 
@@ -275,5 +411,5 @@ Run the game and check each point; do not report a point that was not run.
 - `renderer.setEffects()` of recent Three.js versions is not supported: use an `EffectComposer`.
 - Sprites, points, fat lines and shapes made by a custom vertex shader get no correct outline.
 - The flash limiter lowers the risk; it is not a certificate. Avoid strobes in the game itself. With it on, a game that draws only when something changes has to go on drawing for a second after each change.
-- Webcam head-tracking downloads its files from a public CDN only when the player turns it on; `headTracking: { wasmUrl, modelUrl }` in the constructor points to copies the game hosts.
-- Desktop Chrome, Edge and Firefox are the target. There is no touch input and no screen-reader description of the 3D world.
+- The package brings `@mediapipe/tasks-vision` into `node_modules` (66 MB). Players download none of it until they turn webcam head-tracking on; then it comes from a public CDN, unless `headTracking: { wasmUrl, modelUrl }` in the constructor points to copies the game hosts (`wasmUrl`: the package's `wasm` folder).
+- Desktop Chrome, Edge and Firefox are the target. There is no touch input, no mouse wheel binding and no screen-reader description of the 3D world.

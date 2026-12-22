@@ -74,36 +74,38 @@ a11y.input.defineActions({
   lookLeft: {
     label: "Look left",
     defaultKeys: ["ArrowLeft", "GamepadAxis2-", "HeadYaw-"],
-    axis: { name: "lookX", value: -1 },
+    axis: { name: "lookX", value: -1, look: true },
     onScreen: false,
     ...game,
   },
   lookRight: {
     label: "Look right",
     defaultKeys: ["ArrowRight", "GamepadAxis2+", "HeadYaw+"],
-    axis: { name: "lookX", value: 1 },
+    axis: { name: "lookX", value: 1, look: true },
     onScreen: false,
     ...game,
   },
   lookUp: {
     label: "Look up",
     defaultKeys: ["ArrowUp", "GamepadAxis3-", "HeadPitch+"],
-    axis: { name: "lookY", value: 1 },
+    axis: { name: "lookY", value: 1, look: true },
     onScreen: false,
     ...game,
   },
   lookDown: {
     label: "Look down",
     defaultKeys: ["ArrowDown", "GamepadAxis3+", "HeadPitch-"],
-    axis: { name: "lookY", value: -1 },
+    axis: { name: "lookY", value: -1, look: true },
     onScreen: false,
     ...game,
   },
   menu: { label: "Back to the panel", defaultKeys: ["Escape", "GamepadButton9"], ...game },
   play: { label: "Play", defaultKeys: ["GamepadButton9"], context: "menu" },
 });
-// Gameplay keys only count while playing, never behind the panel (see setPlaying).
+// Gameplay keys only count while playing, never behind the panel (see setPlaying). While the
+// panel is the menu in use, a gamepad and one-switch scanning work its controls.
 a11y.input.setContext("menu");
+a11y.input.setMenu(document.body);
 mountControlsHint(a11y);
 // The game's on-screen action buttons and dwell marker, for one-switch and eye-gaze players.
 const drawAssist = createAssistView(a11y);
@@ -298,6 +300,7 @@ function setPlaying(next: boolean, focus = true): void {
   document.body.classList.toggle("is-playing", playing);
   // SuperAble integration: gameplay actions count only while playing.
   a11y.input.setContext(playing ? "game" : "menu");
+  a11y.input.setMenu(playing ? null : document.body);
   if (playing) {
     canvas.focus({ preventScroll: true });
     return;
@@ -395,8 +398,8 @@ function playBeep(): void {
   const speaker = speakers[index]!;
 
   // SuperAble integration: report the sound (even if the browser still blocks audio).
-  const position = speaker.getWorldPosition(cuePosition);
-  a11y.audio.emitCue({ label: "Beep", position, category: "danger" });
+  // `source` tells the two speakers apart, and says where the sound comes from.
+  a11y.audio.emitCue({ label: "Beep", source: speaker, category: "danger" });
 
   if (!audioCtx || audioCtx.state !== "running") {
     return;
@@ -407,7 +410,7 @@ function playBeep(): void {
   const gain = audioCtx.createGain();
 
   // Hostile on purpose: the only hint of the speaker's direction is stereo panning.
-  const local = cuePosition.clone().applyMatrix4(camera.matrixWorldInverse);
+  const local = speaker.getWorldPosition(cuePosition).applyMatrix4(camera.matrixWorldInverse);
   const pan = THREE.MathUtils.clamp(local.x / Math.max(1, Math.hypot(local.x, local.z)), -1, 1);
   // SuperAble integration: play it at the player's volume.
   const volume = Math.max(0.0001, 0.25 * a11y.audio.getGain("sfx"));
@@ -546,7 +549,8 @@ function animate(timestamp?: number): void {
   }
 
   // Hostile on purpose: pushing the enemy back takes rapid presses (the bar drains fast).
-  if (a11y.input.isTriggered("push")) {
+  // On a slow computer several presses can fall into one frame: each of them counts.
+  while (a11y.input.isTriggered("push")) {
     pushCharge += PUSH_PER_PRESS;
   }
   if (pushCharge >= 1) {

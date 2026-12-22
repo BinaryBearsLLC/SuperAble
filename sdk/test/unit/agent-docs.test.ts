@@ -12,39 +12,49 @@ import { SuperAble, type A11yConfig, type SuperAbleOptions } from "../../src/ind
  */
 const SDK = join(import.meta.dirname, "../..");
 const SKILL_FOLDER = join(SDK, "skills/superable");
-const GUIDES = ["skills/superable/SKILL.md", "skills/superable/retrofit.md", "llms.txt"];
+const GUIDES = [
+  "skills/superable/SKILL.md",
+  "skills/superable/retrofit.md",
+  "skills/superable/react-three-fiber.md",
+  "llms.txt",
+];
 
 const read = (path: string): string => readFileSync(join(SDK, path), "utf8");
 
 /** What the examples expect the game to have: its own objects and its own drawing functions. */
 const GAME = `
-import type * as THREE from "three";
+import type * as Three from "three";
 import type { SuperAble, AudioCueCategory, CueDirectionWord } from "superable";
 declare global {
-  const renderer: THREE.WebGLRenderer;
-  const scene: THREE.Scene;
-  const camera: THREE.PerspectiveCamera;
+  const THREE: typeof Three;
+  const renderer: Three.WebGLRenderer;
+  const scene: Three.Scene;
+  const camera: Three.PerspectiveCamera;
   const canvas: HTMLCanvasElement;
   const a11y: SuperAble;
   const rawDelta: number;
   const dt: number;
-  const music: THREE.Audio;
-  const steps: THREE.Audio;
-  const growl: THREE.Audio;
-  const enemy: THREE.Object3D;
-  const npc: THREE.Object3D;
-  const player: THREE.Object3D;
+  const music: Three.Audio;
+  const steps: Three.Audio;
+  const growl: Three.Audio;
+  const enemy: Three.Object3D;
+  const npc: Three.Object3D;
+  const player: Three.Object3D;
   const line: { text: string; name: string };
   const actionBar: HTMLElement;
+  const pauseMenu: HTMLElement;
+  const isPaused: boolean;
+  let hits: number;
   const SPEED: number;
   const TURN_SPEED: number;
   function shakeCamera(): void;
-  function sprint(): void;
+  function aim(): void;
   function jump(): void;
   function showMessage(text: string): void;
   function refreshControls(): void;
   function drawCaption(speaker: string | undefined, label: string, where?: CueDirectionWord): void;
   function drawMarker(angle: number, label: string, category: AudioCueCategory): void;
+  function drawFrameAround(target: Element, progress: number): void;
   function drawActionButton(
     id: string,
     label: string,
@@ -57,7 +67,7 @@ declare global {
   ): void;
   function addSlider(
     label: string,
-    control: { min: number; max: number; value: () => number; onChange: (value: number) => void }
+    control: { min: number; max: number; step: number; value: () => number; onChange: (value: number) => void }
   ): void;
   function addControlsRow(label: string, keys: string, remap: () => Promise<void>): void;
 }
@@ -161,8 +171,9 @@ describe("the guides that ship with the package", () => {
       "setTimeout",
       "setEffects",
       "getWorldPosition",
-      "useThree",
       "useFrame",
+      "invalidate",
+      "setViewport",
     ]) {
       known.add(name);
     }
@@ -240,7 +251,12 @@ describe("the guides that ship with the package", () => {
     expect(shipped).toContain("dist");
     expect(shipped).toContain("skills");
     expect(shipped).toContain("llms.txt");
-    expect(readdirSync(SKILL_FOLDER).sort()).toEqual(["SKILL.md", "a11yBridge.ts", "retrofit.md"]);
+    expect(readdirSync(SKILL_FOLDER).sort()).toEqual([
+      "SKILL.md",
+      "a11yBridge.ts",
+      "react-three-fiber.md",
+      "retrofit.md",
+    ]);
   });
 
   it("the skill's header is one an agent can read", () => {
@@ -253,33 +269,28 @@ describe("the guides that ship with the package", () => {
 });
 
 describe("the bridge file for existing games", () => {
-  it("is neutral until it is started, and again once it is stopped", async () => {
-    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  it("works from the moment it is loaded, before the game can draw", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const bridge = await import("../../skills/superable/a11yBridge.js");
-    const neutral = (): void => {
-      expect(bridge.gameDelta(0.016)).toBe(0.016);
-      expect(bridge.volume("sfx")).toBe(1);
-      expect(bridge.lessMotion()).toBe(false);
-      expect(bridge.activeCues()).toEqual([]);
-      bridge.finishFrame();
-      bridge.reportSound({ label: "Beep", category: "danger", position: { x: 0, y: 0, z: 0 } });
-      expect(() => bridge.a11y()).toThrow("startA11y");
-    };
-    neutral();
+    sdk = bridge.a11y;
 
-    const a11y = bridge.startA11y({
-      renderer: { domElement: document.createElement("canvas") },
-      scene: {},
-      camera: {},
-    } as unknown as SuperAbleOptions);
+    expect(bridge.a11y.pace.getDelta(0.016)).toBe(0.016);
     const apply = vi.fn();
-    bridge.onSettingsChange(apply);
-    a11y.updateConfig({ paceAudio: { gameSpeed: 0.5, sfxVolume: 0.25 } });
+    const stop = bridge.onSettingsChange(apply);
+    bridge.a11y.updateConfig({ paceAudio: { gameSpeed: 0.5 } });
+    stop();
+    bridge.a11y.updateConfig({ paceAudio: { gameSpeed: 1 } });
     expect(apply).toHaveBeenCalledTimes(2);
-    expect(bridge.gameDelta(0.016)).toBe(0.008);
-    expect(bridge.volume("sfx")).toBe(0.25);
 
-    bridge.stopA11y();
-    neutral();
+    const menu = document.body.appendChild(document.createElement("div"));
+    bridge.a11y.input.defineActions({
+      jump: { label: "Jump", defaultKeys: ["Space"], context: "game" },
+    });
+    bridge.a11y.updateConfig({ input: { oneSwitchEnabled: true } });
+    bridge.showScreen("menu", menu);
+    expect(bridge.a11y.input.getOnScreenActions()?.actions).toHaveLength(0);
+    bridge.showScreen("game");
+    expect(bridge.a11y.input.getOnScreenActions()?.actions).toHaveLength(1);
+    expect(warn).not.toHaveBeenCalled();
   });
 });

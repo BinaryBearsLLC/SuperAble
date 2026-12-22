@@ -28,11 +28,9 @@ export const PROBLEMS: ReadonlyArray<Problem> = [
     howTo: "In the Accessibility tab (Alt+A), turn on No sound, or Captions and Sound radar.",
     isOn: (config) => config.paceAudio.captionsEnabled || config.paceAudio.soundRadarEnabled,
     code: `// Every time the game plays the beep:
-const position =
-  speaker.getWorldPosition(cuePosition);
 a11y.audio.emitCue({
   label: "Beep",
-  position,
+  source: speaker,
   category: "danger",
 });
 gain.gain.value =
