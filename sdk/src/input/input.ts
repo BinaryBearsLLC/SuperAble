@@ -145,6 +145,8 @@ export class InputAdapter implements InputModule {
   private polledAt = Number.NEGATIVE_INFINITY;
   private captureTimer: ReturnType<typeof setInterval> | null = null;
   private onScreen: ReadonlyArray<ActionInfo> | null = null;
+  /** Enter is down since it pressed a button of an open menu. */
+  private heldInMenu = false;
   /** Some action is only on screen while the game says so. */
   private hasConditions = false;
   /** One-switch scanning: when the first action was (or would have been) lit. */
@@ -183,7 +185,11 @@ export class InputAdapter implements InputModule {
     this.head = new HeadTracker(headTracking, () => {
       store.notify();
     });
-    this.gaze = new GazePointer(getArea, () => this.config.input.dwellTimeMs);
+    this.gaze = new GazePointer(
+      getArea,
+      () => this.config.input.dwellTimeMs,
+      () => this.menu.isOpen()
+    );
     this.menu = new MenuNavigator({
       poll: () => {
         this.poll();
@@ -707,7 +713,10 @@ export class InputAdapter implements InputModule {
       }
       if (pushed !== undefined) {
         // A stick or trigger says how far it is pushed, also before it counts as pressed.
-        amount = Math.max(amount, isAnalog(key) ? this.applySensitivity(pushed, state) : pushed);
+        amount = Math.max(
+          amount,
+          isAnalog(key) || state.axis?.look ? this.applySensitivity(pushed, state) : pushed
+        );
       } else if (state.held.has(key)) {
         return full;
       }
@@ -744,7 +753,11 @@ export class InputAdapter implements InputModule {
       });
       const shown = this.onScreen;
       if (list.length !== shown?.length || list.some((info, index) => info !== shown[index])) {
-        this.keepLit(list);
+        if (shown?.length === 0) {
+          this.restartScan();
+        } else {
+          this.keepLit(list);
+        }
         this.onScreen = Object.freeze(list);
       }
     }
@@ -1100,10 +1113,14 @@ export class InputAdapter implements InputModule {
     }
     // The key belongs to what has the focus: typing in a field, pressing a button.
     if (target && usesKey(target, event.code)) {
-      if (event.repeat && event.code === "Enter" && this.menu.isOpen() && isButton(target)) {
+      if (event.code === "Enter" && isButton(target)) {
         // Browsers press a button again and again while Enter is held: a slow finger would go
-        // through one screen after the other. A held key presses once, like a gamepad's button.
-        event.preventDefault();
+        // through one screen after the other. A held key presses once, like a gamepad's button,
+        // also when this press closes the menu.
+        this.heldInMenu = this.menu.isOpen() || (event.repeat && this.heldInMenu);
+        if (event.repeat && this.heldInMenu) {
+          event.preventDefault();
+        }
       }
       return;
     }

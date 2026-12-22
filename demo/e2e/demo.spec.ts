@@ -535,6 +535,8 @@ test.describe("the game's picture", () => {
     expect(full.peak, "a near-white flash").toBeGreaterThan(still + 40);
 
     await page.getByRole("switch", { name: "Limit flashes" }).check();
+    // The limiter compares with the frame before: on a slow computer, the flash could be its first.
+    await expect.poll(() => page.evaluate(() => picture.isStill())).toBe(true);
     const limited = await flash(page);
     // Still a flash the player notices, but a much smaller jump in brightness.
     expect(limited.peak).toBeGreaterThan(still);

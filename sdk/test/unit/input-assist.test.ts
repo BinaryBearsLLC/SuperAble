@@ -167,7 +167,7 @@ describe("gamepad", () => {
       forward: ACTIONS.forward!,
       up: {
         label: "Up",
-        defaultKeys: ["GamepadAxis1-", "ArrowUp"],
+        defaultKeys: ["GamepadAxis1-", "ArrowUp", "GamepadButton12"],
         axis: { name: "y", value: 1, look: true },
       },
     });
@@ -195,6 +195,9 @@ describe("gamepad", () => {
     expect(a11y.input.getAxis("y")).toBe(2);
     expect(a11y.input.getAxis("move")).toBe(1);
     key("keyup", "ArrowUp");
+    setButton(pad, 12, true);
+    expect(a11y.input.getAxis("y")).toBe(2);
+    setButton(pad, 12, false);
     setAxis(pad, 1, -0.75);
     expect(a11y.input.getAxis("y")).toBeCloseTo(1.5);
   });
@@ -822,6 +825,22 @@ describe("one-switch scanning", () => {
     expect(lit()).toEqual(["shoot", 0]);
     key("keydown", "Enter");
     expect(input.isTriggered("shoot")).toBe(true);
+  });
+
+  it("starts anew when there is something to do again", () => {
+    let isNear = true;
+    const { input } = scanning({
+      open: { label: "Open", defaultKeys: ["KeyO"], onScreen: () => isNear },
+      talk: { label: "Talk", defaultKeys: ["KeyT"], onScreen: () => isNear },
+    });
+    wait(1400);
+    expect(input.getOnScreenActions()).toMatchObject({ scanIndex: 1 });
+    isNear = false;
+    expect(input.getOnScreenActions()).toMatchObject({ actions: [], scanIndex: -1 });
+    wait(5950);
+
+    isNear = true;
+    expect(input.getOnScreenActions()).toMatchObject({ scanIndex: 0, scanProgress: 0 });
   });
 
   it("the switch keys stop doing their own action", () => {

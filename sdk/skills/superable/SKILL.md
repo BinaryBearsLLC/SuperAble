@@ -37,11 +37,11 @@ a11y.attach({ renderer, scene, camera });
 
 Pick one way to draw, by how the game draws its frame today:
 
-| The game's frame                                                                                              | What to do                                                                                              |
-| ------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| One `renderer.render(scene, camera)`                                                                          | Replace it with `a11y.render()`                                                                         |
-| Anything else: `EffectComposer`, the `postprocessing` library, React Three Fiber, several scenes, split views | Keep it, and call `a11y.visual.applyToCanvas()` right after it, in the same frame, as the last draw     |
-| A Three.js `EffectComposer`, where one more copy of the picture costs too much                                | Add every pass of `a11y.visual.getPasses()` to it, last, after `OutputPass`, and do not call the others |
+| The game's frame                                                                                              | What to do                                                                                                                                                                                                      |
+| ------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| One `renderer.render(scene, camera)`                                                                          | Replace it with `a11y.render()`                                                                                                                                                                                 |
+| Anything else: `EffectComposer`, the `postprocessing` library, React Three Fiber, several scenes, split views | Keep it, and call `a11y.visual.applyToCanvas()` right after it, in the same frame, as the last draw                                                                                                             |
+| A Three.js `EffectComposer`, where one more copy of the picture costs too much                                | Add every pass of `a11y.visual.getPasses()` to it, last, after `OutputPass`, and do not call the others. Not for a game that draws full-screen flashes after its composer ([step 4](#4-objects-motion-flashes)) |
 
 A minimap or a rear mirror drawn over the main view: name its place, so that no outline of the main view crosses it.
 
@@ -119,7 +119,7 @@ a11y.audio.clearCues();
 ```
 
 - Several enemies of one kind: always give `source`, or their equal sounds count as one.
-- The camera is behind or above the player's character: `a11y.listener = player;`, so directions are measured from the character.
+- The camera is behind or above the player's character: `a11y.listener = player;`, so directions are measured from the character. In a world where z is up, set `Object3D.DEFAULT_UP`, not only the camera's `up`. In a 2D game with a perspective camera and things at different depths, use an empty child of the player with `up` at `0, 0, 1`.
 - The player runs past what makes the sound (a coin, a crash): give the player's object as `source`, or no place at all. A place left behind says "behind" a moment later.
 - A warning that lasts as long as the attack: cues count real time, so in slow motion give `durationMs: 1200 / a11y.pace.getSpeed()`.
 - The game already shows its speech as text: do not report that speech, or it is there twice. Keep the game's own lines longer while `captionsEnabled` is on.
@@ -177,7 +177,7 @@ camera.add(flash);
 scene.add(camera); // what hangs on the camera is only drawn when the camera is in the scene
 ```
 
-With an `EffectComposer` that flash would be brighter than before (bloom and tone mapping work on it). Draw it over the finished picture instead, from a scene of its own:
+With an `EffectComposer` that flash would be brighter than before (bloom and tone mapping work on it). Draw it over the finished picture instead, from a scene of its own, and let `applyToCanvas()` come last. (With `getPasses()` in the composer the flash would come after the limiter: take those passes out and use `applyToCanvas()`.)
 
 ```ts
 const flashScene = new THREE.Scene();
@@ -289,7 +289,7 @@ const turn = a11y.input.getAxis("lookX") + a11y.input.getEdgeLook().x;
 camera.rotation.y -= turn * TURN_SPEED * rawDelta;
 ```
 
-"Playing" and "the pointer is locked" are then two different things: a game that pauses because the pointer is free would never run in eye-gaze mode, or when it was started with a gamepad. A gamepad's press is no click for the browser: it refuses the lock and keeps the sound off. Start the game all the same, and lock the pointer and start the sound at the next click or key.
+"Playing" and "the pointer is locked" are then two different things: a game that pauses because the pointer is free would never run in eye-gaze mode, or when it was started with a gamepad. Browsers can also refuse the lock, and the sound, at a start without a real click or key: always when the pointer only rested on "Play" (eye gaze), sometimes with a gamepad. Ask for both, start the game without waiting for either (no `await context.resume()` before it), and ask again at the next click, key or gamepad button.
 
 ## 6. Menus without a mouse
 
@@ -303,7 +303,7 @@ a11y.input.setMenu(null); // playing
 - The game had its own menu handling for gamepads: remove it, or each press counts twice. A handler for the arrow keys stays: SuperAble does not use them in menus.
 - SuperAble moves the keyboard focus. Give `:focus` (not only `:focus-visible`) a clear style.
 - Use real `<button>`, `<input>`, `<select>`, `<summary>` with labels. A clickable `<div>` is not reached.
-- Keep "Close" or "Back" in view at every text size, outside the part that scrolls. A list scrolls when an eye-gaze pointer rests near its top or bottom.
+- Keep "Close" or "Back" in view at every text size, outside the part that scrolls. A list scrolls when an eye-gaze pointer rests near its top or bottom, and so does the page while a menu is open.
 - A long settings screen: fold its groups (`<details>`, tabs). With one switch, a hundred controls in a row take minutes.
 - One switch: draw a frame around `getMenuScan().target`, and its `progress` if you like. Each press moves a slider on by a tenth, and from the end back to the start: say so next to one-switch scanning.
 - The game draws its menu in the canvas: make "up", "down" and "choose" actions of the menu's context, and it works with the gamepad and with one switch as they do.

@@ -175,6 +175,7 @@ describe("the guides that ship with the package", () => {
       "getWorldPosition",
       "useFrame",
       "step",
+      "resume",
       "invalidate",
       "setViewport",
     ]) {

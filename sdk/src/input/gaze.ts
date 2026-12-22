@@ -1,5 +1,6 @@
 import { adjust, CONTROLS, isEnabled, isSlider, isTextField, setSliderAt } from "./controls.js";
 import { findScroll } from "./scroll.js";
+import type { Scroll } from "./scroll.js";
 import type { DwellState } from "./types.js";
 
 /** Share of the canvas, on each side, where the pointer turns the camera. */
@@ -7,6 +8,8 @@ const EDGE_BAND = 0.2;
 
 /** A list moves on by no more than this in one step, also after a slow frame. */
 const MAX_SCROLL_STEP_MS = 100;
+/** A list that has not moved for this long is at its end, whatever its numbers say. */
+const STUCK_MS = 1000;
 
 /** On a slider, a pointer that moves less than this share of its width is resting. */
 const REST_SHARE = 0.05;
@@ -68,10 +71,15 @@ export class GazePointer {
   private scrolledAt = 0;
   /** Pixels still to go: browsers round the position of a list, or hold it at a snap point. */
   private scrollRest = 0;
+  /** When the list last moved. */
+  private movedAt = 0;
+  /** A list that does not move any further in this direction, while the pointer rests there. */
+  private stuck: { readonly list: Element; readonly isDown: boolean } | null = null;
 
   constructor(
     private readonly getArea: () => Element | null,
-    private readonly getDwellMs: () => number
+    private readonly getDwellMs: () => number,
+    private readonly isMenuOpen: () => boolean
   ) {}
 
   public start(): void {
@@ -120,22 +128,25 @@ export class GazePointer {
   }
 
   public getDwell(): DwellState | null {
-    if (!this.target || this.clicked) {
+    if (!this.target || this.timer === null) {
       return null;
     }
     const progress = Math.min(1, (now() - this.startedAt) / this.getDwellMs());
     return { target: this.target, progress };
   }
 
-  private setTarget(target: HTMLElement | null): void {
-    if (target === this.target && !this.hasMovedAlong(target)) {
+  /** `isPaused`: the list under the pointer scrolls, so the control is not clicked for now. */
+  private setTarget(target: HTMLElement | null, isPaused = false): void {
+    if (target !== this.target || this.hasMovedAlong(target)) {
+      this.clicked = false;
+    } else if (this.clicked || (this.timer === null) === isPaused) {
+      // A control that was clicked stays clicked, also when a trembling pointer scrolls a little.
       return;
     }
     this.restX = this.x;
     this.clearTimer();
     this.target = target;
-    this.clicked = false;
-    if (target) {
+    if (target && !isPaused) {
       this.startedAt = now();
       this.timer = setTimeout(this.click, this.getDwellMs());
     }
@@ -181,7 +192,6 @@ export class GazePointer {
     this.y = event.clientY;
     // The real element under the pointer, also inside a game UI built in a shadow tree.
     const target = event.composedPath()[0] ?? event.target;
-    this.overArea = target !== null && target === this.getArea();
     this.restOn(target instanceof Element ? target : null);
   };
 
@@ -189,36 +199,63 @@ export class GazePointer {
    * Near the top or bottom of a list that has more to show, the list scrolls and nothing is
    * clicked: the player follows a control to the middle. Everywhere else the dwell runs.
    */
-  private restOn(target: Element | null): void {
+  private restOn(target: Element | null): Scroll | null {
+    this.overArea = target !== null && target === this.getArea();
     const control = findControl(target);
-    const scroll = target && !this.overArea ? findScroll(target, this.y, control !== null) : null;
-    this.setTarget(scroll ? null : control);
+    let scroll = target && !this.overArea ? this.findScroll(target, control !== null) : null;
+    const { stuck } = this;
+    if (stuck && stuck.list === scroll?.list && stuck.isDown === scroll.speed > 0) {
+      scroll = null;
+    } else {
+      this.stuck = null;
+    }
+    this.setTarget(control, scroll !== null);
     if (!scroll) {
       this.stopScrolling();
     } else if (this.scrollFrame === 0) {
-      this.scrolledAt = now();
+      this.scrolledAt = this.movedAt = now();
       this.scrollFrame = requestAnimationFrame(this.scroll);
     }
+    return scroll;
+  }
+
+  /**
+   * While playing, the page stays put under the game's own buttons over the canvas: the game
+   * must not leave the screen. A menu may be longer than the screen, though.
+   */
+  private findScroll(target: Element, isOnControl: boolean): Scroll | null {
+    const box = this.isMenuOpen() ? undefined : this.getArea()?.getBoundingClientRect();
+    const isOverGame =
+      box !== undefined &&
+      this.x >= box.left &&
+      this.x <= box.right &&
+      this.y >= box.top &&
+      this.y <= box.bottom;
+    return findScroll(target, this.y, isOnControl, isOverGame);
   }
 
   private readonly scroll = (): void => {
-    this.scrollFrame = 0;
-    const target = elementAt(this.x, this.y);
-    const scroll = target && findScroll(target, this.y, findControl(target) !== null);
-    if (scroll) {
-      const time = now();
-      const seconds = Math.min(time - this.scrolledAt, MAX_SCROLL_STEP_MS) / 1000;
-      this.scrollRest += scroll.speed * seconds;
-      const before = scroll.list.scrollTop;
-      // Not the smooth scrolling a style sheet may ask for: it would start again in every frame.
-      scroll.list.scrollBy({ top: this.scrollRest, behavior: "instant" });
-      this.scrollRest -= scroll.list.scrollTop - before;
-      this.scrolledAt = time;
-      this.scrollFrame = requestAnimationFrame(this.scroll);
-    } else {
-      // The list is at its end: what is under the pointer can be clicked now.
-      this.restOn(target);
+    // What is under the pointer now: the list moved, or the game changed the page.
+    const scroll = this.restOn(elementAt(this.x, this.y));
+    if (!scroll) {
+      return;
     }
+    const { list, speed } = scroll;
+    const time = now();
+    const seconds = Math.min(time - this.scrolledAt, MAX_SCROLL_STEP_MS) / 1000;
+    this.scrollRest += speed * seconds;
+    const before = list.scrollTop;
+    // Not the smooth scrolling a style sheet may ask for: it would start again in every frame.
+    list.scrollBy({ top: this.scrollRest, behavior: "instant" });
+    const moved = list.scrollTop - before;
+    this.scrollRest -= moved;
+    this.scrolledAt = time;
+    if (moved !== 0) {
+      this.movedAt = time;
+    } else if (time - this.movedAt > STUCK_MS) {
+      this.stuck = { list, isDown: speed > 0 };
+    }
+    this.scrollFrame = requestAnimationFrame(this.scroll);
   };
 
   private stopScrolling(): void {

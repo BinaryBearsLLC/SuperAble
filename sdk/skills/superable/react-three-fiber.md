@@ -34,7 +34,7 @@ useFrame((_, rawDelta) => {
 ```
 
 - `isTriggered()` says yes once per press, to the first component that asks: read each action in one place.
-- A physics component with a loop of its own does not know about `dt`: stop its loop and step the world yourself with `dt`.
+- A physics component with a loop of its own does not know about `dt`: stop its loop and step the world yourself, as in [step 2](./SKILL.md#2-time-pause-and-volume).
 - `frameloop="demand"`: call `invalidate()` after every settings change, and for a second more while the flash limiter is on.
 - `<PointerLockControls>` only while `isPointerLockAllowed()`. Replace drei's `<KeyboardControls>` with actions.
 

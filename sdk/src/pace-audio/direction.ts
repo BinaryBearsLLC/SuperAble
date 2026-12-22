@@ -65,7 +65,8 @@ function toUnit({ x, y, z }: Point): Vector {
  * is the camera (first person). With one (the character of a third-person or top-down game), it
  * is measured from the character: "ahead" is up the screen, "right" is right on the screen,
  * however steeply the camera looks down. An orthographic camera that looks along the ground
- * shows a 2D game (or one seen from the side): there "ahead" is up the screen too.
+ * shows a 2D game (or one seen from the side): there "ahead" is up the screen too. So it is with
+ * any camera when the sound and the character are in one plane that the camera looks straight at.
  */
 export function cueDirection(
   camera: unknown,
@@ -89,10 +90,13 @@ export function cueDirection(
     : fromCamera(right, top, forward, e, position);
 
   const cameraUp = toUnit(view?.up ?? Y_UP);
-  const up = listener ? groundUp(cameraUp, toUnit(listenerUp), forward) : cameraUp;
+  const up = listener ? groundUp(cameraUp, toUnit(listenerUp), forward, offset) : cameraUp;
   const tilt = dot(right, up);
   const inView = (): CueDirection | null => toDirection(dot(offset, right), dot(offset, forward));
-  if (view?.isOrthographicCamera === true && Math.abs(dot(forward, up)) < 0.05) {
+  const isFlat =
+    view?.isOrthographicCamera === true ||
+    (listener !== null && Math.abs(dot(offset, forward)) < 1e-4 * Math.hypot(...offset));
+  if (isFlat && Math.abs(dot(forward, up)) < 0.05) {
     // A 2D game, or one seen from the side: everything happens on the plane of the screen.
     return toDirection(dot(offset, right), dot(offset, top));
   }
@@ -132,13 +136,17 @@ function fromCamera(
 
 /**
  * Which way is up in the world. The camera says it, except in a game seen from above whose
- * camera was told that north is up (`camera.up.set(0, 0, -1)`): there the character knows. Such
- * a camera looks straight down or north, while one in a world where z is up looks down along z.
+ * camera was told that north is up (`camera.up.set(0, 0, -1)`): there the character knows. With
+ * +z it can also be a world where z is up. If the camera looks down along z, it is; if not, the
+ * sound tells: it is further away over the ground than in height.
  */
-function groundUp(cameraUp: Vector, listenerUp: Vector, forward: Vector): Vector {
+function groundUp(cameraUp: Vector, listenerUp: Vector, forward: Vector, offset: Vector): Vector {
   const isOther = Math.abs(dot(cameraUp, listenerUp)) < 0.1;
   const looksDown = dot(forward, listenerUp) < -0.5;
-  const isNorth = cameraUp[2] < 0.9 || dot(forward, cameraUp) > -0.05;
+  const isNorth =
+    cameraUp[2] < 0.9 ||
+    (dot(forward, cameraUp) > -0.05 &&
+      Math.abs(dot(offset, listenerUp)) < Math.abs(dot(offset, cameraUp)));
   return isOther && looksDown && isNorth ? listenerUp : cameraUp;
 }
 

@@ -72,13 +72,13 @@ The code for every step is in [SKILL.md](./SKILL.md); its numbers are given belo
 Small edits, no change to the gameplay code.
 
 1. **Picture** (step 1). One `renderer.render(scene, camera)`: replace it with `a11y.render()`. Any other way of drawing: keep it and call `a11y.visual.applyToCanvas()` right after it. Not both.
-2. **Time** (step 2). Where the frame's time is measured, after the game's own limit for long frames: `const dt = a11y.pace.getDelta(limitedDelta)`. Use `dt` for the world, physics and animation mixers, and the raw time for looking around and menus. A pause of the game's own stays, and also calls `a11y.pace.setPaused()`.
+2. **Time** (step 2). Where the frame's time is measured, after the game's own limit for long frames: `const dt = a11y.pace.getDelta(limitedDelta)`. Use `dt` for the world and animation mixers, and the raw time for looking around and menus. Physics with fixed steps needs slower steps too. A pause of the game's own stays, and also calls `a11y.pace.setPaused()`.
 3. **Volume** (step 2). Multiply the volumes the game sets by `a11y.audio.getGain("sfx")`, `"music"` or `"voice"`, and set them again in `onSettingsChange()`.
 4. **Flashes** (step 4). Move HTML flashes into the scene, at the same strength.
 5. **Settings screen** (step 8). Add it to the menu the game already has, in its style, plus a way in before the game starts. In this tier: game speed, volumes the game has no slider for, colour filter, brightness, contrast, limit flashes, text size and readable font (once applied to the game's text).
 6. **Menus** (step 6). Call `showScreen()` of the bridge where the game opens and closes them. If the game reads the gamepad for its menus, remove that part now: both would move and press. The press that closes a menu must not also act in the game (jump, skip the intro): let the old input code ignore it until it is released.
 
-Check: with every setting at its default the game is unchanged; each control does what it says; settings hold after a reload; a gamepad works the menus. (A game that only plays while the pointer is locked cannot be started with a gamepad alone before tier 3: browsers refuse the lock without a click or key.)
+Check: with every setting at its default the game is unchanged; each control does what it says; settings hold after a reload; a gamepad works the menus. (Try it with a real gamepad: a simulated one is no user action for the browser, which then refuses the pointer lock and the sound.)
 
 ### Tier 2: sounds, objects, motion
 

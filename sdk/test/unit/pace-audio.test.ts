@@ -213,11 +213,11 @@ describe("cue direction from the player's character", () => {
     expect(angle(1, 0, -5)).toBe(11);
   });
 
-  it("a world where z is up, also when only the camera says so", () => {
+  it.each([3, 0, -2])("a world where z is up, says the camera at height %i", (height) => {
     const camera = new PerspectiveCamera();
     camera.up.set(0, 0, 1);
-    // Behind the character, who walks along -y.
-    camera.position.set(0, 8, 3);
+    // Behind the character, who walks along -y; it may look down, level or up.
+    camera.position.set(0, 8, height);
     camera.lookAt(0, 0, 0);
     camera.updateMatrixWorld();
 
@@ -255,9 +255,29 @@ describe("cue direction from the player's character", () => {
     expect(cueDirection(camera, { x: 0, y: -4, z: 0 })?.word).toBe("behind");
   });
 
+  it("a 2D game drawn with a perspective camera", () => {
+    const camera = new PerspectiveCamera();
+    camera.position.z = 20;
+    camera.updateMatrixWorld();
+    const ship = { x: 0, y: -6, z: 0 };
+    const word = (x: number, y: number, z = 0, up?: { x: number; y: number; z: number }) =>
+      cueDirection(camera, { x, y, z }, ship, up)?.word;
+
+    expect([word(0, 4), word(0.5, 4), word(-0.5, 4)]).toEqual(["ahead", "ahead", "ahead"]);
+    expect([word(0, -9), word(4, -6), word(-4, -6)]).toEqual(["behind", "right", "left"]);
+
+    // Things at other depths: the character says that the ground is the plane of the screen.
+    const up = { x: 0, y: 0, z: 1 };
+    expect([word(0.5, 4, -2, up), word(0, -9, 3, up), word(4, -5, 1, up)]).toEqual([
+      "ahead",
+      "behind",
+      "right",
+    ]);
+  });
+
   it("a level camera behind the character: height still does not count", () => {
     const camera = cameraAt(0, 0, 10);
-    for (const z of [-1, -0.1, 0, 0.1, 1]) {
+    for (const z of [-1, -0.1, 0.1, 1]) {
       expect(cueDirection(camera, { x: 2, y: 4, z }, character)?.word).toBe("right");
       expect(cueDirection(camera, { x: -2, y: -4, z }, character)?.word).toBe("left");
     }

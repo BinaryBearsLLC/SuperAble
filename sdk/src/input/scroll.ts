@@ -19,11 +19,18 @@ export interface Scroll {
 /** The parent, also from inside a shadow tree to the element that holds it. */
 function parentOf(element: Element): Element | null {
   const root = element.getRootNode();
-  return element.parentElement ?? (root instanceof ShadowRoot ? root.host : null);
+  return (
+    element.assignedSlot ?? element.parentElement ?? (root instanceof ShadowRoot ? root.host : null)
+  );
 }
 
 function isPage(element: Element): boolean {
   return element === document.scrollingElement;
+}
+
+/** Browsers give the overflow of the body to the page, unless `<html>` has one of its own. */
+function isBodyOverflowOfPage(): boolean {
+  return getComputedStyle(document.documentElement).overflowY === "visible";
 }
 
 function canScroll(element: Element, down: boolean): boolean {
@@ -31,10 +38,14 @@ function canScroll(element: Element, down: boolean): boolean {
   if (left < 1 || (down ? element.scrollTop > left - 1 : element.scrollTop < 1)) {
     return false;
   }
-  const { overflowY } = getComputedStyle(element);
-  return isPage(element)
-    ? overflowY !== "hidden" && overflowY !== "clip"
-    : overflowY === "auto" || overflowY === "scroll";
+  if (isPage(element)) {
+    const owner = isBodyOverflowOfPage() ? document.body : document.documentElement;
+    return !/hidden|clip/.test(getComputedStyle(owner).overflowY);
+  }
+  if (element === document.body && isBodyOverflowOfPage()) {
+    return false;
+  }
+  return /auto|scroll/.test(getComputedStyle(element).overflowY);
 }
 
 /** How fast a pointer at this height scrolls the element, 0 between its two bands. */
@@ -53,10 +64,18 @@ function speedAt(element: Element, y: number): number {
   return y < (top + bottom) / 2 ? -speed : speed;
 }
 
-/** What the pointer scrolls when it rests on this element at this height, or null. */
-export function findScroll(target: Element, y: number, isOnControl: boolean): Scroll | null {
+/**
+ * What the pointer scrolls when it rests on this element at this height, or null. With
+ * `isPageFixed`, never the page itself.
+ */
+export function findScroll(
+  target: Element,
+  y: number,
+  isOnControl: boolean,
+  isPageFixed: boolean
+): Scroll | null {
   for (let element: Element | null = target; element; element = parentOf(element)) {
-    const speed = speedAt(element, y);
+    const speed = isPageFixed && isPage(element) ? 0 : speedAt(element, y);
     if (speed !== 0 && canScroll(element, speed > 0)) {
       return { list: element, speed };
     }

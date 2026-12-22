@@ -177,7 +177,14 @@ const FIXTURE = `<!doctype html>
               kept = next;
             },
           });
-          return () => kept !== undefined;
+          let isDrawn = true;
+          Object.defineProperty(wall.material, "colorWrite", {
+            get: () => isDrawn,
+            set: (next) => {
+              isDrawn = next;
+            },
+          });
+          return () => kept !== undefined || !isDrawn;
         },
         /** How many pixels of the picture pass the test. */
         countPixels: (test) => {
@@ -1073,7 +1080,23 @@ test.describe("outlines around tagged objects", () => {
     expect(counts.cut).toBe(counts.plain);
   });
 
-  test("a material that keeps what is written to its hooks is left alone", async ({ page }) => {
+  test("a cut-out material just behind a thin wall, seen at an angle, has no line", async ({
+    page,
+  }) => {
+    const count = await page.evaluate(() => {
+      const { addGate, addPlane, countLine, scene, sdk, square } = game();
+      scene.remove(square);
+      const cut = addGate(255);
+      cut.position.z = -30;
+      addPlane({ w: 40, h: 40, z: -29.95 });
+      sdk.visual.tag(cut, "enemy");
+      return countLine([213, 94, 0]);
+    });
+
+    expect(count).toBe(0);
+  });
+
+  test("a material that keeps what is written to it is as it was afterwards", async ({ page }) => {
     const changed = await page.evaluate(() => {
       const isChanged = game().addDerived();
       game().sdk.visual.tag(game().square, "enemy");

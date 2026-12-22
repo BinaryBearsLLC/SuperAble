@@ -388,9 +388,13 @@ export class TagMask {
   private replace(object: object, name: string, value: unknown): void {
     const target = object as Record<string, unknown>;
     const own = Object.getOwnPropertyDescriptor(object, name);
+    const old = target[name];
+    const isKeptElsewhere = hasSetter(object, name);
     target[name] = value;
     this.undo.push(() => {
-      if (own) {
+      if (isKeptElsewhere) {
+        target[name] = old;
+      } else if (own) {
         Object.defineProperty(object, name, own);
       } else {
         delete target[name];
@@ -441,9 +445,9 @@ export class TagMask {
       material.polygonOffsetFactor = polygonOffset ? polygonOffsetFactor : 0;
       material.polygonOffsetUnits = polygonOffset ? polygonOffsetUnits : 0;
       if (cut) {
-        // Just in front of its own bars, which are there already.
-        material.polygonOffsetFactor -= 1;
-        material.polygonOffsetUnits -= 1;
+        // Just in front of its own bars, which are there already, and of nothing else: no factor,
+        // which at an angle would bring it through a thin wall.
+        material.polygonOffsetUnits -= 4;
       }
       if (role !== null && seeThrough) {
         // What is tagged behind tagged glass is still seen, and keeps its line: both count.
@@ -472,6 +476,8 @@ function createFlatMaterial(role: VisualTagRole | null, side: Side): MeshBasicMa
     // The nearest object is the one that is seen.
     blending: NoBlending,
   });
+  // Not the back and then the front of what is seen through: the colour is the same.
+  material.forceSinglePass = true;
   const index = role === null ? -1 : ROLES.indexOf(role);
   const channels = [0, 1, 2, 3].map((channel) => (channel === index ? "1.0" : "0.0")).join(", ");
   // Three.js's own vertex shader (skinning, morphing, instancing), and a plain fragment shader.

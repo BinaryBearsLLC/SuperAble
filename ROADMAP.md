@@ -54,7 +54,7 @@ No new accessibility features: make what exists reliable and easy to integrate.
 - [x] Key remapping through the API (`getActions`, `captureKey`, `rebind`, `resetBindings`, `getKeyLabel`), so the game's own settings screen can offer it (the demo's Controls section shows how).
 - [x] Hold-to-Toggle conversion (e.g., hold Shift -> toggle sprint).
 - [x] Anti-Mashing: holding a key produces the presses the game asks for (`supportsAntiMash`, `mashRate`).
-- [x] _One hand_ preset available: turns on both for every action that supports them, unless the player chose otherwise for an action.
+- [x] _One hand_ preset available: turns on both for every action that supports them; the player can turn one off again.
 - [x] Demo: actions instead of keys, a "press fast" push mechanic as the hostile case, on-screen "Sprint on" state, controls hint that follows the player's keys.
 - _Targets:_ hemiparesis, one-handed play, arthritis, muscular dystrophy, SMA, chronic fatigue.
 
@@ -110,6 +110,11 @@ No new accessibility features: make what exists reliable and easy to integrate.
   - Mouse buttons as bindings, actions in several contexts, `cancelCapture()`, `release()`, held keys that survive a pause, every press of a mashed action, sensitivity that never slows walking down (`look: true` for the camera).
   - Sounds without a place, `source` to tell equal sounds apart, `listener` for games seen from outside, `clearCues()`, `setPaused()`, `getSpeed()`.
   - A `player` outline role, `insets` for minimaps, contrast that keeps dark detail, red flashes without a dark blink.
+- [x] The same trial repeated with the package that came out of it, all three games play-tested, and each change reviewed by an independent agent and checked by another. What came up was fixed:
+  - Lists that scroll under an eye-gaze pointer, keys that work while a slider or switch has the focus, Tab never held back outside the game, one press per held Enter in menus.
+  - `onScreen` as a function (a shorter one-switch round), `getAction()`, `clearCues(source)`, `storageKey`, a look sensitivity that also speeds up and also counts for keys.
+  - Outlines of fences and leaves, sound directions in 2D games and in worlds where z is up.
+  - Guides: physics in slow motion, starting the sound, flashes with an `EffectComposer`, starting with a gamepad.
 - [ ] Publish the demo and the package on npm (by the owner: see `docs/RELEASING.md`).
 
 ---

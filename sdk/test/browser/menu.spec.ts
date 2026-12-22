@@ -434,6 +434,38 @@ test("a held Enter presses a button of the menu once, and still writes lines of 
   await expect(page.locator("textarea")).toHaveValue("\n\n\n");
 });
 
+test("a held Enter that closes the menu does not open it again", async ({ page }) => {
+  await page.evaluate(() => {
+    document.body.insertAdjacentHTML(
+      "beforeend",
+      `<button id="gear">Settings</button><dialog><button id="close">Close</button></dialog>`
+    );
+    const dialog = document.querySelector("dialog")!;
+    document.getElementById("gear")!.addEventListener("click", () => {
+      dialog.showModal();
+      window.sdk.input.setMenu(dialog);
+    });
+    // The browser gives the focus back to the button that opened it.
+    document.getElementById("close")!.addEventListener("click", () => {
+      dialog.close();
+      window.sdk.input.setMenu(null);
+    });
+  });
+  await page.locator("#gear").focus();
+  await page.keyboard.press("Enter");
+  await log(page);
+  for (let i = 0; i < 5; i += 1) {
+    await page.keyboard.down("Enter");
+  }
+  await page.keyboard.up("Enter");
+  expect(await log(page)).toEqual(["click:close"]);
+  expect(await focused(page)).toBe("gear");
+
+  // The next press is a new one.
+  await page.keyboard.press("Enter");
+  expect(await log(page)).toEqual(["click:gear"]);
+});
+
 test.describe("with an eye-gaze pointer", () => {
   test.beforeEach(async ({ page }) => {
     await page.evaluate(() => {
