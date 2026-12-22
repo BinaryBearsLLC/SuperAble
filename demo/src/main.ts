@@ -340,8 +340,11 @@ canvas.addEventListener("click", () => {
 });
 
 // Esc frees the mouse (the browser does that): back to the panel.
+let mouseLocked = false;
 document.addEventListener("pointerlockchange", () => {
-  if (document.pointerLockElement !== canvas) {
+  const wasLocked = mouseLocked;
+  mouseLocked = document.pointerLockElement === canvas;
+  if (wasLocked && !mouseLocked) {
     setPlaying(false);
   }
 });

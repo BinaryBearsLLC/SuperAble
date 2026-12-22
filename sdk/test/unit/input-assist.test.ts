@@ -771,7 +771,10 @@ describe("one-switch scanning", () => {
     const click = (target: Element): void => {
       target.dispatchEvent(new MouseEvent("pointerdown", { buttons: 1, bubbles: true }));
       target.dispatchEvent(new MouseEvent("pointerup", { buttons: 0, bubbles: true }));
+      target.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
     };
+    const onClick = vi.fn();
+    canvas.addEventListener("click", onClick);
     // Clicks are only listened to while scanning is on.
     expect(add.mock.calls.map(([type]) => type)).not.toContain("pointerdown");
     a11y.updateConfig({ input: { oneSwitchEnabled: true, oneSwitchIntervalMs: 1000 } });
@@ -783,11 +786,14 @@ describe("one-switch scanning", () => {
 
     click(canvas);
     expect(a11y.input.getAxis("move")).toBe(1);
+    // The game does not get the click too: many lock the pointer with it.
+    expect(onClick).not.toHaveBeenCalled();
 
     a11y.updateConfig({ input: { oneSwitchEnabled: false } });
     a11y.input.activate("forward");
     click(canvas);
     expect(a11y.input.getAxis("move")).toBe(0);
+    expect(onClick).toHaveBeenCalledOnce();
   });
 
   it("the player can use another key as the switch", () => {

@@ -182,7 +182,7 @@ export class InputAdapter implements InputModule {
   private readonly mouseDown = new Set<string>();
   /** Mouse buttons whose last press SuperAble used: the browser must not act on them too. */
   private readonly usedButtons = new Set<string>();
-  /** The left button ended a `captureKey`: its click must not reach the page. */
+  /** The press of the left button was SuperAble's: its click must not reach the page. */
   private swallowClick = false;
 
   constructor(
@@ -1111,6 +1111,7 @@ export class InputAdapter implements InputModule {
     this.mouse = on;
     this.mouseDown.clear();
     this.usedButtons.clear();
+    this.swallowClick = false;
     for (const type of MOUSE_EVENTS) {
       if (on) {
         window.addEventListener(type, this.onMouse, true);
@@ -1191,6 +1192,8 @@ export class InputAdapter implements InputModule {
       (this.menu.isOpen() || target === this.getArea())
     ) {
       this.pickScanned(event.timeStamp);
+      // Without the click: the game may have started with this press, and it has uses for clicks.
+      this.swallowClick = this.mouse;
       return true;
     }
     const used = this.isSwitch(code) || this.drives(code);
