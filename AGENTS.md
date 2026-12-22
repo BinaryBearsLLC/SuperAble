@@ -50,8 +50,10 @@ Keep the repository strictly divided into two top-level code folders:
    - `npm test` — SDK unit tests (Vitest, `sdk/test/unit`).
    - `npm run lint:package` — Validates the packed SDK as consumers receive it (`publint`, `arethetypeswrong`).
    - `npm run test:e2e` — Builds `sdk/` and `demo/`, then runs browser tests in Chromium (Playwright: `sdk/test/browser`, `demo/e2e`).
+   - `npm run build:site` — The demo, the guides and the package as one static site (`site/`, see `docs/RELEASING.md`). Not part of `check`.
    - `npm run dev` — Demo dev server; the SDK is rebuilt live on every change.
 4. **Test Every Behavior Change:** Add or update tests with every change. Pure logic → `sdk/test/unit`. Anything that depends on a real browser (CSS cascade, keyboard, focus, WebGL) → `sdk/test/browser`. Integration as a third-party game → `demo/e2e`.
-5. **Keep `ROADMAP.md` Current:** Check off completed milestone items in `ROADMAP.md` only after `npm run check` passes.
-6. **Commit-Ready State:** Leave the repository clean, formatted, free of debug leftovers, and ready to commit at the end of every milestone.
-7. **Stop for Review:** After completing a milestone, summarize created/edited files per folder (`sdk/`, `demo/`, root/docs) and wait for explicit approval before starting the next milestone.
+5. **Keep the Shipped Guides True:** `sdk/llms.txt` and `sdk/skills/superable/` are published with the package and read by other people's agents. Change them together with the API; `sdk/test/unit/agent-docs.test.ts` type-checks every example and compares names, ranges and links with the code.
+6. **Keep `ROADMAP.md` Current:** Check off completed milestone items in `ROADMAP.md` only after `npm run check` passes.
+7. **Commit-Ready State:** Leave the repository clean, formatted, free of debug leftovers, and ready to commit at the end of every milestone.
+8. **Stop for Review:** After completing a milestone, summarize created/edited files per folder (`sdk/`, `demo/`, root/docs) and wait for explicit approval before starting the next milestone.

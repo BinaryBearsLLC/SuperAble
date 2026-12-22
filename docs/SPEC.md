@@ -136,6 +136,8 @@ The package exposes exactly one runtime export, `SuperAble`, plus these types:
 
 `SuperAbleOptions`, `A11yConfig`, `A11yPresetsConfig`, `A11yUiConfig`, `A11yPaceAudioConfig`, `A11yInputConfig`, `A11yVisualConfig`, `PresetId`, `PresetInfo`, `ColorblindMode`, `ConfigListener`, `DeepPartial`, `DeepReadonly`, `PaceModule`, `AudioModule`, `AudioChannel`, `AudioCueCategory`, `AudioCueOptions`, `ActiveCue`, `CueDirectionWord`, `InputModule`, `ActionDefinition`, `ActionInfo`, `OnScreenActions`, `DwellState`, `HeadTrackingState`, `HeadTrackingStatus`, `HeadTrackingOptions`, `VisualModule`, `VisualPass`, `VisualTagRole`, `OutlineStyle`.
 
+The package also ships its guides: `llms.txt` and the agent skill `skills/superable` (`SKILL.md`, `retrofit.md` and `a11yBridge.ts`, a file to copy into an existing game).
+
 Everything else in the package is internal and may change without notice. Adding or removing an export is an API change: update this section and the guard test `sdk/test/unit/public-api.test.ts` together.
 
 ```ts

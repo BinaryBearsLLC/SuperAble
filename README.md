@@ -15,27 +15,34 @@ SuperAble/
 ├── sdk/          # The standalone npm package ("superable") — ALL accessibility logic lives here
 ├── demo/         # Minimal "hostile" Vite + Three.js test game importing "superable" externally
 ├── docs/SPEC.md  # Reactive A11yConfig schema & full SDK API specification
+├── docs/RELEASING.md  # How to publish the demo and the package
 ├── ROADMAP.md    # Milestone-by-milestone implementation checklist
 └── AGENTS.md     # Architecture rules & contributor workflow
 ```
 
 ---
 
-## Quickstart (Current `v0.1.0-alpha` Skeleton)
+## Quickstart
 
 ```ts
-import * as THREE from "three";
 import { SuperAble } from "superable";
 
-const renderer = new THREE.WebGLRenderer({ antialias: true });
-const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 150);
-
 const a11y = new SuperAble({ renderer, scene, camera });
-console.log(a11y.version); // "0.1.0-alpha"
+
+// Game loop
+const dt = a11y.pace.getDelta(rawDelta); // the player's game speed and pause
+a11y.render(); // in place of renderer.render(scene, camera)
 ```
 
-See [`docs/SPEC.md`](./docs/SPEC.md) for the complete API (`input`, `visual`, `pace`, `audio`, `render()`, `dispose()`).
+- [`sdk/skills/superable/SKILL.md`](./sdk/skills/superable/SKILL.md): how to add it to a game, step by step, for people and AI agents (it ships with the package).
+- [`sdk/skills/superable/retrofit.md`](./sdk/skills/superable/retrofit.md): how to add it to a game that already exists.
+- [`docs/SPEC.md`](./docs/SPEC.md): the complete API, with exact rules, numbers and known limits.
+
+Not on npm yet. To try it in your own game, build the package from this repository and install the file:
+
+```bash
+npm install && npm run build:sdk && npm pack --workspace=sdk
+```
 
 ---
 

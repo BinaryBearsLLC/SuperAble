@@ -1,0 +1,35 @@
+name: Test on a device or by a player
+description: You tried a controller, an eye tracker, a switch, a webcam, or played with a disability
+labels: [device-report]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Reports that something works are as useful as reports that it does not. Please do not share medical details: what the game let you do is enough.
+  - type: input
+    id: device
+    attributes:
+      label: Device or setting
+      placeholder: Xbox Adaptive Controller, Tobii eye tracker, one-switch scanning, Deuteranopia filter...
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Browser and operating system
+      placeholder: Chrome 143, Windows 11
+    validations:
+      required: true
+  - type: textarea
+    id: worked
+    attributes:
+      label: What worked?
+  - type: textarea
+    id: failed
+    attributes:
+      label: What did not work, or was tiring or unclear?
+  - type: input
+    id: where
+    attributes:
+      label: Where did you try it?
+      placeholder: The demo, or the name of a game

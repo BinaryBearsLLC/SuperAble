@@ -1,0 +1,24 @@
+# SuperAble
+
+> Open-source accessibility SDK for Three.js / WebGL games (MIT, npm package `superable`, TypeScript, runs only in the browser). It holds the player's settings and the accessibility rules; the game draws everything the player sees, in its own style.
+
+What it covers: key and gamepad remapping, hold-to-toggle, hold instead of mashing, one-switch scanning, eye-gaze mode, webcam head-tracking, slow motion and pause, separate volumes, captions and sound radar data, colour-blindness filters, brightness, contrast, outlines around tagged objects, a flash limiter, less motion, and four presets (one hand, low vision, photosensitivity, no audio).
+
+Things to know before writing code:
+
+- One import: `import { SuperAble } from "superable"`. One instance per page: `new SuperAble({ renderer, scene, camera })`. `three` (0.150 or newer) is a peer dependency; ESM only.
+- There is no built-in menu, caption box or radar, and no option to turn one on. The game builds them from `getPresets()`, `getConfig()`, `audio.getCues()`, `input.getActions()` and `input.getOnScreenActions()`.
+- The type file is the reference for every method. A method that is not in it does not exist.
+- An existing game starts with an audit that changes no code, then three tiers that can ship one by one.
+
+## Docs
+
+- [Integration guide](./skills/superable/SKILL.md): the steps, the settings table and the final checks. It is also an agent skill: copy the folder `skills/superable` into your agent's skills folder.
+- [Existing games](./skills/superable/retrofit.md): audit template, bridge file, three tiers, React Three Fiber.
+- [Bridge file](./skills/superable/a11yBridge.ts): the only file of an existing game that talks to SuperAble.
+- [Types](./dist/index.d.ts): the whole public API with its documentation.
+
+## Optional
+
+- [Specification](https://github.com/BinaryBearsLLC/SuperAble/blob/main/docs/SPEC.md): exact rules, numbers and known limits of every module.
+- [Example game](https://github.com/BinaryBearsLLC/SuperAble/tree/main/demo): a small game with its own settings screen, captions, radar and on-screen buttons built on SuperAble.

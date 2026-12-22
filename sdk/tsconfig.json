@@ -15,7 +15,9 @@
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true,
     "noEmit": true,
-    "resolveJsonModule": true
+    "resolveJsonModule": true,
+    // The files in skills/ import the package by its name, as a game does.
+    "paths": { "superable": ["./src/index.ts"] }
   },
-  "include": ["src", "tsup.config.ts", "test", "vitest.config.ts"]
+  "include": ["src", "skills", "tsup.config.ts", "test", "vitest.config.ts"]
 }

@@ -1,0 +1,44 @@
+name: Problem while adding SuperAble to a game
+description: Something did not work, or the guide left you guessing
+labels: [integration]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: Console messages that start with [SuperAble] help a lot.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we see it?
+      description: A few lines of code, a link to the game, or the steps.
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: SuperAble, Three.js, browser, operating system, graphics card.
+      placeholder: superable 0.1.0-alpha, three 0.188, Firefox 140, Windows 11, GeForce 3060
+    validations:
+      required: true
+  - type: dropdown
+    id: drawing
+    attributes:
+      label: How does the game draw its frame?
+      options:
+        - renderer.render()
+        - Three.js EffectComposer
+        - The postprocessing library
+        - React Three Fiber
+        - Another way
+  - type: dropdown
+    id: agent
+    attributes:
+      label: Who wrote the integration?
+      options:
+        - A person
+        - An AI agent
+        - Both

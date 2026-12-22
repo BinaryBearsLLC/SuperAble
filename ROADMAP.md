@@ -100,10 +100,11 @@ No new accessibility features: make what exists reliable and easy to integrate.
 
 ## Milestone 5 — AI-Agent Integration (`SKILL.md`, `llms.txt`), Retrofit Playbook & v0.1.0 Release
 
-- [ ] Generate `SKILL.md` and `llms.txt` strictly from compiled `.d.ts` and real code (zero hallucinated methods).
-- [ ] Write retrofit playbook for complex existing Three.js games (read-only `AUDIT_A11Y.md` + `a11yBridge.ts` + 3-tier rollout).
-- [ ] Verify `npm pack --dry-run` for `sdk/`.
-- [ ] Prepare static deployment of `demo/` for GitHub Pages / Cloudflare Pages.
+- [x] Guides for AI agents and developers that ship inside the package: `llms.txt` and the skill `skills/superable` (`SKILL.md`: steps, settings table, final checks). Every code example is type-checked against the real API by `sdk/test/unit/agent-docs.test.ts`, which also compares function names, setting ranges, presets and links with the code.
+- [x] Retrofit playbook for existing Three.js games (`retrofit.md`): read-only audit with a template for `AUDIT_A11Y.md`, one bridge file (`a11yBridge.ts`), three tiers that ship one by one, React Three Fiber.
+- [x] `npm pack --dry-run` checked: nine files (built code, types, guides, licence), no sources or tests.
+- [x] Static deployment prepared: `npm run build:site` puts the demo, the guides and the package in `site/`; GitHub Pages workflow started by hand (`.github/workflows/pages.yml`), Cloudflare Pages settings in `docs/RELEASING.md`.
+- [ ] Publish the demo and the package on npm (by the owner: see `docs/RELEASING.md`).
 
 ---
 
