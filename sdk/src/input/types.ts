@@ -156,9 +156,10 @@ export interface InputModule {
   /**
    * Tells SuperAble which part of the game the player is in (e.g. `"game"`, `"menu"`): only
    * the actions of that context, and those without one, work. `null` (the default) makes every
-   * action work. What was switched on (a toggle, an on-screen button) goes off, a key that is
-   * still down counts as held (not as a new press) for the actions it drives now, and a waiting
-   * `captureKey` ends.
+   * action work. What was switched on (a toggle, an on-screen button) goes off, and on again
+   * when the player comes straight back (from a pause): call `release()` at the start of a new
+   * run. A key that is still down counts as held (not as a new press) for the actions it drives
+   * now, and a waiting `captureKey` ends.
    */
   setContext(context: string | null): void;
   /**
@@ -176,7 +177,8 @@ export interface InputModule {
   resetBindings(action?: string): ReadonlyArray<string>;
   /**
    * Waits for the next key or gamepad input the player presses and resolves with its code, for
-   * a "press a key" remapping prompt. The key reaches nothing else. Escape resolves `null`.
+   * a "press a key" remapping prompt. The key reaches nothing else. Escape resolves `null`,
+   * and so does the switch of a player with one switch.
    * Mouse buttons count too in a game with an action on one, except a left click on a button of
    * the page (a "Cancel" button works); so do head movements while head-tracking is on.
    */

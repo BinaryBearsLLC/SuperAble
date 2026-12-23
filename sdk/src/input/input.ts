@@ -137,6 +137,12 @@ export class InputAdapter implements InputModule {
   private readonly unsubscribe: () => void;
   private enabled = true;
   private context: string | null = null;
+  /** The context before this one, and what was on in it, for when the player goes straight back. */
+  private left: {
+    readonly context: string | null;
+    readonly toggled: Set<string>;
+    readonly latched: Set<string>;
+  } | null = null;
   private listening = false;
   /** Gamepad inputs and head movements that are pressed, as of the last reading. */
   private padPressed = new Set<string>();
@@ -202,7 +208,15 @@ export class InputAdapter implements InputModule {
     });
     this.unsubscribe = store.subscribe((config) => {
       const scanning = this.config.input.oneSwitchEnabled;
+      const hadButtons = this.hasScreenButtons();
       this.config = config;
+      if (hadButtons && !this.hasScreenButtons()) {
+        // What the player switched on with an on-screen button has no button to switch it off.
+        this.left?.latched.clear();
+        for (const state of this.actions.values()) {
+          state.latched = false;
+        }
+      }
       if (config.input.oneSwitchEnabled && !scanning) {
         this.restartScan();
       }
@@ -303,13 +317,29 @@ export class InputAdapter implements InputModule {
     if (next === this.context) {
       return;
     }
+    const previous = this.context;
     this.context = next;
     this.onScreen = null;
     this.restartScan();
     // The controls screen that asked for a new key is gone.
     this.cancelCapture();
-    // What was switched on belongs to the part of the game the player just left.
+    // What was switched on belongs to the part of the game the player just left, and is on again
+    // when they come straight back from there (a pause, a map).
+    const back = this.left?.context === next ? this.left : null;
+    const states = [...this.actions.values()];
+    const idsOf = (list: ActionState[]): Set<string> => new Set(list.map(({ id }) => id));
+    const left = {
+      context: previous,
+      toggled: idsOf(states.filter(({ toggled }) => toggled)),
+      latched: idsOf(states.filter(({ latched }) => latched)),
+    };
     this.release();
+    this.left = left;
+    for (const state of states) {
+      state.toggled = (back?.toggled.has(state.id) ?? false) && this.usesToggle(state);
+      state.latched = back?.latched.has(state.id) ?? false;
+      state.repeatAt = now();
+    }
     this.poll(true, true);
     this.holdAgain();
   }
@@ -443,6 +473,14 @@ export class InputAdapter implements InputModule {
     this.capture?.(null);
   }
 
+  /**
+   * The player answered the "press a key" prompt. Escape is a no, and so is the switch of a
+   * one-switch player: it is all they have to leave the prompt with.
+   */
+  private answer(code: string): void {
+    this.capture?.(code === "Escape" || this.isSwitch(code) ? null : code);
+  }
+
   public getKeyLabel(code: string): string {
     return describeKey(code, this.layout);
   }
@@ -480,6 +518,7 @@ export class InputAdapter implements InputModule {
 
   public release(action?: string): void {
     if (action === undefined) {
+      this.left = null;
       this.releaseAll();
       for (const state of this.actions.values()) {
         state.toggled = false;
@@ -488,6 +527,8 @@ export class InputAdapter implements InputModule {
     }
     const state = this.find(action);
     if (state) {
+      this.left?.toggled.delete(action);
+      this.left?.latched.delete(action);
       this.letGo(state);
       state.toggled = false;
     }
@@ -516,8 +557,8 @@ export class InputAdapter implements InputModule {
   }
 
   public getOnScreenActions(): OnScreenActions | null {
-    const { oneSwitchEnabled, eyeGazeMode } = this.config.input;
-    if (!oneSwitchEnabled && !eyeGazeMode) {
+    const { oneSwitchEnabled } = this.config.input;
+    if (!this.hasScreenButtons()) {
       return null;
     }
     this.poll();
@@ -788,6 +829,11 @@ export class InputAdapter implements InputModule {
     lit.index = place;
   }
 
+  /** The player uses the game's on-screen buttons. */
+  private hasScreenButtons(): boolean {
+    return this.config.input.oneSwitchEnabled || this.config.input.eyeGazeMode;
+  }
+
   /** One-switch scanning is running: the switch picks actions instead of pressing its key. */
   private isScanning(): boolean {
     return (
@@ -989,7 +1035,7 @@ export class InputAdapter implements InputModule {
       if (this.capture) {
         // The new key for an action: it does nothing else.
         this.spent.add(code);
-        this.capture(code);
+        this.answer(code);
         return;
       }
       this.press(code, time);
@@ -1094,7 +1140,7 @@ export class InputAdapter implements InputModule {
       // A key still held from before (e.g. Enter on the "change key" button) is not a new press.
       if (!event.repeat) {
         this.swallowKeyUp = event.code;
-        this.capture(event.code === "Escape" ? null : event.code);
+        this.answer(event.code);
       }
       return;
     }
@@ -1244,22 +1290,27 @@ export class InputAdapter implements InputModule {
     if (isLeft && !document.pointerLockElement && target?.closest(`${CONTROLS}, label`)) {
       return false;
     }
+    // A switch that acts as a mouse: a click on the game canvas, or next to the controls of an
+    // open menu, is a switch press.
+    const isSwitchPress =
+      isLeft &&
+      this.isScanning() &&
+      target !== null &&
+      (this.menu.isOpen() || target === this.getArea());
     if (this.capture) {
+      if (isSwitchPress) {
+        this.swallowClick = this.mouse;
+        this.cancelCapture();
+        return true;
+      }
       if (this.usesMouse()) {
         this.swallowClick = isLeft;
-        this.capture(code);
+        this.answer(code);
         return true;
       }
       return false;
     }
-    // A switch that acts as a mouse: a click on the game canvas, or next to the controls of an
-    // open menu, is a switch press.
-    if (
-      isLeft &&
-      this.isScanning() &&
-      target &&
-      (this.menu.isOpen() || target === this.getArea())
-    ) {
+    if (isSwitchPress) {
       this.pickScanned(event.timeStamp);
       // Without the click: the game may have started with this press, and it has uses for clicks.
       this.swallowClick = this.mouse;

@@ -543,22 +543,68 @@ describe("contexts", () => {
     expect(input.getAxis("move")).toBe(0);
   });
 
-  it("changing context switches off toggles and on-screen buttons", () => {
-    const { input } = createSdk({
-      ...ACTIONS,
-      sprint: { label: "Sprint", defaultKeys: ["KeyQ"], supportsToggle: true, context: "game" },
+  describe("toggles and on-screen buttons", () => {
+    /** Sprint switched on with its key, walking with an on-screen button. */
+    function playing(): { input: SuperAble["input"]; seen: () => [boolean, number] } {
+      const { input } = createSdk({
+        ...ACTIONS,
+        sprint: { label: "Sprint", defaultKeys: ["KeyQ"], supportsToggle: true },
+      });
+      sdk!.updateConfig({ input: { oneSwitchEnabled: true, holdToToggle: { sprint: true } } });
+      input.setContext("game");
+      key("keydown", "KeyQ");
+      key("keyup", "KeyQ");
+      input.activate("forward");
+      const seen = (): [boolean, number] => [input.isActive("sprint"), input.getAxis("move")];
+      expect(seen()).toEqual([true, 1]);
+      return { input, seen };
+    }
+
+    it("are off during a pause, and on again after it", () => {
+      const { input, seen } = playing();
+      for (let i = 0; i < 2; i += 1) {
+        input.setContext("paused");
+        expect(seen()).toEqual([false, 0]);
+        input.setContext("game");
+        expect(seen()).toEqual([true, 1]);
+      }
+      expect(input.isTriggered("sprint")).toBe(false);
+
+      // Off by the player's own press, as before the pause.
+      key("keydown", "KeyQ");
+      input.activate("forward");
+      expect(seen()).toEqual([false, 0]);
+      input.setContext("paused");
+      input.setContext("game");
+      expect(seen()).toEqual([false, 0]);
     });
-    sdk!.togglePreset("oneHand");
-    input.setContext("game");
-    key("keydown", "KeyQ");
-    key("keyup", "KeyQ");
-    input.activate("forward");
-    expect([input.isActive("sprint"), input.getAxis("move")]).toEqual([true, 1]);
 
-    input.setContext("menu");
-    input.setContext("game");
+    it("stay off when the player comes back from elsewhere, or the game starts again", () => {
+      const first = playing();
+      first.input.setContext("paused");
+      first.input.setContext("title");
+      first.input.setContext("game");
+      expect(first.seen()).toEqual([false, 0]);
 
-    expect([input.isActive("sprint"), input.getAxis("move")]).toEqual([false, 0]);
+      sdk!.dispose();
+      const second = playing();
+      second.input.setContext("game over");
+      second.input.release("sprint");
+      second.input.setContext("game");
+      expect(second.seen()).toEqual([false, 1]);
+      second.input.setContext("game over");
+      second.input.release();
+      second.input.setContext("game");
+      expect(second.seen()).toEqual([false, 0]);
+    });
+
+    it("stay off when the player gave up the option during the pause", () => {
+      const { input, seen } = playing();
+      input.setContext("paused");
+      sdk!.updateConfig({ input: { oneSwitchEnabled: false, holdToToggle: { sprint: false } } });
+      input.setContext("game");
+      expect(seen()).toEqual([false, 0]);
+    });
   });
 
   it("the same key can serve a menu action and a game action", () => {
@@ -890,8 +936,9 @@ describe("one-switch scanning", () => {
     // The game does not get the click too: many lock the pointer with it.
     expect(onClick).not.toHaveBeenCalled();
 
+    // Without scanning there is no button to stop walking with: it stops by itself.
     a11y.updateConfig({ input: { oneSwitchEnabled: false } });
-    a11y.input.activate("forward");
+    expect(a11y.input.getAxis("move")).toBe(0);
     click(canvas);
     expect(a11y.input.getAxis("move")).toBe(0);
     expect(onClick).toHaveBeenCalledOnce();

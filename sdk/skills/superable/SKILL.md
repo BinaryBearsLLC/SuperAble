@@ -119,13 +119,13 @@ a11y.audio.clearCues();
 ```
 
 - Several enemies of one kind: always give `source`, or their equal sounds count as one.
-- The camera is behind or above the player's character: `a11y.listener = player;`, so directions are measured from the character. In a world where z is up, set `Object3D.DEFAULT_UP`, not only the camera's `up`. In a 2D game or a side-scroller with a perspective camera, give it an empty child of the player with `up` at `0, 0, 1`: "ahead" is then up the screen wherever the camera turns.
+- The camera is behind or above the player's character: `a11y.listener = player;`, so directions are measured from the character. In a world where z is up, set `Object3D.DEFAULT_UP`, not only the camera's `up`. In a 2D game or a side-scroller with a perspective camera, give it an empty child of the player with `up` at `0, 0, 1`: "ahead" is then up the screen wherever the camera turns, so show the word `ahead` as "above" and `behind` as "below".
 - The player runs past what makes the sound (a coin, a crash): give the player's object as `source`, or no place at all. A place left behind says "behind" a moment later.
 - A warning that lasts as long as the attack: cues count real time, so in slow motion give `durationMs: 1200 / a11y.pace.getSpeed()`.
 - The game already shows its speech as text: do not report that speech, or it is there twice. Keep the game's own lines longer while `captionsEnabled` is on.
 - Browsers keep sound off until the player does something. Start it on `click` too, not only on `keydown` or `pointerdown`: the key of a one-switch player presses a button of the menu and does not reach the game's own listeners.
 
-Every frame, after drawing, the game shows the active cues in its own style. Reuse elements by `cue.id`. Tell categories apart by an icon or a word, not only by colour; put captions on a solid background; name the speaker. Enemies ahead and behind make two lines with the same text: show the direction with it.
+Every frame, after drawing, the game shows the active cues in its own style. Reuse elements by `cue.id`. Tell categories apart by an icon or a word, not only by colour; put captions on a solid background; name the speaker. Enemies ahead and behind make two lines with the same text: show the direction with it. Captions cover neither the player's character nor the game's own messages, also when both are there at once.
 
 ```ts
 for (const cue of a11y.audio.getCues()) {
@@ -155,7 +155,7 @@ if (!a11y.visual.shouldReduceMotion()) {
 }
 ```
 
-**Flashes** that are HTML over the canvas (hit, explosion, fade to white) are out of the flash limiter's reach. Draw them in the scene, at the same strength:
+**Flashes** that are HTML over the canvas (hit, explosion, fade to white) are out of the flash limiter's reach. Draw them in the scene, at the same strength: the first frame shows the flash in full, and it fades from the next one on.
 
 ```ts
 const flash = new THREE.Mesh(
@@ -252,6 +252,12 @@ a11y.input.defineActions({
     defaultKeys: ["KeyP", "GamepadButton9"],
     context: ["game", "paused"],
   },
+  // The button that gamepad players leave a screen with. On the pause screen: go on playing.
+  back: {
+    label: "Back",
+    defaultKeys: ["GamepadButton1"],
+    context: ["menu", "paused"],
+  },
 });
 a11y.input.setContext("menu"); // "game" while playing, "paused" on the pause screen
 
@@ -265,8 +271,8 @@ while (a11y.input.isTriggered("breakFree")) hits += 1;
 
 - **Names:** `KeyboardEvent.code` (`"KeyW"`, `"ArrowUp"`, `"Space"`), `"MouseButton0"` left, `"MouseButton1"` middle, `"MouseButton2"` right, `"GamepadButton0"` to `"GamepadButton16"`, `"GamepadAxis0+"` / `"GamepadAxis0-"`, `"HeadYaw+"` right, `"HeadPitch+"` up, `"HeadRoll+"` tilted right, and their opposites.
 - **`supportsToggle`** is for sprint, crouch, aim. Not for walking or steering. One key that jumps when pressed and glides when held can have it too, if the game calls `release("jump")` on landing: otherwise the next press only switches it off.
-- **Contexts:** `setContext()` switches toggles off and keeps held keys held. A key may do different things in different contexts. Actions without a context always work.
-- **When the game ends an action** (out of breath, a new run), `a11y.input.release("sprint")`; all of them: `release()`. Once, when it happens: in every frame of standing still, it would take back the press of a player who switches sprint on before walking.
+- **Contexts:** a key may do different things in different contexts. Actions without a context always work. Over a pause, held keys stay held, and what was switched on (sprint, an on-screen button) is on again when the player comes straight back.
+- **When the game ends an action** (out of breath), `a11y.input.release("sprint")`; all of them, when a new run or level starts: `release()`. Once, when it happens: in every frame of standing still, it would take back the press of a player who switches sprint on before walking.
 - **Sticks and head:** the dead zone and the sensitivity are already in `getAxis()`. Remove the game's own.
 - **Texts such as "Press E", "Hold to aim":** build them from `getAction("use")` and `getKeyLabel()`, again after every settings change, so that they name the player's key.
 - **A key that opens the settings at any time** may stay a `keydown` listener of the game.
@@ -301,6 +307,9 @@ a11y.input.setMenu(null); // playing
 ```
 
 - The game had its own menu handling for gamepads: remove it, or each press counts twice. A handler for the arrow keys stays: SuperAble does not use them in menus.
+- A menu whose rows were drawn, not real controls, brings the game's own key handlers with it. Once the rows are real: let Tab, Space and Enter through while a menu is open (many games block them everywhere), do not also press the row in a handler for Enter (the button's `click` does it), and prevent the default of arrow keys that move between rows, or they move a slider too.
+- Left and right change sliders, lists and radio groups. On a plain button ("Quality: medium") they go to the next control: make it a `<select>` or a radio group.
+- "Back" on a gamepad is the game's: the action `back` of step 5, on every screen that can be left.
 - SuperAble moves the keyboard focus. Give `:focus` (not only `:focus-visible`) a clear style.
 - Use real `<button>`, `<input>`, `<select>`, `<summary>` with labels. A clickable `<div>` is not reached.
 - Keep "Close" or "Back" in view at every text size, outside the part that scrolls. A list scrolls when an eye-gaze pointer rests near its top or bottom, and so does the page when the open menu is longer than the window.
@@ -330,7 +339,10 @@ const waiting = a11y.input.getDwell() ?? a11y.input.getMenuScan();
 if (waiting) drawFrameAround(waiting.target, waiting.progress);
 ```
 
-- With one switch the whole game must be reachable, from the start to the end, also leaving it. A helper that walks for the player goes around every obstacle, or turning stays on screen as well.
+- With one switch the whole game must be reachable, from the start to the end, also leaving it. Buttons alone do that in a slow game. Where the player must do two things at once or be quick (a platformer, a fast shooter), it takes helpers, and they are the largest part of the work: say so in the audit.
+- A helper plays the part between two decisions: walk until something is in the way, then one press jumps, and the helper times the jump. One that walks goes around every obstacle, or turning stays on screen as well.
+- A moment that needs a quick answer (a warning, an enemy that is open for a second) lasts longer while one switch or eye gaze is on: at least one full turn of the scan, which is the number of actions times `oneSwitchIntervalMs`.
+- The game cannot be played this way yet: leave one switch and eye gaze out of the settings, and tell the developer. An option that leads to a dead end is worse than none.
 - Fewer actions make a faster turn: `onScreen: false` hides those that others cover (walking back, looking up), and a function those of no use right now: `onScreen: () => isNearCrate`.
 - What needs aiming needs a helper that exists only on screen: an action with `defaultKeys: []`, such as "Turn to the nearest enemy".
 - The switch is Space, Enter, the gamepad's bottom button or a click on the game, unless the player picked others (`input.switchKeys`).
@@ -388,18 +400,19 @@ Settings are checked, limited to their range and saved in `localStorage` by Supe
 | `input.dwellTimeMs`               | 300 to 3000                                        | same; draws the progress from `getDwell()`                                          |
 | `input.webcamHeadTrackingEnabled` | on / off                                           | binds head movements (`"HeadYaw+"`...) and shows `getHeadTracking()` next to it     |
 
-| Preset             | Offer it only if                                                                            |
-| ------------------ | ------------------------------------------------------------------------------------------- |
-| `oneHand`          | actions with `supportsToggle` or `supportsAntiMash` go through `defineActions()`            |
-| `lowVision`        | the game draws through SuperAble, tags objects, and applies `ui.uiScale` and `readableFont` |
-| `photosensitivity` | the game draws through SuperAble and asks `shouldReduceMotion()`                            |
-| `noAudio`          | the game reports its sounds and draws captions, and radar markers for those with a place    |
+| Preset             | Offer it only if                                                                                                                                            |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `oneHand`          | actions with `supportsToggle` or `supportsAntiMash` go through `defineActions()` (only one of the two: write your own description, the preset's names both) |
+| `lowVision`        | the game draws through SuperAble, tags objects, and applies `ui.uiScale` and `readableFont`                                                                 |
+| `photosensitivity` | the game draws through SuperAble and asks `shouldReduceMotion()`                                                                                            |
+| `noAudio`          | the game reports its sounds and draws captions, and radar markers for those with a place                                                                    |
 
 The controls list comes from `getActions()`; a "press a key" button remaps:
 
 ```ts
 async function remap(action: string): Promise<void> {
-  // null: the player pressed Escape, or the game called cancelCapture() or setContext().
+  // null: the player pressed Escape or, with one switch on, their switch; or the game called
+  // cancelCapture() or setContext().
   const key = await a11y.input.captureKey();
   if (key) {
     const losers = a11y.input.rebind(action, [key]);
@@ -423,7 +436,7 @@ for (const action of a11y.input.getActions()) {
 
 A "Reset all settings" button calls `resetConfig()`, which also switches off one switch, eye gaze and head tracking: ask "Are you sure?" first, or one wrong press shuts these players out. A "Default keys" button calls `resetBindings()`, or `resetBindings(action)` for one row: it returns the actions that lose a key to it, like `rebind()`.
 
-The player's switch is picked in the same way: `updateConfig({ input: { switchKeys: [key] } })`. Call `cancelCapture()` when the screen closes while it waits for a key, and offer a "Cancel" button: not every player has an Escape key. Head-tracking: show the `status` of `getHeadTracking()`, its `stream` as a small mirrored preview, and a button that calls `calibrateHead()`.
+The player's switch is picked in the same way: `updateConfig({ input: { switchKeys: [key] } })`. Call `cancelCapture()` when the screen closes while it waits for a key, and offer a "Cancel" button: not every player has an Escape key. While it waits the scan stands still and the switch cancels: give "Cancel" the focus, so that it is the control that is lit. Head-tracking: show the `status` of `getHeadTracking()`, its `stream` as a small mirrored preview, and a button that calls `calibrateHead()`.
 
 ## 9. Check it
 
@@ -431,10 +444,10 @@ Run the game and check each point; do not report a point that was not run.
 
 1. With every setting off, the game looks, sounds and plays exactly as before, and the console has no `[SuperAble]` warning. Existing text keeps its size. New are only the mark of the focus in menus and, on a gamepad, how a half-pushed stick feels (SuperAble's dead zone replaces the game's).
 2. Each control on the settings screen visibly changes something, and still holds after a reload.
-3. The settings screen opens and works with the keyboard alone, and with a gamepad alone, with the focus always visible.
-4. Captions and radar appear for each sound that matters, and point the right way when the camera turns. They do not cover each other, also with the text at its largest.
+3. The settings screen opens, works and closes with the keyboard alone, and with a gamepad alone, with the focus always visible.
+4. Captions and radar appear for each sound that matters, and point the right way when the camera turns. They cover neither each other nor the player's character nor the game's own messages, also with the text at its largest.
 5. With One hand on, aim-like actions stay on after one press, and mash-like actions work by holding.
-6. With One switch on and only Space, the game can be started, played to its end, paused and left, and the settings can be changed. The same with Eye gaze on and a pointer that only rests, never clicks, also with the text at its largest.
+6. With One switch on and only Space, the game can be started, played to its end, paused and left, and the settings can be changed, also leaving the "press a key" prompt. The same with Eye gaze on and a pointer that only rests, never clicks, also with the text at its largest.
 7. Text added for accessibility (captions, settings, prompts) is at least 18 px at 1080p with 4.5:1 contrast. The game's older text gets there with `uiScale`, and nothing is cut off at 2.
 
 ## Limits to tell the developer about

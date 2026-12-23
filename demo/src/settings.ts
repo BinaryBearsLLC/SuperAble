@@ -484,6 +484,13 @@ export class SettingsScreen {
     return field;
   }
 
+  /** How to leave the "press a key" prompt: a one-switch player has only their switch. */
+  private wayOut(escape = "Esc"): string {
+    const { oneSwitchEnabled, switchKeys } = this.a11y.getConfig().input;
+    const [key] = switchKeys;
+    return `${oneSwitchEnabled && key ? this.a11y.input.getKeyLabel(key) : escape} cancels`;
+  }
+
   /** The button a one-switch player plays with: shown, and changed by pressing another one. */
   private switchKeyField(): HTMLElement {
     const row = make("div", "key-field");
@@ -496,8 +503,8 @@ export class SettingsScreen {
     };
     idle();
     change.addEventListener("click", () => {
-      change.textContent = "Press your button (Esc cancels)";
-      this.status.textContent = "Press the button you want to play with. Escape cancels.";
+      change.textContent = `Press your button (${this.wayOut()})`;
+      this.status.textContent = `Press the button you want to play with. ${this.wayOut("Escape")}.`;
       void this.a11y.input.captureKey().then((code) => {
         idle();
         if (code !== null) {
@@ -612,8 +619,8 @@ export class SettingsScreen {
       };
       idle();
       change.addEventListener("click", () => {
-        change.textContent = "Press a key or button (Esc cancels)";
-        this.status.textContent = `Press the new key or gamepad button for ${label}. Escape cancels.`;
+        change.textContent = `Press a key or button (${this.wayOut()})`;
+        this.status.textContent = `Press the new key or gamepad button for ${label}. ${this.wayOut("Escape")}.`;
         void this.a11y.input.captureKey().then((code) => {
           idle();
           if (code === null) {

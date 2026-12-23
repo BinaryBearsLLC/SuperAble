@@ -995,6 +995,14 @@ test.describe("one-switch scanning", () => {
 
     await expect(row.locator("kbd")).toHaveText(["J"]);
     await expect(page.getByRole("status")).toHaveText("Your button is now J");
+
+    // While they play with it, it is also what they leave the prompt with.
+    await page.getByRole("switch", { name: "One-switch scanning" }).check();
+    await row.getByRole("button").click();
+    await expect(row.getByRole("button")).toHaveText("Press your button (J cancels)");
+    await page.keyboard.press("KeyJ");
+    await expect(page.getByRole("status")).toHaveText("Button not changed");
+    await expect(row.locator("kbd")).toHaveText(["J"]);
   });
 
   test("no buttons on screen unless the player asks for them", async ({ page }) => {

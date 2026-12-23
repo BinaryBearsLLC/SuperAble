@@ -653,6 +653,28 @@ test.describe("with one switch", () => {
     await reaches(page, "medium");
   });
 
+  for (const [name, press] of [
+    ["key", (page: Page) => page.keyboard.press("Space")],
+    // Next to the controls.
+    ["click", (page: Page) => page.mouse.click(5, 400)],
+  ] as const) {
+    test(`the switch leaves the "press a key" prompt (${name})`, async ({ page }) => {
+      await openMenu(page);
+      await reaches(page, "filter");
+      const captured = page.evaluate(() => window.sdk.input.captureKey());
+      await page.waitForTimeout(100);
+      await press(page);
+      expect(await captured).toBeNull();
+
+      // Another key of a helper is still the new key, and the scan goes on after the prompt.
+      const again = page.evaluate(() => window.sdk.input.captureKey());
+      await page.waitForTimeout(100);
+      await page.keyboard.press("KeyJ");
+      expect(await again).toBe("KeyJ");
+      await reaches(page, "medium");
+    });
+  }
+
   test("closing the menu gives the switch back to the game", async ({ page }) => {
     await openMenu(page);
     await reaches(page, "volume");

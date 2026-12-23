@@ -23,6 +23,8 @@ Three.js version, bundler, language, framework (plain, React Three Fiber, ...):
 | Where are keys, mouse, pointer lock, gamepads read?                              |                   |       |
 | Is "playing" the same as "the pointer is locked"?                                |                   |       |
 | What must be held, and what pressed again and again?                             |                   |       |
+| What needs two actions at once, or a quick press? (decides the size of tier 3)   |                   |       |
+| What can only be told apart by its colour (red and green items, lamps, bars)?    |                   |       |
 | Which texts name a key ("Press E")?                                              |                   |       |
 | Which objects matter to the player (enemies, things to use, goals)?              |                   |       |
 | First person, or a character seen from outside?                                  |                   |       |
@@ -76,14 +78,14 @@ Small edits, no change to the gameplay code.
 3. **Volume** (step 2). Multiply the volumes the game sets by `a11y.audio.getGain("sfx")`, `"music"` or `"voice"`, and set them again in `onSettingsChange()`.
 4. **Flashes** (step 4). Move HTML flashes into the scene, at the same strength.
 5. **Settings screen** (step 8). Add it to the menu the game already has, in its style, plus a way in before the game starts. In this tier: game speed, volumes the game has no slider for, colour filter, brightness, contrast, limit flashes, text size and readable font (once applied to the game's text).
-6. **Menus** (step 6). Call `showScreen()` of the bridge where the game opens and closes them. If the game reads the gamepad for its menus, remove that part now: both would move and press. The press that closes a menu must not also act in the game (jump, skip the intro): let the old input code ignore it until it is released.
+6. **Menus** (step 6). Call `showScreen()` of the bridge where the game opens and closes them. If the game reads the gamepad for its menus, remove that part now: both would move and press. The press that closes a menu must not also act in the game (jump, skip the intro): let the old input code ignore it until it is released. Gamepad players leave a screen with the right button: define the action `back` (step 5) already now, or they walk down to "Back" on every page.
 
 Check: with every setting at its default the game is unchanged; each control does what it says; settings hold after a reload; a gamepad works the menus. (Try it with a real gamepad: a simulated one is no user action for the browser, which then refuses the pointer lock and the sound.)
 
 ### Tier 2: sounds, objects, motion
 
 1. **Sounds** (step 3). Next to each sound that tells the player something, `a11y.audio.emitCue()`, with `source` for what stands in the scene. Clear them on restart. Draw `getCues()` every frame after the picture: captions as text, radar markers around the centre or the edge of the screen.
-2. **Objects** (step 4). `a11y.visual.tag()` where objects are created or taken from a pool, `untag()` where they leave.
+2. **Objects** (step 4). `a11y.visual.tag()` where objects are created or taken from a pool, `untag()` where they leave. What differs only by colour also gets a shape, a sign or a word, at least while a colour filter is on: the filter helps, it does not solve it.
 3. **Motion** (step 4). `if (!a11y.visual.shouldReduceMotion())` in front of every shake, bob and tilt.
 4. Add to the settings screen: captions, sound radar, outlines, less motion, and the presets No sound, Low vision and Photosensitivity.
 
@@ -94,7 +96,7 @@ This tier replaces the game's input code, so do it last and one action at a time
 1. List the game's actions in the bridge's `defineActions()` (step 5) with the keys and mouse buttons they have today, plus gamepad inputs. Mark what is held with `supportsToggle` and what is mashed with `supportsAntiMash`.
 2. Replace each key check with `a11y.input.isActive()`, `isTriggered()` or `getAxis()`, and delete the old listener for that key. A key handled in both places fires twice.
 3. Mouse look: lock the pointer only when `isPointerLockAllowed()`, let the game run without a locked pointer, and add `getEdgeLook()` to the camera's turn.
-4. Draw the on-screen actions and the frame of what is about to be pressed (step 7).
+4. Draw the on-screen actions and the frame of what is about to be pressed (step 7). A game that needs quick or combined presses needs helpers too: plan them as a piece of work of their own.
 5. Make texts that name a key follow the player's keys.
 6. Add to the settings screen: the controls list with remapping, press on/off and hold instead of mashing, dead zone, sensitivity, one switch and its key, eye gaze, head tracking, and the preset One hand.
 
