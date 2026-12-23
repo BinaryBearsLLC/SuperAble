@@ -158,8 +158,9 @@ export interface InputModule {
    * the actions of that context, and those without one, work. `null` (the default) makes every
    * action work. What was switched on (a toggle, an on-screen button) stays on if it works in
    * the new context too; otherwise it goes off, and on again when the player comes straight back
-   * (from a pause). Call `release()` at the start of a new run. A key that is still down counts as held (not as a new press) for the actions it drives
-   * now, and a waiting `captureKey` ends.
+   * (from a pause); an on-screen button that is mashed just goes off. Call `release()` at the
+   * start of a new run. A key that is still down counts as held (not as a new press) for the
+   * actions it drives now, and a waiting `captureKey` ends.
    */
   setContext(context: string | null): void;
   /**

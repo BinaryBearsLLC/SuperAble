@@ -644,6 +644,29 @@ describe("contexts", () => {
       }
     });
 
+    it("a mashed one goes off: it would press by itself on the next screen", () => {
+      for (const context of ["game", ["game", "over"], []]) {
+        const { input } = createSdk({ use: { ...ACTIONS.push!, context } });
+        sdk!.updateConfig({ input: { oneSwitchEnabled: true } });
+        const presses = (): number => {
+          let count = 0;
+          for (let i = 0; i < 60; i += 1) {
+            wait(16);
+            while (input.isTriggered("use")) count += 1;
+          }
+          return count;
+        };
+        input.setContext("game");
+        input.activate("use");
+        expect(presses()).toBeGreaterThan(5);
+        input.setContext("over");
+        expect(presses(), `over, ${String(context)}`).toBe(0);
+        input.setContext("game");
+        expect(presses(), `game, ${String(context)}`).toBe(0);
+        sdk!.dispose();
+      }
+    });
+
     it("a switch that opens a map keeps it open until the next press", () => {
       const { input } = createSdk({
         map: {

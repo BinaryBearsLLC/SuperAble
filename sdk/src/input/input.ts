@@ -325,14 +325,15 @@ export class InputAdapter implements InputModule {
     this.cancelCapture();
     // What was switched on stays on where it still works, like a held key. The rest belongs to
     // the part of the game the player just left, and is on again when they come straight back
-    // from there (a pause, a map).
+    // from there (a pause, a map). Not what is mashed: it would press by itself in a screen that
+    // the player has only just reached.
     const back = this.left?.context === next ? this.left : null;
     const toggled = new Set<string>();
     const latched = new Set<string>();
     this.left = { context: previous, toggled, latched };
     const states = [...this.actions.values()];
     for (const state of states) {
-      const wasLatched = state.latched;
+      const wasLatched = state.latched && !state.supportsAntiMash;
       this.letGo(state);
       if (this.isUsable(state)) {
         state.latched = wasLatched;
@@ -355,7 +356,6 @@ export class InputAdapter implements InputModule {
       );
       if (back?.latched.has(state.id) && !goesElsewhere) {
         state.latched = true;
-        state.repeatAt = now();
       }
     }
     this.poll(true, true);
