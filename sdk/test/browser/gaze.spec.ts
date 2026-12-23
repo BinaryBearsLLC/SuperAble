@@ -187,6 +187,11 @@ test.describe("a game that is part of a longer page", () => {
         `<section>${rows(0, 6)}</section><section>${rows(6, 12)}</section>`,
       ],
       ["body", "html, body, #menu { height: 100%; margin: 0 }", rows(0, 12)],
+      [
+        "#menu",
+        "#menu { overflow: hidden } #menu > div { position: absolute; inset: 0 0 auto 0 }",
+        `<div>${rows(0, 12)}</div>`,
+      ],
     ] as const) {
       const canvas = name === "body" ? "" : CANVAS;
       await show(

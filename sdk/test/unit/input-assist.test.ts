@@ -548,7 +548,13 @@ describe("contexts", () => {
     function playing(): { input: SuperAble["input"]; seen: () => [boolean, number] } {
       const { input } = createSdk({
         ...ACTIONS,
-        sprint: { label: "Sprint", defaultKeys: ["KeyQ"], supportsToggle: true },
+        forward: { ...ACTIONS.forward!, context: "game" },
+        sprint: {
+          label: "Sprint",
+          defaultKeys: ["KeyQ"],
+          supportsToggle: true,
+          context: ["game", "tunnel"],
+        },
       });
       sdk!.updateConfig({ input: { oneSwitchEnabled: true, holdToToggle: { sprint: true } } });
       input.setContext("game");
@@ -596,6 +602,73 @@ describe("contexts", () => {
       second.input.release();
       second.input.setContext("game");
       expect(second.seen()).toEqual([false, 0]);
+    });
+
+    it("stay on where they still work, and the last press counts", () => {
+      const { input, seen } = playing();
+      input.setContext("tunnel");
+      expect(seen()).toEqual([true, 0]);
+      key("keydown", "KeyQ");
+      key("keyup", "KeyQ");
+      input.setContext("game");
+      expect(seen()).toEqual([false, 1]);
+    });
+
+    it("the way chosen last wins, also at the border of two contexts", () => {
+      const shore = { context: ["land", "water"] };
+      for (const [forward, back] of [
+        [shore, shore],
+        [{ context: [] }, { context: [] }],
+        [{ context: "land" }, shore],
+      ]) {
+        const { input } = createSdk({
+          forward: { ...ACTIONS.forward!, ...forward },
+          back: { label: "Back", defaultKeys: [], axis: { name: "move", value: -1 }, ...back },
+        });
+        sdk!.updateConfig({ input: { oneSwitchEnabled: true } });
+        let place = 0;
+        const go = (frames: number): void => {
+          for (let i = 0; i < frames; i += 1) {
+            input.setContext(place > 1 ? "water" : "land");
+            place += input.getAxis("move") * 0.1;
+          }
+        };
+        input.setContext("land");
+        input.activate("forward");
+        go(20);
+        expect(place).toBeGreaterThan(1);
+        input.activate("back");
+        go(40);
+        expect(place).toBeLessThan(0);
+        sdk!.dispose();
+      }
+    });
+
+    it("a switch that opens a map keeps it open until the next press", () => {
+      const { input } = createSdk({
+        map: {
+          label: "Map",
+          defaultKeys: ["Tab"],
+          supportsToggle: true,
+          context: ["game", "map"],
+        },
+      });
+      sdk!.updateConfig({ input: { holdToToggle: { map: true } } });
+      const frames = (count: number): boolean[] =>
+        Array.from({ length: count }, () => {
+          const isOpen = input.isActive("map");
+          input.setContext(isOpen ? "map" : "game");
+          return isOpen;
+        });
+      const tap = (): void => {
+        key("keydown", "Tab");
+        key("keyup", "Tab");
+      };
+      expect(frames(2)).toEqual([false, false]);
+      tap();
+      expect(frames(4)).toEqual([true, true, true, true]);
+      tap();
+      expect(frames(4)).toEqual([false, false, false, false]);
     });
 
     it("stay off when the player gave up the option during the pause", () => {

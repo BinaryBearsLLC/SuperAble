@@ -116,6 +116,9 @@ No new accessibility features: make what exists reliable and easy to integrate.
   - Outlines of fences and leaves, sound directions in 2D games and in worlds where z is up, a caption for each direction a sound comes from.
   - With one switch, sliders turn round at their end instead of starting over (a volume went from full to mute).
   - Guides: physics in slow motion, starting the sound, flashes with an `EffectComposer`, starting with a gamepad.
+- [x] A fourth kind of game, a 2.5D platformer: written, integrated with only the package, and played to its end with one switch, with a pointer that only rests, and with every setting off (same steps as the original). What came up was fixed:
+  - A way out of the "press a key" prompt for a player with one switch; what was switched on is on again after a pause.
+  - Guides: helpers for games that need speed or two actions at once, "back" on a gamepad, drawn rows that become real controls, what differs only by colour.
 - [ ] Publish the demo and the package on npm (by the owner: see `docs/RELEASING.md`).
 
 ---

@@ -114,8 +114,10 @@ function extentOf(element: Element, part: Element, list: Element): Extent | null
   };
   for (let at: Element | null = part; at && at !== list; at = parentOf(at)) {
     const box = at.getBoundingClientRect();
-    // It hides what sticks out of it, or scrolls it.
-    const clips = at !== document.body && getComputedStyle(at).overflowY !== "visible";
+    // It hides what sticks out of it, or scrolls it. One without a size only holds what is placed
+    // somewhere else.
+    const hides = at !== document.body && getComputedStyle(at).overflowY !== "visible";
+    const clips = hides && box.width > 0 && box.height > 0;
     if (!isPart) {
       extent = clips && extent ? combine(extent, box, Math.max, Math.min) : extent;
     } else if (clips) {
@@ -123,7 +125,9 @@ function extentOf(element: Element, part: Element, list: Element): Extent | null
       add(box);
     } else {
       add(box);
-      addRows(at, last, add);
+      if (!hides) {
+        addRows(at, last, add);
+      }
     }
     isPart &&= at !== element;
     last = at;

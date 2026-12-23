@@ -323,22 +323,40 @@ export class InputAdapter implements InputModule {
     this.restartScan();
     // The controls screen that asked for a new key is gone.
     this.cancelCapture();
-    // What was switched on belongs to the part of the game the player just left, and is on again
-    // when they come straight back from there (a pause, a map).
+    // What was switched on stays on where it still works, like a held key. The rest belongs to
+    // the part of the game the player just left, and is on again when they come straight back
+    // from there (a pause, a map).
     const back = this.left?.context === next ? this.left : null;
+    const toggled = new Set<string>();
+    const latched = new Set<string>();
+    this.left = { context: previous, toggled, latched };
     const states = [...this.actions.values()];
-    const idsOf = (list: ActionState[]): Set<string> => new Set(list.map(({ id }) => id));
-    const left = {
-      context: previous,
-      toggled: idsOf(states.filter(({ toggled }) => toggled)),
-      latched: idsOf(states.filter(({ latched }) => latched)),
-    };
-    this.release();
-    this.left = left;
     for (const state of states) {
-      state.toggled = (back?.toggled.has(state.id) ?? false) && this.usesToggle(state);
-      state.latched = back?.latched.has(state.id) ?? false;
-      state.repeatAt = now();
+      const wasLatched = state.latched;
+      this.letGo(state);
+      if (this.isUsable(state)) {
+        state.latched = wasLatched;
+        continue;
+      }
+      if (state.toggled) {
+        toggled.add(state.id);
+      }
+      if (wasLatched) {
+        latched.add(state.id);
+      }
+      state.toggled = false;
+    }
+    for (const state of states) {
+      if (back?.toggled.has(state.id) && this.usesToggle(state)) {
+        state.toggled = true;
+      }
+      const goesElsewhere = states.some(
+        (other) => other.latched && state.axis && other.axis?.name === state.axis.name
+      );
+      if (back?.latched.has(state.id) && !goesElsewhere) {
+        state.latched = true;
+        state.repeatAt = now();
+      }
     }
     this.poll(true, true);
     this.holdAgain();
