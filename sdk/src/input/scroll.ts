@@ -1,3 +1,5 @@
+import { isVisible } from "./controls.js";
+
 /**
  * Lists that scroll, for players whose pointer cannot turn a wheel or drag a scroll bar (eye
  * trackers, head mice): a pointer that rests near the top or the bottom of one scrolls it.
@@ -97,23 +99,53 @@ interface Extent {
 /**
  * What the player sees of an element (the game, or its menu) where the pointer is on this part of
  * it, as far up as the list that scrolls it. The part counts as well: a panel may be taller than
- * the overlay it is in, or be over the canvas while the wrapper around it has no size.
+ * the overlay it is in, or be over the canvas while the wrapper around it has no size. So do rows
+ * that go on below their box. What is placed elsewhere on purpose does not: labels for screen
+ * readers, a screen that waits outside the window.
  */
 function extentOf(element: Element, part: Element, list: Element): Extent | null {
   let extent: Extent | null = null;
   let isPart = true;
+  let last: Element | null = null;
+  const add = (box: Extent): void => {
+    if (box.right > box.left && box.bottom > box.top) {
+      extent = extent ? combine(extent, box, Math.min, Math.max) : box;
+    }
+  };
   for (let at: Element | null = part; at && at !== list; at = parentOf(at)) {
     const box = at.getBoundingClientRect();
     // It hides what sticks out of it, or scrolls it.
     const clips = at !== document.body && getComputedStyle(at).overflowY !== "visible";
-    if (isPart && box.width > 0 && box.height > 0) {
-      extent = clips || !extent ? box : combine(extent, box, Math.min, Math.max);
-    } else if (!isPart && clips && extent) {
-      extent = combine(extent, box, Math.max, Math.min);
+    if (!isPart) {
+      extent = clips && extent ? combine(extent, box, Math.max, Math.min) : extent;
+    } else if (clips) {
+      extent = null;
+      add(box);
+    } else {
+      add(box);
+      addRows(at, last, add);
     }
     isPart &&= at !== element;
+    last = at;
   }
   return extent;
+}
+
+/** The boxes of everything in the normal flow of an element, except this child of it. */
+function addRows(element: Element, except: Element | null, add: (box: Extent) => void): void {
+  const slotted = element instanceof HTMLSlotElement ? element.assignedElements() : [];
+  const children = slotted.length > 0 ? slotted : (element.shadowRoot ?? element).children;
+  for (const child of children) {
+    const { display, position, overflowY } = getComputedStyle(child);
+    const isPlaced = position === "absolute" || position === "fixed";
+    if (child === except || isPlaced || (display !== "contents" && !isVisible(child))) {
+      continue;
+    }
+    add(child.getBoundingClientRect());
+    if (overflowY === "visible" && !child.matches("canvas, select, svg")) {
+      addRows(child, null, add);
+    }
+  }
 }
 
 type Pick = (a: number, b: number) => number;

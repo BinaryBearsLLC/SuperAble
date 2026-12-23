@@ -499,6 +499,58 @@ test.describe("with one switch", () => {
     expect(await focused(page)).toBe("resume");
   });
 
+  test("a slider of any length reaches both its ends", async ({ page }) => {
+    const seen = await page.evaluate(async () => {
+      const slider = document.getElementById("volume") as HTMLInputElement;
+      const result: Record<string, string> = {};
+      for (const [min, max, step] of [
+        [0, 5, ""],
+        [1, 6, ""],
+        [0, 4, ""],
+        [1, 3, ""],
+        [0, 15, ""],
+        [5, 8, "2"],
+        [0, 10, "3"],
+        [0, 1, "0.05"],
+        [0, 1, "any"],
+      ] as const) {
+        slider.min = String(min);
+        slider.max = String(max);
+        slider.step = step;
+        slider.value = String(min);
+        const values = [slider.value];
+        for (let i = 0; i < 24; i += 1) {
+          slider.focus();
+          window.sdk.input.setMenu(document.getElementById("menu"));
+          while (window.sdk.input.getMenuScan()?.target !== slider) {
+            await new Promise((resolve) => requestAnimationFrame(resolve));
+          }
+          const init = { key: " ", code: "Space", bubbles: true, cancelable: true };
+          slider.dispatchEvent(new KeyboardEvent("keydown", init));
+          slider.dispatchEvent(new KeyboardEvent("keyup", init));
+          values.push(slider.value);
+        }
+        const numbers = values.map(Number);
+        const top = Math.max(...numbers);
+        const isBack = numbers.indexOf(Math.min(...numbers), numbers.indexOf(top)) > 0;
+        result[`${min} to ${max}, step ${step}`] = `${top}${isBack ? " and back" : ""}`;
+        window.sdk.input.setMenu(null);
+      }
+      return result;
+    });
+    expect(seen).toEqual({
+      "0 to 5, step ": "5 and back",
+      "1 to 6, step ": "6 and back",
+      "0 to 4, step ": "4 and back",
+      "1 to 3, step ": "3 and back",
+      "0 to 15, step ": "15 and back",
+      "5 to 8, step 2": "7 and back",
+      "0 to 10, step 3": "9 and back",
+      "0 to 1, step 0.05": "1 and back",
+      "0 to 1, step any": "1 and back",
+    });
+  });
+
   test("a question about the change that was just made starts at its first answer", async ({
     page,
   }) => {

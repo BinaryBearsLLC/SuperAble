@@ -174,6 +174,41 @@ test.describe("a game that is part of a longer page", () => {
     expect(await awayFrom(page, 410)).toBeLessThan(1);
   });
 
+  test("a menu whose rows go on below its box shows its last one", async ({ page }) => {
+    const rows = (from: number, to: number): string =>
+      Array.from({ length: to - from }, (_, i) => `<button id="r${from + i}">Row</button>`).join(
+        ""
+      );
+    for (const [name, style, html] of [
+      ["#menu", "#menu { position: absolute; inset: 0 }", rows(0, 12)],
+      [
+        "#menu",
+        "#menu { position: absolute; inset: 0 }",
+        `<section>${rows(0, 6)}</section><section>${rows(6, 12)}</section>`,
+      ],
+      ["body", "html, body, #menu { height: 100%; margin: 0 }", rows(0, 12)],
+    ] as const) {
+      const canvas = name === "body" ? "" : CANVAS;
+      await show(
+        page,
+        `<style>${css} ${style} #menu button { display: block; width: 100%; height: 64px }</style>
+        ${canvas}<div id="menu">${html}</div>`
+      );
+      await page.evaluate((selector) => {
+        window.log = [];
+        window.scrollTo(0, 0);
+        window.sdk.input.setMenu(document.querySelector(selector));
+      }, name);
+      await page.mouse.move(300, 240);
+      await page.mouse.move(300, 440);
+      await expect.poll(() => pressed(page), { message: style, timeout: 10_000 }).toBe("r11");
+      const end = await page.evaluate(
+        () => document.documentElement.scrollHeight - window.innerHeight
+      );
+      expect(await awayFrom(page, end), style).toBeLessThan(1.5);
+    }
+  });
+
   test("what a menu hides outside of the game does not move the page", async ({ page }) => {
     for (const hidden of [
       '<div style="position: absolute; inset: 0; transform: translateY(-100%)">Credits</div>',

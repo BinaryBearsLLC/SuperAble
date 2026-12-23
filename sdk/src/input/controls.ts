@@ -155,7 +155,9 @@ export function setSliderAt(slider: HTMLInputElement, x: number, y: number): voi
 
 function moveSlider(slider: HTMLInputElement, way: Way): boolean {
   const { min, max } = limitsOf(slider);
-  const step = Math.max((max - min) * SLIDER_MOVE, Number(slider.step) || 0);
+  // Without a step of its own a slider goes by whole numbers.
+  const own = slider.step === "any" ? 0 : Number(slider.step) > 0 ? Number(slider.step) : 1;
+  const step = Math.max((max - min) * SLIDER_MOVE, own);
   return setSlider(slider, Math.min(max, Math.max(min, Number(slider.value) + way * step)));
 }
 
