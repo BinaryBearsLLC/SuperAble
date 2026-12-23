@@ -96,7 +96,7 @@ export function cueDirection(
   const pitch = Math.abs(dot(forward, up));
   if (
     (view?.isOrthographicCamera === true && pitch < 0.05) ||
-    (listener && pitch < 0.5 && isInFlatGame(offset, forward, up))
+    (listener && pitch < 0.5 && isInFlatGame(offset, forward, up, tilt))
   ) {
     // A 2D game, or one seen from the side: everything happens on the plane of the screen.
     return toDirection(dot(offset, right), dot(offset, top));
@@ -123,16 +123,17 @@ const SQUARE = 0.95;
  * The sound is in the plane of a 2D game: exactly as deep in the world as the character, on the
  * axis that the camera looks along. Measured in the world, because the camera turns a little. In
  * a 3D game that is a coincidence (two things in one row of a grid), so it counts only when it
- * matters: at the character's own height, the ground gives left and right as well.
+ * matters: at the character's own height, the ground gives left and right as well, unless the
+ * camera rolls.
  */
-function isInFlatGame(offset: Vector, forward: Vector, up: Vector): boolean {
+function isInFlatGame(offset: Vector, forward: Vector, up: Vector, tilt: number): boolean {
   const size = forward.map(Math.abs);
   const most = Math.max(...size);
   const nothing = 1e-6 * Math.hypot(...offset);
   return (
     most > SQUARE &&
     Math.abs(offset[size.indexOf(most)]!) < nothing &&
-    Math.abs(dot(offset, up)) > nothing
+    (Math.abs(dot(offset, up)) > nothing || Math.abs(tilt) > 0.05)
   );
 }
 

@@ -117,6 +117,27 @@ test.beforeEach(async ({ page }) => {
   await page.waitForFunction(() => "sdk" in window);
 });
 
+/** A right-to-left menu with a custom slider that goes up and down with these keys. */
+const addSlider = (page: Page, up: string, down: string): Promise<void> =>
+  page.evaluate(
+    (keys) => {
+      document.getElementById("root")?.remove();
+      document.body.insertAdjacentHTML(
+        "beforeend",
+        `<div id="root" dir="rtl"><div id="custom" role="slider" tabindex="0" aria-valuemin="0"
+          aria-valuemax="100" aria-valuenow="90">Volume</div></div>`
+      );
+      const slider = document.getElementById("custom")!;
+      slider.addEventListener("keydown", ({ key }) => {
+        const step = keys.up.includes(key) ? 10 : keys.down.includes(key) ? -10 : 0;
+        const value = Number(slider.getAttribute("aria-valuenow")) + step;
+        slider.setAttribute("aria-valuenow", String(Math.min(100, Math.max(0, value))));
+      });
+      window.sdk.input.setMenu(document.getElementById("root"));
+    },
+    { up: up.split(" "), down: down.split(" ") }
+  );
+
 /** Two screens in one menu element: pressing the button of the first shows the second. */
 const openTwoScreens = (page: Page): Promise<void> =>
   page.evaluate(() => {
@@ -201,6 +222,32 @@ test.describe("with a gamepad", () => {
     await expect(volume).toHaveValue("0.85");
     await tap(page, "left");
     await expect(volume).toHaveValue("0.95");
+    // This is how an upright slider is written, in any language: up is more, and right too.
+    await volume.evaluate((slider) => {
+      slider.style.cssText = "writing-mode: vertical-lr; direction: rtl; height: 200px";
+    });
+    await tap(page, "left");
+    await expect(volume).toHaveValue("0.85");
+
+    // A custom control knows itself where its left is: it gets the key that a keyboard sends.
+    await addSlider(page, "ArrowRight", "ArrowLeft");
+    await page.locator("#custom").focus();
+    await tap(page, "left");
+    await expect(page.locator("#custom")).toHaveAttribute("aria-valuenow", "80");
+  });
+
+  test("a row of names in several scripts is walked in one direction", async ({ page }) => {
+    await page.evaluate(() => {
+      const names = ["נועה", "Mario", "ليلى", "Zoe"];
+      const buttons = names.map((name, i) => `<button id="n${i}" dir="auto">${name}</button>`);
+      document.body.insertAdjacentHTML("beforeend", `<div id="root">${buttons.join("")}</div>`);
+      window.sdk.input.setMenu(document.getElementById("root"));
+    });
+    await page.locator("#n0").focus();
+    for (const id of ["n1", "n2", "n3"]) {
+      await tap(page, "right");
+      expect(await focused(page)).toBe(id);
+    }
   });
 
   test("the D-pad visits the controls in order, as the Tab key does", async ({ page }) => {
@@ -444,36 +491,61 @@ test.describe("with one switch", () => {
       }
       expect(values, way).toEqual(["90", "100", "90", "80", "70", "60"]);
     }
-    // Another menu, later: from its first control.
-    await page.waitForTimeout(1000);
+    // Another screen, right after a change: from its first control.
+    await press();
+    await page.waitForTimeout(100);
     await openMenu(page);
     await page.waitForFunction(() => window.sdk.input.getMenuScan() !== null);
     expect(await focused(page)).toBe("resume");
   });
 
-  test("a custom slider reaches every value in a right-to-left language", async ({ page }) => {
+  test("a question about the change that was just made starts at its first answer", async ({
+    page,
+  }) => {
     await page.evaluate(() => {
-      window.sdk.updateConfig({ input: { oneSwitchIntervalMs: 5000 } });
-      // The keys of a slider by the ARIA guide, mirrored as Radix UI and others do.
+      window.sdk.updateConfig({ input: { oneSwitchIntervalMs: 3000 } });
       document.body.insertAdjacentHTML(
         "beforeend",
-        `<div id="root" dir="rtl"><div id="custom" role="slider" tabindex="0" aria-valuemin="0"
-          aria-valuemax="100" aria-valuenow="90">Volume</div></div>`
+        `<div id="root"><button>Back</button><select id="size"><option>Low<option>High</select>
+          <button>Reset</button></div>
+        <div id="keep"><button id="yes">Keep</button><button id="no">Revert</button></div>`
       );
-      const slider = document.getElementById("custom")!;
-      slider.addEventListener("keydown", ({ key }) => {
-        const up = key === "ArrowUp" || key === "ArrowLeft";
-        const step = up ? 10 : key === "ArrowDown" || key === "ArrowRight" ? -10 : 0;
-        const value = Number(slider.getAttribute("aria-valuenow")) + step;
-        slider.setAttribute("aria-valuenow", String(Math.min(100, Math.max(0, value))));
+      document.getElementById("size")!.addEventListener("change", () => {
+        window.sdk.input.setMenu(document.getElementById("keep"));
       });
       window.sdk.input.setMenu(document.getElementById("root"));
     });
-    const slider = page.locator("#custom");
-    await slider.focus();
-    for (const value of ["100", "90", "80", "70"]) {
-      await page.keyboard.press("Space");
-      await expect(slider).toHaveAttribute("aria-valuenow", value);
+    await page.locator("#size").focus();
+    await page.waitForFunction(() => window.sdk.input.getMenuScan()?.target.id === "size");
+    await page.keyboard.press("Space");
+    const first = await page.waitForFunction(() => {
+      const { id } = window.sdk.input.getMenuScan()?.target ?? { id: "" };
+      return id !== "size" && id;
+    });
+    expect(await first.jsonValue()).toBe("yes");
+    await page.keyboard.press("Space");
+    expect(await log(page)).toEqual(["change:size", "click:yes"]);
+  });
+
+  test("a custom slider reaches every value in a right-to-left language", async ({ page }) => {
+    await page.evaluate(() => {
+      window.sdk.updateConfig({ input: { oneSwitchIntervalMs: 5000 } });
+    });
+    for (const [up, down] of [
+      // The keys of the ARIA guide, mirrored as Radix UI and others do.
+      ["ArrowUp ArrowLeft", "ArrowDown ArrowRight"],
+      // A simple one.
+      ["ArrowRight", "ArrowLeft"],
+    ] as const) {
+      // Later than a menu that is drawn again.
+      await page.waitForTimeout(1000);
+      await addSlider(page, up, down);
+      const slider = page.locator("#custom");
+      await slider.focus();
+      for (const value of ["100", "90", "80", "70"]) {
+        await page.keyboard.press("Space");
+        await expect(slider, up).toHaveAttribute("aria-valuenow", value);
+      }
     }
   });
 
@@ -641,6 +713,23 @@ test.describe("with an eye-gaze pointer", () => {
     await page.mouse.move(box.x + box.width - 1, y);
     await expect(page.locator("#volume")).toHaveValue("1");
     expect(await log(page)).toEqual(["change:volume", "change:volume", "change:volume"]);
+  });
+
+  test("an upright slider goes where the pointer rests, too", async ({ page }) => {
+    const volume = page.locator("#volume");
+    await volume.evaluate((slider) => {
+      slider.style.cssText =
+        "writing-mode: vertical-lr; direction: rtl; width: 30px; height: 200px";
+    });
+    const box = (await volume.boundingBox())!;
+    const x = box.x + box.width / 2;
+    for (const [y, value] of [
+      [box.y + 1, "1"],
+      [box.y + box.height - 1, "0"],
+    ] as const) {
+      await page.mouse.move(x, y);
+      await expect(volume).toHaveValue(value);
+    }
   });
 
   test("a list goes to its next choice", async ({ page }) => {

@@ -1,5 +1,3 @@
-import { isVisible } from "./controls.js";
-
 /**
  * Lists that scroll, for players whose pointer cannot turn a wheel or drag a scroll bar (eye
  * trackers, head mice): a pointer that rests near the top or the bottom of one scrolls it.
@@ -72,6 +70,14 @@ function speedAt(list: Element, y: number): number {
   return y < (top + bottom) / 2 ? -speed : speed;
 }
 
+function isInside(element: Element, outer: Element): boolean {
+  let at: Element | null = element;
+  while (at && at !== outer) {
+    at = parentOf(at);
+  }
+  return at !== null;
+}
+
 /** Whether scrolling the list moves this element. */
 function isMovedBy(list: Element, element: Element): boolean {
   let at: Element | null = element;
@@ -89,50 +95,53 @@ interface Extent {
 }
 
 /**
- * What the element takes up on the screen, with what sticks out of it: a wrapper without a size
- * around a panel over the canvas, a centred panel that is taller than its overlay. What a list
- * in it scrolls or hides does not count. Null when there is nothing to see.
+ * What the player sees of an element (the game, or its menu) where the pointer is on this part of
+ * it, as far up as the list that scrolls it. The part counts as well: a panel may be taller than
+ * the overlay it is in, or be over the canvas while the wrapper around it has no size.
  */
-function extentOf(element: Element): Extent | null {
-  const boxes: Extent[] = [];
-  const add = (part: Element): void => {
-    const box = part.getBoundingClientRect();
-    if (box.width > 0 && box.height > 0 && isVisible(part)) {
-      boxes.push(box);
+function extentOf(element: Element, part: Element, list: Element): Extent | null {
+  let extent: Extent | null = null;
+  let isPart = true;
+  for (let at: Element | null = part; at && at !== list; at = parentOf(at)) {
+    const box = at.getBoundingClientRect();
+    // It hides what sticks out of it, or scrolls it.
+    const clips = at !== document.body && getComputedStyle(at).overflowY !== "visible";
+    if (isPart && box.width > 0 && box.height > 0) {
+      extent = clips || !extent ? box : combine(extent, box, Math.min, Math.max);
+    } else if (!isPart && clips && extent) {
+      extent = combine(extent, box, Math.max, Math.min);
     }
-    const isOpen = part === document.body || getComputedStyle(part).overflowY === "visible";
-    if (!isOpen || part.matches("canvas, select, svg")) {
-      return;
-    }
-    for (const child of [...(part.shadowRoot?.children ?? []), ...part.children]) {
-      if (getComputedStyle(child).position !== "fixed") {
-        add(child);
-      }
-    }
+    isPart &&= at !== element;
+  }
+  return extent;
+}
+
+type Pick = (a: number, b: number) => number;
+
+/** Two boxes as one: around both, or only what they share. */
+function combine(a: Extent, b: Extent, start: Pick, end: Pick): Extent {
+  return {
+    left: start(a.left, b.left),
+    top: start(a.top, b.top),
+    right: end(a.right, b.right),
+    bottom: end(a.bottom, b.bottom),
   };
-  add(element);
-  return boxes.length === 0
-    ? null
-    : {
-        left: Math.min(...boxes.map(({ left }) => left)),
-        top: Math.min(...boxes.map(({ top }) => top)),
-        right: Math.max(...boxes.map(({ right }) => right)),
-        bottom: Math.max(...boxes.map(({ bottom }) => bottom)),
-      };
 }
 
 /**
- * How far the list may go before what the player is using (the game, or its open menu) begins to
- * leave the screen: only as far as a part of it is still outside. Anywhere else, no limit.
+ * How far the list may go before what the player is using begins to leave the screen: only as far
+ * as a part of it is still outside. Without a limit when the pointer is on something else.
  */
 function roomFor(
-  used: ReadonlyArray<Element | null>,
+  target: Element,
+  { area, menu }: Used,
   list: Element,
   isDown: boolean,
   { x, y }: Place
 ): number {
-  for (const element of used) {
-    const extent = element && isMovedBy(list, element) ? extentOf(element) : null;
+  const isInMenu = menu !== null && target !== area && isInside(target, menu);
+  for (const [element, part] of [isInMenu ? [menu, target] : [], [area, area]]) {
+    const extent = element && part && isMovedBy(list, element) && extentOf(element, part, list);
     if (extent && x >= extent.left && x <= extent.right && y >= extent.top && y <= extent.bottom) {
       const { top, bottom } = onScreen(list);
       return isDown ? extent.bottom - bottom : top - extent.top;
@@ -158,14 +167,13 @@ export function findScroll(
   target: Element,
   place: Place,
   isOnControl: boolean,
-  { area, menu }: Used
+  used: Used
 ): Scroll | null {
-  const used = target === area ? [area] : [menu, area];
   for (let element: Element | null = target; element; element = parentOf(element)) {
     const speed = speedAt(element, place.y);
     const isDown = speed > 0;
     if (speed !== 0 && canScroll(element, isDown)) {
-      const room = roomFor(used, element, isDown, place);
+      const room = roomFor(target, used, element, isDown, place);
       if (room >= 1) {
         return { list: element, speed, room };
       }

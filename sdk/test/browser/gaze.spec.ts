@@ -169,13 +169,40 @@ test.describe("a game that is part of a longer page", () => {
     await page.mouse.move(320, 4);
     await expect.poll(() => pressed(page), { timeout: 10_000 }).toBe("r0");
     expect(await awayFrom(page, 190)).toBeLessThan(1);
-    // Also with the pointer beside the panel.
-    await page.mouse.move(60, 476);
-    await expect.poll(() => awayFrom(page, 410), { timeout: 10_000 }).toBeLessThan(1);
-    await page.waitForTimeout(300);
-    expect(await awayFrom(page, 410)).toBeLessThan(1);
     await page.mouse.move(320, 476);
     await expect.poll(() => pressed(page), { timeout: 10_000 }).toBe("r0,r9");
+    expect(await awayFrom(page, 410)).toBeLessThan(1);
+  });
+
+  test("what a menu hides outside of the game does not move the page", async ({ page }) => {
+    for (const hidden of [
+      '<div style="position: absolute; inset: 0; transform: translateY(-100%)">Credits</div>',
+      '<span style="position: absolute; top: -9999px; left: -9999px">For screen readers</span>',
+      '<a href="#b" style="position: absolute; top: -40px; left: 0">Skip</a>',
+      '<input type="checkbox" style="position: absolute; top: -9999px" />',
+    ]) {
+      await show(
+        page,
+        `<style>
+          ${css}
+          #frame { position: relative; height: 480px; overflow: hidden }
+          #menu { position: absolute; inset: 0 }
+          #b { position: absolute; left: 0; top: 0; width: 100%; height: 60px }
+        </style>
+        <div style="height: 900px"></div>
+        <div id="frame">${CANVAS}<div id="menu">${hidden}<button id="b">Resume</button></div></div>
+        ${TALL}`
+      );
+      await page.evaluate(() => {
+        window.log = [];
+        window.sdk.input.setMenu(document.querySelector("#menu"));
+        window.scrollTo(0, 900);
+      });
+      await page.mouse.move(300, 240);
+      await page.mouse.move(300, 20);
+      await expect.poll(() => pressed(page), hidden).toBe("b");
+      expect(await scrolled(page), hidden).toBe(900);
+    }
   });
 
   test("the page stays, whatever element of the menu the game names", async ({ page }) => {

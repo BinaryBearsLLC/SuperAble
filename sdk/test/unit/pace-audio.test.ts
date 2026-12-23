@@ -281,6 +281,23 @@ describe("cue direction from the player's character", () => {
       expect([word(0.5, 4), word(0, -9), word(4, -6)]).toEqual(["ahead", "behind", "right"]);
     }
 
+    // It rolls with the ship, or with a room that turns: what is up on the screen is ahead.
+    const seen = (roll: number, x: number, y: number): string | undefined => {
+      camera.rotation.set(0, 0, (roll * Math.PI) / 180);
+      camera.updateMatrixWorld();
+      return word(x, y);
+    };
+    expect([0, 70, 90, 120, 180, 270].map((roll) => seen(roll, 6, ship.y))).toEqual([
+      "right",
+      "behind",
+      "behind",
+      "behind",
+      "left",
+      "ahead",
+    ]);
+    camera.rotation.set(0, 0, 0);
+    camera.updateMatrixWorld();
+
     // Things at other depths: the character says that the ground is the plane of the screen.
     const up = { x: 0, y: 0, z: 1 };
     expect([word(0.5, 4, -2, up), word(0, -9, 3, up), word(4, -5, 1, up)]).toEqual([

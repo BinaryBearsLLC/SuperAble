@@ -119,7 +119,7 @@ a11y.audio.clearCues();
 ```
 
 - Several enemies of one kind: always give `source`, or their equal sounds count as one.
-- The camera is behind or above the player's character: `a11y.listener = player;`, so directions are measured from the character. In a world where z is up, set `Object3D.DEFAULT_UP`, not only the camera's `up`. In a 2D game with a perspective camera and things at different depths, use an empty child of the player with `up` at `0, 0, 1`.
+- The camera is behind or above the player's character: `a11y.listener = player;`, so directions are measured from the character. In a world where z is up, set `Object3D.DEFAULT_UP`, not only the camera's `up`. In a 2D game or a side-scroller with a perspective camera, give it an empty child of the player with `up` at `0, 0, 1`: "ahead" is then up the screen wherever the camera turns.
 - The player runs past what makes the sound (a coin, a crash): give the player's object as `source`, or no place at all. A place left behind says "behind" a moment later.
 - A warning that lasts as long as the attack: cues count real time, so in slow motion give `durationMs: 1200 / a11y.pace.getSpeed()`.
 - The game already shows its speech as text: do not report that speech, or it is there twice. Keep the game's own lines longer while `captionsEnabled` is on.

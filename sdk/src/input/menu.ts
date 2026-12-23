@@ -1,10 +1,11 @@
 import {
-  adjust,
+  adjustSideways,
   CONTROLS,
   getStops,
   isEnabled,
   isRightToLeft,
   isVisible,
+  signatureOf,
   pressControl,
 } from "./controls.js";
 import type { Way } from "./controls.js";
@@ -58,8 +59,13 @@ export class MenuNavigator {
   private way: Way = 1;
   /** One-switch scanning: the control lit before this one, and its `way`. */
   private before: { readonly control: HTMLElement; readonly way: Way } | null = null;
-  /** The last press, if it changed a value: where, and when. */
-  private changed: { readonly index: number; readonly way: Way; readonly at: number } | null = null;
+  /** The last press, if it changed a value: of what, and when. */
+  private changed: {
+    readonly index: number;
+    readonly signature: string;
+    readonly way: Way;
+    readonly at: number;
+  } | null = null;
   private held: { readonly code: string; repeatAt: number } | null = null;
 
   constructor(private readonly host: MenuHost) {}
@@ -82,11 +88,9 @@ export class MenuNavigator {
     }
     this.root = root;
     this.current = this.before = this.held = null;
-    // Some games name their menu again after every change (React does, with an inline `ref`): the
-    // player goes on from the same control, and a slider the same way.
-    const isSame = this.changed !== null && now() - this.changed.at < REDRAWN_WITHIN_MS;
-    this.index = isSame ? this.changed!.index : 0;
-    this.way = isSame ? this.changed!.way : 1;
+    this.index = 0;
+    this.way = 1;
+    this.resume();
     if (root && this.frame === null) {
       this.frame = requestAnimationFrame(this.onFrame);
     } else if (!root && this.frame !== null) {
@@ -105,7 +109,7 @@ export class MenuNavigator {
     if (code === PRESS) {
       const control = this.find();
       if (control) {
-        this.change(control);
+        this.change(control, () => pressControl(control, this.way));
       } else {
         this.move(0);
       }
@@ -143,19 +147,37 @@ export class MenuNavigator {
     this.focus(control);
     this.since = now();
     this.before = null;
-    this.change(control);
+    const lit = control;
+    this.change(lit, () => pressControl(lit, this.way));
   }
 
-  /** What a press does to the control in use. */
-  private change(control: HTMLElement): void {
+  /** Does this to the control in use. `act` returns the way its value went, or 0. */
+  private change(control: HTMLElement, act: () => Way | 0): boolean {
     const { index } = this;
+    const signature = signatureOf(control);
     this.changed = null;
-    const way = pressControl(control, this.way);
+    const way = act();
     if (way !== 0) {
-      // The place too: the game may have drawn its menu again while it heard of the change.
-      this.index = index;
-      this.way = way;
-      this.changed = { index, way, at: now() };
+      this.changed = { index, signature, way, at: now() };
+      // The game may have drawn its menu again already, while it heard of the change.
+      this.resume();
+    }
+    return way !== 0;
+  }
+
+  /**
+   * Some games draw or name their menu again after every change (React does, with an inline
+   * `ref`): the player goes on from the same control, and a slider the same way. Another screen
+   * (a question whether to keep the change) has something else in that place.
+   */
+  private resume(): void {
+    const { root, changed } = this;
+    if (root && changed && now() - changed.at < REDRAWN_WITHIN_MS) {
+      const control = getStops(root)[changed.index];
+      if (control && signatureOf(control) === changed.signature) {
+        this.index = changed.index;
+        this.way = changed.way;
+      }
     }
   }
 
@@ -210,12 +232,14 @@ export class MenuNavigator {
       return;
     }
     const sideways = direction === "left" || direction === "right";
-    const isMirrored = sideways && isRightToLeft(control ?? this.root!);
-    const step = (direction === "down" || direction === "right") !== isMirrored ? 1 : -1;
+    const step = direction === "down" || direction === "right" ? 1 : -1;
     if (!control) {
       this.move(0);
-    } else if (!(sideways && adjust(control, step))) {
+    } else if (!sideways) {
       this.move(step);
+    } else if (!this.change(control, () => (adjustSideways(control, step) ? this.way : 0))) {
+      // Along a row of buttons.
+      this.move(isRightToLeft(control.parentElement ?? control) ? -step : step);
     }
   }
 

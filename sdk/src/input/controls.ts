@@ -8,6 +8,7 @@ const BUTTON_ROLES =
   '[role="menuitem"], [role="link"], [role="option"]';
 /** Custom controls that listen to the arrow keys themselves. */
 const ARROW_ROLES = '[role="slider"], [role="spinbutton"]';
+const OWN_ARROWS = `${ARROW_ROLES}, [role="radio"], [role="tab"]`;
 
 /** Everything the player can operate. */
 export const CONTROLS =
@@ -134,14 +135,21 @@ function limitsOf(slider: HTMLInputElement): { min: number; max: number } {
   return { min, max: Math.max(min, slider.max === "" ? 100 : Number(slider.max)) };
 }
 
+/** A slider that stands upright (`writing-mode: vertical-lr`). */
+export function isUpright(slider: Element): boolean {
+  return getComputedStyle(slider).writingMode !== "horizontal-tb";
+}
+
 /** Puts the slider where the pointer is. */
-export function setSliderAt(slider: HTMLInputElement, clientX: number): void {
-  const { left, width } = slider.getBoundingClientRect();
+export function setSliderAt(slider: HTMLInputElement, x: number, y: number): void {
+  const box = slider.getBoundingClientRect();
   const { min, max } = limitsOf(slider);
+  const [place, length] = isUpright(slider) ? [y - box.top, box.height] : [x - box.left, box.width];
   // The handle never goes past the ends: half of it is inside on each side.
-  const room = Math.min(8, width / 4);
-  const share = Math.min(1, Math.max(0, (clientX - left - room) / (width - 2 * room)));
-  const fromStart = isRightToLeft(slider) ? 1 - share : share;
+  const room = Math.min(8, length / 4);
+  const share = Math.min(1, Math.max(0, (place - room) / (length - 2 * room)));
+  // This way round it begins at the right, or at the bottom.
+  const fromStart = getComputedStyle(slider).direction === "rtl" ? 1 - share : share;
   setSlider(slider, min + fromStart * (max - min));
 }
 
@@ -167,32 +175,58 @@ export function isOwnKey(event: Event): boolean {
   return ownKeys.has(event);
 }
 
-/** A key press for a custom control, which answers it as it does for a keyboard player. */
-function sendKey(control: HTMLElement, key: string): void {
+/**
+ * A key press for a custom control, which answers it as it does for a keyboard player. Returns
+ * whether it kept the browser from using the key too.
+ */
+function sendKey(control: HTMLElement, key: string): boolean {
   const init = { key, code: key, bubbles: true, cancelable: true, composed: true };
-  for (const type of ["keydown", "keyup"]) {
+  const [isUsed] = ["keydown", "keyup"].map((type) => {
     const event = new KeyboardEvent(type, init);
     ownKeys.add(event);
-    control.dispatchEvent(event);
-  }
+    return !control.dispatchEvent(event);
+  });
+  return isUsed!;
 }
 
-/** In a right-to-left language the next one is on the left. */
+/** A right-to-left language: the next one is on the left. In vertical writing it is below. */
 export function isRightToLeft(element: Element): boolean {
-  return getComputedStyle(element).direction === "rtl";
+  const { direction, writingMode } = getComputedStyle(element);
+  return direction === "rtl" && writingMode === "horizontal-tb";
 }
 
-/**
- * The key for the next value of a custom control, or for the one before. Left and right change
- * places in a right-to-left language, in most libraries but not in all; for a slider, up and down
- * are the same everywhere, and a number field has only those.
- */
-function keyFor(control: Element, way: Way): string {
-  const isRtl = isRightToLeft(control);
-  if (control.matches('[role="spinbutton"]') || (isRtl && control.matches(ARROW_ROLES))) {
-    return way === 1 ? "ArrowUp" : "ArrowDown";
+/** One value up or down for a custom control. */
+function sendValueKey(control: HTMLElement, way: Way): void {
+  const isField = control.matches('[role="spinbutton"]');
+  if (isField || (control.matches('[role="slider"]') && isRightToLeft(control))) {
+    // A number field has only these. For a slider, left and right may have changed places in a
+    // right-to-left language or not, and up is up either way; simple ones do not know it.
+    const value = control.getAttribute("aria-valuenow");
+    const isUsed = sendKey(control, way === 1 ? "ArrowUp" : "ArrowDown");
+    if (isField || isUsed || control.getAttribute("aria-valuenow") !== value) {
+      return;
+    }
   }
-  return (way === 1) !== isRtl ? "ArrowRight" : "ArrowLeft";
+  sendKey(control, way === 1 ? "ArrowRight" : "ArrowLeft");
+}
+
+/** Left or right on a gamepad: as the player sees it. Returns whether the control used it. */
+export function adjustSideways(control: HTMLElement, way: Way): boolean {
+  if (control.matches(OWN_ARROWS)) {
+    // They know themselves where their left is.
+    if (control.matches('[role="spinbutton"]')) {
+      sendValueKey(control, way);
+    } else {
+      sendKey(control, way === 1 ? "ArrowRight" : "ArrowLeft");
+    }
+    return true;
+  }
+  const row = isSlider(control) ? control : (control.parentElement ?? control);
+  return adjust(control, isRightToLeft(row) ? opposite(way) : way) !== 0;
+}
+
+function opposite(way: Way): Way {
+  return way === 1 ? -1 : 1;
 }
 
 /**
@@ -201,7 +235,7 @@ function keyFor(control: Element, way: Way): string {
  * volume that starts over is mute. Returns the way it went, or 0 when there is no value to change.
  */
 export function adjust(control: HTMLElement, way: Way, isEndless = false): Way | 0 {
-  const back = way === 1 ? -1 : 1;
+  const back = opposite(way);
   if (isSlider(control)) {
     return !moveSlider(control, way) && isEndless && moveSlider(control, back) ? back : way;
   }
@@ -227,14 +261,20 @@ export function adjust(control: HTMLElement, way: Way, isEndless = false): Way |
     }
     return way;
   }
-  if (control.matches(`${ARROW_ROLES}, [role="radio"], [role="tab"]`)) {
+  if (control.matches(OWN_ARROWS)) {
     const value = control.getAttribute("aria-valuenow");
     const end = control.getAttribute(way === 1 ? "aria-valuemax" : "aria-valuemin");
     const went = isEndless && value !== null && value === end ? back : way;
-    sendKey(control, keyFor(control, went));
+    sendValueKey(control, went);
     return went;
   }
   return 0;
+}
+
+/** What tells a control from others, to know it again when the game drew it anew. */
+export function signatureOf(control: Element): string {
+  const signs = ["type", "role", "id", "name"].map((name) => control.getAttribute(name));
+  return [control.tagName, ...signs].join(" ");
 }
 
 /**

@@ -1,4 +1,12 @@
-import { adjust, CONTROLS, isEnabled, isSlider, isTextField, setSliderAt } from "./controls.js";
+import {
+  adjust,
+  CONTROLS,
+  isEnabled,
+  isSlider,
+  isTextField,
+  isUpright,
+  setSliderAt,
+} from "./controls.js";
 import { findScroll } from "./scroll.js";
 import type { Scroll, Used } from "./scroll.js";
 import type { DwellState } from "./types.js";
@@ -63,6 +71,7 @@ export class GazePointer {
   private startedAt = 0;
   /** Where the pointer came to rest, to tell a new place on a slider from a trembling pointer. */
   private restX = 0;
+  private restY = 0;
   /** The current target was clicked: it needs the pointer to leave before the next click. */
   private clicked = false;
   private timer: ReturnType<typeof setTimeout> | null = null;
@@ -148,6 +157,7 @@ export class GazePointer {
       return;
     }
     this.restX = this.x;
+    this.restY = this.y;
     this.clearTimer();
     this.target = target;
     if (target && !isPaused) {
@@ -158,11 +168,13 @@ export class GazePointer {
 
   /** The pointer went to another place on the same slider. */
   private hasMovedAlong(target: HTMLElement | null): boolean {
-    return (
-      target !== null &&
-      isSlider(target) &&
-      Math.abs(this.x - this.restX) > Math.max(REST_PIXELS, target.clientWidth * REST_SHARE)
-    );
+    if (!target || !isSlider(target)) {
+      return false;
+    }
+    const [moved, length] = isUpright(target)
+      ? [this.y - this.restY, target.clientHeight]
+      : [this.x - this.restX, target.clientWidth];
+    return Math.abs(moved) > Math.max(REST_PIXELS, length * REST_SHARE);
   }
 
   private clearTimer(): void {
@@ -183,7 +195,7 @@ export class GazePointer {
       return;
     }
     if (isSlider(target)) {
-      setSliderAt(target, this.x);
+      setSliderAt(target, this.x, this.y);
     } else if (isTextField(target)) {
       target.focus();
     } else if (!(target instanceof HTMLSelectElement) || !adjust(target, 1, true)) {
