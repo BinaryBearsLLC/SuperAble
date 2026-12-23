@@ -96,7 +96,7 @@ export function cueDirection(
   const pitch = Math.abs(dot(forward, up));
   if (
     (view?.isOrthographicCamera === true && pitch < 0.05) ||
-    (listener && pitch < FLAT_PITCH && isSameDepth(offset, forward))
+    (listener && pitch < 0.5 && isInFlatGame(offset, forward, up))
   ) {
     // A 2D game, or one seen from the side: everything happens on the plane of the screen.
     return toDirection(dot(offset, right), dot(offset, top));
@@ -116,17 +116,24 @@ export function cueDirection(
 
 /** A camera that leans over to a side by more than this (the sine of the angle) is banking. */
 const LEANING = 0.2;
-/** The camera of a 2D game may look up or down by this (the sine), as it follows or shakes. */
-const FLAT_PITCH = 0.3;
+/** The camera of a 2D game may turn by this (the cosine: 18°), as it follows or shakes. */
+const SQUARE = 0.95;
 
 /**
  * The sound is in the plane of a 2D game: exactly as deep in the world as the character, on the
- * axis that the camera looks along. Measured in the world, because the camera turns a little.
+ * axis that the camera looks along. Measured in the world, because the camera turns a little. In
+ * a 3D game that is a coincidence (two things in one row of a grid), so it counts only when it
+ * matters: at the character's own height, the ground gives left and right as well.
  */
-function isSameDepth(offset: Vector, forward: Vector): boolean {
+function isInFlatGame(offset: Vector, forward: Vector, up: Vector): boolean {
   const size = forward.map(Math.abs);
-  const depth = offset[size.indexOf(Math.max(...size))]!;
-  return Math.abs(depth) < 1e-6 * Math.hypot(...offset);
+  const most = Math.max(...size);
+  const nothing = 1e-6 * Math.hypot(...offset);
+  return (
+    most > SQUARE &&
+    Math.abs(offset[size.indexOf(most)]!) < nothing &&
+    Math.abs(dot(offset, up)) > nothing
+  );
 }
 
 function fromCamera(
@@ -165,7 +172,24 @@ function toDirection(right: number, ahead: number): CueDirection | null {
     return null;
   }
   const angle = Math.atan2(right, ahead);
+  return { angle, word: wordFor(angle, null) };
+}
+
+/** Degrees that a sound goes past the border between two words before its word changes. */
+const PAST_BORDER = 5;
+
+/** The word for an angle; `last` is the one it had, so that it does not flicker at a border. */
+export function wordFor(angle: number, last: CueDirectionWord | null): CueDirectionWord {
   const degrees = Math.abs((angle * 180) / Math.PI);
-  const word = degrees <= 30 ? "ahead" : degrees >= 150 ? "behind" : angle > 0 ? "right" : "left";
-  return { angle, word };
+  const isSide = last === "left" || last === "right";
+  /** How much wider the part of this word is, for a sound that is in it or beside it. */
+  const extra = (word: CueDirectionWord): number =>
+    last === word ? PAST_BORDER : isSide ? -PAST_BORDER : 0;
+  if (degrees <= 30 + extra("ahead")) {
+    return "ahead";
+  }
+  if (degrees >= 150 - extra("behind")) {
+    return "behind";
+  }
+  return angle > 0 ? "right" : "left";
 }

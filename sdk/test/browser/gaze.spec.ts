@@ -50,11 +50,20 @@ test.beforeEach(async ({ page }) => {
   await page.waitForFunction(() => "sdk" in window);
 });
 
-const show = (page: Page, html: string): Promise<void> =>
-  page.evaluate((body) => {
+/** Until it is drawn: Firefox sends a move to what was there in the frame before. */
+const drawn = (page: Page): Promise<void> =>
+  page.evaluate(async () => {
+    for (let i = 0; i < 2; i += 1) {
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    }
+  });
+const show = async (page: Page, html: string): Promise<void> => {
+  await page.evaluate((body) => {
     document.body.innerHTML = body;
     document.getElementById("canvas-here")?.replaceWith(window.canvas);
   }, html);
+  await drawn(page);
+};
 const pressed = (page: Page): Promise<string> => page.evaluate(() => window.log.join());
 const scrolled = (page: Page): Promise<number> => page.evaluate(() => window.scrollY);
 /** How far the page is from that place: Firefox stops between two pixels. */
@@ -108,17 +117,11 @@ test.describe("a game that is part of a longer page", () => {
       document.body.append(menu);
       window.sdk.input.setMenu(menu);
     });
-    // The pointer trembles, as every eye tracker's does: a browser may hear of a move before it
-    // has drawn the menu.
-    let y = 474;
-    const tremble = async (): Promise<number> => {
-      y = 949 - y;
-      await page.mouse.move(300, y);
-      return awayFrom(page, 220);
-    };
-    await expect.poll(tremble).toBeLessThan(1);
+    await drawn(page);
+    await page.mouse.move(300, 475);
+    await expect.poll(() => awayFrom(page, 220)).toBeLessThan(1);
     await page.waitForTimeout(200);
-    expect(await tremble()).toBeLessThan(1);
+    expect(await awayFrom(page, 220)).toBeLessThan(1);
   });
 
   test("the last control of a list in its pause menu is clicked where it is", async ({ page }) => {
@@ -137,6 +140,82 @@ test.describe("a game that is part of a longer page", () => {
     await page.mouse.move(100, 470);
     await expect.poll(() => pressed(page), { timeout: 10_000 }).toBe("r9");
     expect(await scrolled(page)).toBe(0);
+  });
+
+  test("a menu in the middle that is taller than the game shows its top and its end", async ({
+    page,
+  }) => {
+    const rows = Array.from({ length: 10 }, (_, i) => `<button id="r${i}">Row ${i}</button>`);
+    await show(
+      page,
+      `<style>
+        ${css}
+        #overlay { position: absolute; inset: 0 0 auto 0; height: 480px; display: flex;
+                   align-items: center; justify-content: center }
+        #panel { width: 300px; flex: none }
+        #panel button { display: block; width: 100%; height: 70px }
+      </style>
+      <div style="height: 300px"></div>
+      <div style="position: relative">${CANVAS}
+        <div id="overlay"><div id="panel">${rows.join("")}</div></div>
+      </div>${TALL}`
+    );
+    await page.evaluate(() => {
+      window.sdk.input.setMenu(document.querySelector("#overlay"));
+      window.scrollTo(0, 300);
+    });
+
+    // The panel begins 110 px above the game, and ends as much below it.
+    await page.mouse.move(320, 4);
+    await expect.poll(() => pressed(page), { timeout: 10_000 }).toBe("r0");
+    expect(await awayFrom(page, 190)).toBeLessThan(1);
+    // Also with the pointer beside the panel.
+    await page.mouse.move(60, 476);
+    await expect.poll(() => awayFrom(page, 410), { timeout: 10_000 }).toBeLessThan(1);
+    await page.waitForTimeout(300);
+    expect(await awayFrom(page, 410)).toBeLessThan(1);
+    await page.mouse.move(320, 476);
+    await expect.poll(() => pressed(page), { timeout: 10_000 }).toBe("r0,r9");
+  });
+
+  test("the page stays, whatever element of the menu the game names", async ({ page }) => {
+    const options = Array.from(
+      { length: 12 },
+      (_, i) => `<label><input type="checkbox" class="hidden" />Option ${i}</label>`
+    );
+    const last = '<button id="last">Resume</button>';
+    for (const [layout, menu] of [
+      // A wrapper without a size: its content is over the canvas.
+      ["#menu > div { position: absolute; inset: 0 0 auto 0; height: 480px }", last],
+      // Custom switches: the real checkboxes are hidden, and stand where the list is not.
+      [
+        `#menu { position: absolute; inset: 0 0 auto 0; height: 480px }
+         #menu > div { height: 480px; overflow-y: auto }
+         #menu label { display: block; height: 100px }
+         .hidden { position: absolute; opacity: 0 }`,
+        options.join("") + last,
+      ],
+    ] as const) {
+      await show(
+        page,
+        `<style>
+          ${css} ${layout}
+          #last { display: block; width: 100%; height: 60px }
+          #menu > div { display: flow-root }
+          #menu > div > #last:only-child { margin-top: 420px }
+        </style>
+        <div style="position: relative">${CANVAS}<div id="menu"><div>${menu}</div></div></div>
+        ${TALL}`
+      );
+      await page.evaluate(() => {
+        window.log = [];
+        window.sdk.input.setMenu(document.querySelector("#menu"));
+      });
+      await page.mouse.move(300, 240);
+      await page.mouse.move(300, 460);
+      await expect.poll(() => pressed(page), { message: layout, timeout: 10_000 }).toBe("last");
+      expect(await scrolled(page), layout).toBe(0);
+    }
   });
 
   test("its buttons are clicked in any scrolling box around the game", async ({ page }) => {
@@ -255,14 +334,22 @@ test("a list with snap points goes from one to the next, and never back", async 
   );
   await page.evaluate(() => {
     const list = document.querySelector("#list")!;
-    const places: number[] = [];
-    Object.assign(window, { places });
-    list.addEventListener("scroll", () => places.push(list.scrollTop));
+    const stops: { place: number; at: number }[] = [];
+    Object.assign(window, { stops });
+    list.addEventListener("scroll", () => {
+      stops.push({ place: list.scrollTop, at: performance.now() });
+    });
   });
   await page.mouse.move(100, 390);
-  await expect.poll(() => pressed(page), { timeout: 10_000 }).toBe("c5");
-  const places = await page.evaluate(() => (window as unknown as { places: number[] }).places);
-  expect(places).toEqual([200, 400, 600, 800]);
+  await expect.poll(() => pressed(page), { timeout: 15_000 }).toBe("c5");
+  const stops = await page.evaluate(
+    () => (window as unknown as { stops: { place: number; at: number }[] }).stops
+  );
+  expect(stops.map(({ place }) => place)).toEqual([200, 400, 600, 800]);
+  // At the pace of any other list: there is time to look at each of them, and to stop there.
+  for (const [index, { at }] of stops.slice(1).entries()) {
+    expect(at - stops[index]!.at).toBeGreaterThan(400);
+  }
 });
 
 test("a list whose numbers do not say that it is at its end can be clicked there", async ({

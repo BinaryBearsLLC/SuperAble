@@ -73,7 +73,7 @@ export function isEnabled(control: Element): boolean {
   return !control.matches(":disabled") && !control.closest('[aria-disabled="true"], [inert]');
 }
 
-export function isVisible(control: HTMLElement): boolean {
+export function isVisible(control: Element): boolean {
   return typeof control.checkVisibility === "function"
     ? control.checkVisibility({ checkVisibilityCSS: true })
     : control.getClientRects().length > 0;
@@ -141,7 +141,7 @@ export function setSliderAt(slider: HTMLInputElement, clientX: number): void {
   // The handle never goes past the ends: half of it is inside on each side.
   const room = Math.min(8, width / 4);
   const share = Math.min(1, Math.max(0, (clientX - left - room) / (width - 2 * room)));
-  const fromStart = getComputedStyle(slider).direction === "rtl" ? 1 - share : share;
+  const fromStart = isRightToLeft(slider) ? 1 - share : share;
   setSlider(slider, min + fromStart * (max - min));
 }
 
@@ -175,6 +175,24 @@ function sendKey(control: HTMLElement, key: string): void {
     ownKeys.add(event);
     control.dispatchEvent(event);
   }
+}
+
+/** In a right-to-left language the next one is on the left. */
+export function isRightToLeft(element: Element): boolean {
+  return getComputedStyle(element).direction === "rtl";
+}
+
+/**
+ * The key for the next value of a custom control, or for the one before. Left and right change
+ * places in a right-to-left language, in most libraries but not in all; for a slider, up and down
+ * are the same everywhere, and a number field has only those.
+ */
+function keyFor(control: Element, way: Way): string {
+  const isRtl = isRightToLeft(control);
+  if (control.matches('[role="spinbutton"]') || (isRtl && control.matches(ARROW_ROLES))) {
+    return way === 1 ? "ArrowUp" : "ArrowDown";
+  }
+  return (way === 1) !== isRtl ? "ArrowRight" : "ArrowLeft";
 }
 
 /**
@@ -213,7 +231,7 @@ export function adjust(control: HTMLElement, way: Way, isEndless = false): Way |
     const value = control.getAttribute("aria-valuenow");
     const end = control.getAttribute(way === 1 ? "aria-valuemax" : "aria-valuemin");
     const went = isEndless && value !== null && value === end ? back : way;
-    sendKey(control, went === 1 ? "ArrowRight" : "ArrowLeft");
+    sendKey(control, keyFor(control, went));
     return went;
   }
   return 0;
@@ -221,9 +239,10 @@ export function adjust(control: HTMLElement, way: Way, isEndless = false): Way |
 
 /**
  * What one press does: clicks a button, or moves a slider or a list one step `way`. Returns the
- * way for the next press of the same control: a slider that turned round goes on like that.
+ * way it went, for the next press of the same control: a slider that turned round goes on like
+ * that. 0 when it was a click.
  */
-export function pressControl(control: HTMLElement, way: Way): Way {
+export function pressControl(control: HTMLElement, way: Way): Way | 0 {
   const isChosen = control.matches('[aria-checked="true"], [aria-selected="true"]');
   const holdsValue =
     isSlider(control) ||
@@ -235,5 +254,5 @@ export function pressControl(control: HTMLElement, way: Way): Way {
   if (!went) {
     control.click();
   }
-  return went || way;
+  return went || 0;
 }

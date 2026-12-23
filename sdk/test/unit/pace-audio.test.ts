@@ -298,6 +298,27 @@ describe("cue direction from the player's character", () => {
     }
   });
 
+  it("a 3D game: the angle turns with the camera, also for things in one row of a grid", () => {
+    const character = { x: 0, y: 0, z: 0 };
+    const camera = new PerspectiveCamera();
+    const angleTo = (x: number, y: number): number => {
+      const angle = cueDirection(camera, { x, y, z: 0 }, character)?.angle ?? NaN;
+      return Math.round((angle * 180) / Math.PI);
+    };
+    for (const pitch of [0, -10]) {
+      for (const yaw of [-60, -44, -20, -10, 0, 10, 20, 30, 44, 46, 90]) {
+        camera.rotation.set((pitch * Math.PI) / 180, (yaw * Math.PI) / 180, 0, "YXZ");
+        camera.updateMatrixWorld();
+        expect(angleTo(4, 0), `yaw ${yaw}, pitch ${pitch}`).toBe(90 + yaw);
+        if (Math.abs(yaw) >= 20) {
+          // Up on a balcony, or down some stairs.
+          expect(angleTo(3, 4), `higher, yaw ${yaw}, pitch ${pitch}`).toBe(90 + yaw);
+          expect(angleTo(3, -4), `lower, yaw ${yaw}, pitch ${pitch}`).toBe(90 + yaw);
+        }
+      }
+    }
+  });
+
   it("follows a11y.listener wherever it stands in the scene", () => {
     const a11y = createSdk(cameraAt(0, 8, 8));
     a11y.togglePreset("noAudio");
@@ -396,6 +417,78 @@ describe("audio cues", () => {
     goTo(0);
     vi.advanceTimersByTime(1000);
     expect(lines()).toEqual([true, false]);
+  });
+
+  it("the word and the lines stay while the player aims at the border between two words", () => {
+    vi.useFakeTimers({ toFake: ["performance"] });
+    const camera = new PerspectiveCamera();
+    const a11y = createSdk(camera);
+    a11y.togglePreset("noAudio");
+    const at = (degrees: number): { x: number; y: number; z: number } => {
+      const angle = (degrees * Math.PI) / 180;
+      return { x: 5 * Math.sin(angle), y: 0, z: -5 * Math.cos(angle) };
+    };
+    const look = (degrees: number): string[] => {
+      camera.rotation.y = (-degrees * Math.PI) / 180;
+      camera.updateMatrixWorld();
+      return a11y.audio
+        .getCues()
+        .map(({ direction, caption }) => `${direction?.word}${caption ? "" : ", no line"}`);
+    };
+    for (const [source, degrees] of [
+      ["one", 0],
+      ["two", 30],
+      ["three", 150],
+    ] as const) {
+      const position = at(degrees);
+      a11y.audio.emitCue({
+        label: "Growl",
+        source,
+        position,
+        category: "danger",
+        durationMs: 60_000,
+      });
+    }
+
+    const first = look(0);
+    for (let ms = 0; ms < 8000; ms += 50) {
+      vi.advanceTimersByTime(50);
+      expect(look(3 * Math.sin(ms / 130))).toEqual(first);
+    }
+    // Turning for real changes the words, at the same place on the way back or 10 degrees later.
+    expect(look(-20)).toEqual(["ahead", "right", "behind"]);
+    expect(look(0)[1]).toBe("right");
+    expect(look(20)[1]).toContain("ahead");
+    expect(look(-4)[1]).toContain("ahead");
+  });
+
+  it("a line stays with the cue that has it when others come to say the same", () => {
+    vi.useFakeTimers({ toFake: ["performance"] });
+    const a11y = createSdk();
+    a11y.togglePreset("noAudio");
+    const enemies = [new Object3D(), new Object3D(), new Object3D()];
+    const put = (...places: number[]): boolean[] => {
+      enemies.forEach((enemy, index) => {
+        enemy.position.set(places[index]!, 0, -5);
+        enemy.updateMatrixWorld();
+      });
+      return a11y.audio.getCues().map((cue) => cue.caption);
+    };
+    for (const source of enemies) {
+      a11y.audio.emitCue({ label: "Growl", source, category: "danger", durationMs: 60_000 });
+    }
+
+    expect(put(0, 20, 20)).toEqual([true, true, false]);
+    vi.advanceTimersByTime(500);
+    // The first one comes to the right too: its own line is short of a second, then it goes.
+    expect(put(20, 20, 20)).toEqual([true, true, false]);
+    vi.advanceTimersByTime(600);
+    expect(put(20, 20, 20)).toEqual([true, false, false]);
+    // The third one goes ahead, then the second one: the line is still the third one's, so the
+    // game does not have to draw it again.
+    expect(put(20, 20, 0)).toEqual([true, false, true]);
+    vi.advanceTimersByTime(1500);
+    expect(put(20, 0, 0)).toEqual([true, false, true]);
   });
 
   it("without a Three.js object, an id tells the sources apart", () => {

@@ -1,4 +1,12 @@
-import { adjust, CONTROLS, getStops, isEnabled, isVisible, pressControl } from "./controls.js";
+import {
+  adjust,
+  CONTROLS,
+  getStops,
+  isEnabled,
+  isRightToLeft,
+  isVisible,
+  pressControl,
+} from "./controls.js";
 import type { Way } from "./controls.js";
 import type { DwellState } from "./types.js";
 
@@ -17,6 +25,8 @@ const DIRECTIONS: Readonly<Record<string, "up" | "down" | "left" | "right">> = {
 /** A direction held down moves again after this time, and then this often (ms). */
 const REPEAT_AFTER_MS = 500;
 const REPEAT_EVERY_MS = 150;
+/** A menu that opens this soon after the player changed a value in one is the same, drawn again. */
+const REDRAWN_WITHIN_MS = 1000;
 
 function now(): number {
   return typeof performance !== "undefined" ? performance.now() : Date.now();
@@ -48,6 +58,8 @@ export class MenuNavigator {
   private way: Way = 1;
   /** One-switch scanning: the control lit before this one, and its `way`. */
   private before: { readonly control: HTMLElement; readonly way: Way } | null = null;
+  /** The last press, if it changed a value: where, and when. */
+  private changed: { readonly index: number; readonly way: Way; readonly at: number } | null = null;
   private held: { readonly code: string; repeatAt: number } | null = null;
 
   constructor(private readonly host: MenuHost) {}
@@ -70,8 +82,11 @@ export class MenuNavigator {
     }
     this.root = root;
     this.current = this.before = this.held = null;
-    this.index = 0;
-    this.way = 1;
+    // Some games name their menu again after every change (React does, with an inline `ref`): the
+    // player goes on from the same control, and a slider the same way.
+    const isSame = this.changed !== null && now() - this.changed.at < REDRAWN_WITHIN_MS;
+    this.index = isSame ? this.changed!.index : 0;
+    this.way = isSame ? this.changed!.way : 1;
     if (root && this.frame === null) {
       this.frame = requestAnimationFrame(this.onFrame);
     } else if (!root && this.frame !== null) {
@@ -90,7 +105,7 @@ export class MenuNavigator {
     if (code === PRESS) {
       const control = this.find();
       if (control) {
-        this.way = pressControl(control, this.way);
+        this.change(control);
       } else {
         this.move(0);
       }
@@ -117,8 +132,9 @@ export class MenuNavigator {
   public pick(pressedAt: number): void {
     const seen = pressedAt < this.since ? this.before : null;
     let control = this.find();
-    if (seen && this.isUsable(seen.control)) {
+    if (this.root && seen && this.isUsable(seen.control)) {
       control = seen.control;
+      this.index = Math.max(0, getStops(this.root).indexOf(control));
       this.way = seen.way;
     }
     if (!control) {
@@ -127,7 +143,20 @@ export class MenuNavigator {
     this.focus(control);
     this.since = now();
     this.before = null;
-    this.way = pressControl(control, this.way);
+    this.change(control);
+  }
+
+  /** What a press does to the control in use. */
+  private change(control: HTMLElement): void {
+    const { index } = this;
+    this.changed = null;
+    const way = pressControl(control, this.way);
+    if (way !== 0) {
+      // The place too: the game may have drawn its menu again while it heard of the change.
+      this.index = index;
+      this.way = way;
+      this.changed = { index, way, at: now() };
+    }
   }
 
   public getScan(): DwellState | null {
@@ -180,8 +209,9 @@ export class MenuNavigator {
     if (!direction) {
       return;
     }
-    const step = direction === "down" || direction === "right" ? 1 : -1;
     const sideways = direction === "left" || direction === "right";
+    const isMirrored = sideways && isRightToLeft(control ?? this.root!);
+    const step = (direction === "down" || direction === "right") !== isMirrored ? 1 : -1;
     if (!control) {
       this.move(0);
     } else if (!(sideways && adjust(control, step))) {

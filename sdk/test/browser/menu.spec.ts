@@ -174,6 +174,35 @@ test.describe("with a gamepad", () => {
     expect(await page.evaluate(() => window.sdk.input.isTriggered("dash"))).toBe(false);
   });
 
+  test("a number field gets the keys that it has: up and down", async ({ page }) => {
+    await page.evaluate(() => {
+      document.body.insertAdjacentHTML(
+        "beforeend",
+        '<div id="root"><div id="lives" role="spinbutton" tabindex="0">3</div></div>'
+      );
+      const field = document.getElementById("lives")!;
+      field.addEventListener("keydown", (event) => window.log.push(event.key));
+      window.sdk.input.setMenu(document.getElementById("root"));
+      field.focus();
+    });
+    await tap(page, "right");
+    await tap(page, "left");
+    expect(await log(page)).toEqual(["ArrowUp", "ArrowDown"]);
+  });
+
+  test("left and right are what the player sees in a right-to-left language", async ({ page }) => {
+    await page.evaluate(() => {
+      document.getElementById("menu")!.dir = "rtl";
+    });
+    await openMenu(page);
+    const volume = page.locator("#volume");
+    await volume.focus();
+    await tap(page, "right");
+    await expect(volume).toHaveValue("0.85");
+    await tap(page, "left");
+    await expect(volume).toHaveValue("0.95");
+  });
+
   test("the D-pad visits the controls in order, as the Tab key does", async ({ page }) => {
     // Without a menu, the buttons are the game's.
     await tap(page, "down");
@@ -367,6 +396,85 @@ test.describe("with one switch", () => {
     await isLit("volume");
     await page.keyboard.press("Space");
     await expect(volume).toHaveValue("0.7");
+  });
+
+  test("a slider reaches every value in a game that names its menu again", async ({ page }) => {
+    await page.evaluate(() => {
+      window.sdk.updateConfig({ input: { oneSwitchIntervalMs: 800 } });
+    });
+    const press = async (): Promise<string> => {
+      await page.waitForFunction(
+        () => window.sdk.input.getMenuScan()?.target.getAttribute("type") === "range"
+      );
+      await page.keyboard.press("Space");
+      return page.locator("#root input").inputValue();
+    };
+    for (const way of ["the same element", "a new one", "a new one, at the next frame"]) {
+      // Later than a menu that is drawn again.
+      await page.waitForTimeout(1000);
+      await page.evaluate((how) => {
+        document.getElementById("root")?.remove();
+        const draw = (value: string): void => {
+          const root = document.createElement("div");
+          root.id = "root";
+          root.innerHTML = `<button>Back</button><input type="range" value="${value}" />
+            <button>Reset</button>`;
+          document.getElementById("root")?.remove();
+          document.body.append(root);
+          root.addEventListener("input", (event) => {
+            const now = (event.target as HTMLInputElement).value;
+            window.sdk.input.setMenu(null);
+            if (how === "the same element") {
+              window.sdk.input.setMenu(root);
+            } else if (how === "a new one") {
+              draw(now);
+            } else {
+              requestAnimationFrame(() => {
+                draw(now);
+              });
+            }
+          });
+          window.sdk.input.setMenu(root);
+        };
+        draw("80");
+      }, way);
+      const values: string[] = [];
+      for (let i = 0; i < 6; i += 1) {
+        values.push(await press());
+      }
+      expect(values, way).toEqual(["90", "100", "90", "80", "70", "60"]);
+    }
+    // Another menu, later: from its first control.
+    await page.waitForTimeout(1000);
+    await openMenu(page);
+    await page.waitForFunction(() => window.sdk.input.getMenuScan() !== null);
+    expect(await focused(page)).toBe("resume");
+  });
+
+  test("a custom slider reaches every value in a right-to-left language", async ({ page }) => {
+    await page.evaluate(() => {
+      window.sdk.updateConfig({ input: { oneSwitchIntervalMs: 5000 } });
+      // The keys of a slider by the ARIA guide, mirrored as Radix UI and others do.
+      document.body.insertAdjacentHTML(
+        "beforeend",
+        `<div id="root" dir="rtl"><div id="custom" role="slider" tabindex="0" aria-valuemin="0"
+          aria-valuemax="100" aria-valuenow="90">Volume</div></div>`
+      );
+      const slider = document.getElementById("custom")!;
+      slider.addEventListener("keydown", ({ key }) => {
+        const up = key === "ArrowUp" || key === "ArrowLeft";
+        const step = up ? 10 : key === "ArrowDown" || key === "ArrowRight" ? -10 : 0;
+        const value = Number(slider.getAttribute("aria-valuenow")) + step;
+        slider.setAttribute("aria-valuenow", String(Math.min(100, Math.max(0, value))));
+      });
+      window.sdk.input.setMenu(document.getElementById("root"));
+    });
+    const slider = page.locator("#custom");
+    await slider.focus();
+    for (const value of ["100", "90", "80", "70"]) {
+      await page.keyboard.press("Space");
+      await expect(slider).toHaveAttribute("aria-valuenow", value);
+    }
   });
 
   test("a press on a list goes one step on, then starts over", async ({ page }) => {

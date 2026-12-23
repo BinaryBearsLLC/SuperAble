@@ -1,6 +1,6 @@
 import type { Object3D } from "three";
 import type { ConfigStore } from "../core/store.js";
-import { cueDirection, upOf, worldPosition } from "./direction.js";
+import { cueDirection, upOf, wordFor, worldPosition } from "./direction.js";
 import type { CueDirection, Point } from "./direction.js";
 import type {
   ActiveCue,
@@ -8,6 +8,7 @@ import type {
   AudioCueCategory,
   AudioCueOptions,
   AudioModule,
+  CueDirectionWord,
 } from "./types.js";
 
 /** How long a cue stays active unless it sets `durationMs`. */
@@ -42,6 +43,8 @@ interface TrackedCue {
   durationMs: number;
   /** How long it has had a line of text; null while another cue says the same. */
   lineMs: number | null;
+  /** Its direction in one word when the game last asked. */
+  word: CueDirectionWord | null;
 }
 
 /** A line of text stays at least this long, also when another cue comes to say the same. */
@@ -140,6 +143,7 @@ export class AudioCues implements AudioModule {
       ageMs: 0,
       durationMs,
       lineMs: null,
+      word: null,
     });
   }
 
@@ -157,24 +161,22 @@ export class AudioCues implements AudioModule {
       return [];
     }
     this.advance();
-    const written = new Set<string>();
-    return this.cues.map((tracked) => {
-      const position = tracked.position ?? worldPosition(tracked.source);
-      const direction = this.directionOf(position);
-      const line = `${tracked.text}\u0000${direction?.word ?? ""}`;
-      if (!written.has(line)) {
-        tracked.lineMs ??= 0;
-      } else if (tracked.lineMs !== null && tracked.lineMs >= SHORTEST_LINE_MS) {
-        tracked.lineMs = null;
-      }
-      written.add(line);
+    const positions = this.cues.map((tracked) => tracked.position ?? worldPosition(tracked.source));
+    const directions = this.cues.map((tracked, index) => {
+      const direction = this.directionOf(positions[index]!);
+      tracked.word = direction && wordFor(direction.angle, tracked.word);
+      return direction && Object.freeze({ angle: direction.angle, word: tracked.word! });
+    });
+    this.writeLines();
+    return this.cues.map((tracked, index) => {
+      const position = positions[index]!;
       return Object.freeze({
         id: tracked.id,
         label: tracked.label,
         speaker: tracked.speaker,
         category: tracked.category,
         position: position && Object.freeze(position),
-        direction: direction && Object.freeze(direction),
+        direction: directions[index]!,
         caption: captionsEnabled && tracked.lineMs !== null,
         radar: soundRadarEnabled && position !== null,
         ageMs: tracked.ageMs,
@@ -186,6 +188,25 @@ export class AudioCues implements AudioModule {
   public dispose(): void {
     this.unsubscribe();
     this.cues.length = 0;
+  }
+
+  /** One line for each text and direction: of the cues that say the same, who has it longest. */
+  private writeLines(): void {
+    const lineOf = (tracked: TrackedCue): string => `${tracked.text}\u0000${tracked.word ?? ""}`;
+    const writers = new Map<string, TrackedCue>();
+    for (const tracked of this.cues) {
+      const writer = writers.get(lineOf(tracked));
+      if (!writer || (tracked.lineMs ?? -1) > (writer.lineMs ?? -1)) {
+        writers.set(lineOf(tracked), tracked);
+      }
+    }
+    for (const tracked of this.cues) {
+      if (writers.get(lineOf(tracked)) === tracked) {
+        tracked.lineMs ??= 0;
+      } else if (tracked.lineMs !== null && tracked.lineMs >= SHORTEST_LINE_MS) {
+        tracked.lineMs = null;
+      }
+    }
   }
 
   private directionOf(position: Point | null): CueDirection | null {

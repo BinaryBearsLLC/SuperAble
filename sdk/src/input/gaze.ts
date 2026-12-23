@@ -242,11 +242,13 @@ export class GazePointer {
     this.scrolledAt = time;
     const before = list.scrollTop;
     // Not the smooth scrolling a style sheet may ask for: it would start again in every frame.
-    list.scrollBy({ top: Math.max(-room, Math.min(room, state.rest)), behavior: "instant" });
-    const moved = list.scrollTop - before;
-    // A list may jump further than asked, to its next snap point: it must not come back.
-    state.rest = (state.rest - moved) * speed > 0 ? state.rest - moved : 0;
-    state.isStuck = Math.abs(state.rest) > list.clientHeight * STUCK_SHARE;
+    if (state.rest * speed > 0) {
+      list.scrollBy({ top: Math.max(-room, Math.min(room, state.rest)), behavior: "instant" });
+    }
+    // A list may jump further than asked, to its next snap point. It stays there for the time the
+    // way takes at this speed: the player can stop at every card.
+    state.rest -= list.scrollTop - before;
+    state.isStuck = state.rest * Math.sign(speed) > list.clientHeight * STUCK_SHARE;
     this.scrollFrame = requestAnimationFrame(this.scroll);
   };
 
