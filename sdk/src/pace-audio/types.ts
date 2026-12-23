@@ -55,8 +55,9 @@ export interface ActiveCue {
    */
   readonly direction: { readonly angle: number; readonly word: CueDirectionWord } | null;
   /**
-   * The player wants captions: show this cue as text. When several sources make the same sound
-   * (three enemies walking), only one of the cues has it, so the line is there once.
+   * The player wants captions: show this cue as text, with the word of its direction. When
+   * several sources make the same sound in the same direction (three enemies walking ahead),
+   * only one of the cues has it, so the line is there once.
    */
   readonly caption: boolean;
   /** The player wants the sound radar, and the sound has a place: show where it comes from. */

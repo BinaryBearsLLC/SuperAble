@@ -145,7 +145,7 @@ export class InputAdapter implements InputModule {
   private polledAt = Number.NEGATIVE_INFINITY;
   private captureTimer: ReturnType<typeof setInterval> | null = null;
   private onScreen: ReadonlyArray<ActionInfo> | null = null;
-  /** Enter is down since it pressed a button of an open menu. */
+  /** Enter is down since a menu was open: it may have closed the menu. */
   private heldInMenu = false;
   /** Some action is only on screen while the game says so. */
   private hasConditions = false;
@@ -188,7 +188,7 @@ export class InputAdapter implements InputModule {
     this.gaze = new GazePointer(
       getArea,
       () => this.config.input.dwellTimeMs,
-      () => this.menu.isOpen()
+      () => this.menu.getRoot()
     );
     this.menu = new MenuNavigator({
       poll: () => {
@@ -1113,12 +1113,12 @@ export class InputAdapter implements InputModule {
     }
     // The key belongs to what has the focus: typing in a field, pressing a button.
     if (target && usesKey(target, event.code)) {
-      if (event.code === "Enter" && isButton(target)) {
+      if (event.code === "Enter") {
         // Browsers press a button again and again while Enter is held: a slow finger would go
         // through one screen after the other. A held key presses once, like a gamepad's button,
         // also when this press closes the menu.
         this.heldInMenu = this.menu.isOpen() || (event.repeat && this.heldInMenu);
-        if (event.repeat && this.heldInMenu) {
+        if (event.repeat && this.heldInMenu && isButton(target)) {
           event.preventDefault();
         }
       }

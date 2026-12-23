@@ -66,7 +66,7 @@ function toUnit({ x, y, z }: Point): Vector {
  * is measured from the character: "ahead" is up the screen, "right" is right on the screen,
  * however steeply the camera looks down. An orthographic camera that looks along the ground
  * shows a 2D game (or one seen from the side): there "ahead" is up the screen too. So it is with
- * any camera when the sound and the character are in one plane that the camera looks straight at.
+ * a perspective camera when the sound and the character are at exactly the same depth.
  */
 export function cueDirection(
   camera: unknown,
@@ -90,13 +90,14 @@ export function cueDirection(
     : fromCamera(right, top, forward, e, position);
 
   const cameraUp = toUnit(view?.up ?? Y_UP);
-  const up = listener ? groundUp(cameraUp, toUnit(listenerUp), forward, offset) : cameraUp;
+  const up = listener ? groundUp(cameraUp, toUnit(listenerUp), forward) : cameraUp;
   const tilt = dot(right, up);
   const inView = (): CueDirection | null => toDirection(dot(offset, right), dot(offset, forward));
-  const isFlat =
-    view?.isOrthographicCamera === true ||
-    (listener !== null && Math.abs(dot(offset, forward)) < 1e-4 * Math.hypot(...offset));
-  if (isFlat && Math.abs(dot(forward, up)) < 0.05) {
+  const pitch = Math.abs(dot(forward, up));
+  if (
+    (view?.isOrthographicCamera === true && pitch < 0.05) ||
+    (listener && pitch < FLAT_PITCH && isSameDepth(offset, forward))
+  ) {
     // A 2D game, or one seen from the side: everything happens on the plane of the screen.
     return toDirection(dot(offset, right), dot(offset, top));
   }
@@ -115,6 +116,18 @@ export function cueDirection(
 
 /** A camera that leans over to a side by more than this (the sine of the angle) is banking. */
 const LEANING = 0.2;
+/** The camera of a 2D game may look up or down by this (the sine), as it follows or shakes. */
+const FLAT_PITCH = 0.3;
+
+/**
+ * The sound is in the plane of a 2D game: exactly as deep in the world as the character, on the
+ * axis that the camera looks along. Measured in the world, because the camera turns a little.
+ */
+function isSameDepth(offset: Vector, forward: Vector): boolean {
+  const size = forward.map(Math.abs);
+  const depth = offset[size.indexOf(Math.max(...size))]!;
+  return Math.abs(depth) < 1e-6 * Math.hypot(...offset);
+}
 
 function fromCamera(
   right: Vector,
@@ -137,16 +150,13 @@ function fromCamera(
 /**
  * Which way is up in the world. The camera says it, except in a game seen from above whose
  * camera was told that north is up (`camera.up.set(0, 0, -1)`): there the character knows. With
- * +z it can also be a world where z is up. If the camera looks down along z, it is; if not, the
- * sound tells: it is further away over the ground than in height.
+ * +z it can also be a world where z is up: it is if the camera looks down along z. A level camera
+ * there looks the same as one above a map, so such a game sets the up of its objects too.
  */
-function groundUp(cameraUp: Vector, listenerUp: Vector, forward: Vector, offset: Vector): Vector {
+function groundUp(cameraUp: Vector, listenerUp: Vector, forward: Vector): Vector {
   const isOther = Math.abs(dot(cameraUp, listenerUp)) < 0.1;
   const looksDown = dot(forward, listenerUp) < -0.5;
-  const isNorth =
-    cameraUp[2] < 0.9 ||
-    (dot(forward, cameraUp) > -0.05 &&
-      Math.abs(dot(offset, listenerUp)) < Math.abs(dot(offset, cameraUp)));
+  const isNorth = cameraUp[2] < 0.9 || dot(forward, cameraUp) > -0.05;
   return isOther && looksDown && isNorth ? listenerUp : cameraUp;
 }
 

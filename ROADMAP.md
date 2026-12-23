@@ -113,7 +113,8 @@ No new accessibility features: make what exists reliable and easy to integrate.
 - [x] The same trial repeated with the package that came out of it, all three games play-tested, and each change reviewed by an independent agent and checked by another. What came up was fixed:
   - Lists that scroll under an eye-gaze pointer, keys that work while a slider or switch has the focus, Tab never held back outside the game, one press per held Enter in menus.
   - `onScreen` as a function (a shorter one-switch round), `getAction()`, `clearCues(source)`, `storageKey`, a look sensitivity that also speeds up and also counts for keys.
-  - Outlines of fences and leaves, sound directions in 2D games and in worlds where z is up.
+  - Outlines of fences and leaves, sound directions in 2D games and in worlds where z is up, a caption for each direction a sound comes from.
+  - With one switch, sliders turn round at their end instead of starting over (a volume went from full to mute).
   - Guides: physics in slow motion, starting the sound, flashes with an `EffectComposer`, starting with a gamepad.
 - [ ] Publish the demo and the package on npm (by the owner: see `docs/RELEASING.md`).
 

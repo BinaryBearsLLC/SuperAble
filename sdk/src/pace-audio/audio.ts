@@ -40,7 +40,12 @@ interface TrackedCue {
   position: Point | null;
   ageMs: number;
   durationMs: number;
+  /** How long it has had a line of text; null while another cue says the same. */
+  lineMs: number | null;
 }
+
+/** A line of text stays at least this long, also when another cue comes to say the same. */
+const SHORTEST_LINE_MS = 1000;
 
 /**
  * Volume channels and audio cues. SuperAble draws nothing: it keeps the list of active cues
@@ -134,6 +139,7 @@ export class AudioCues implements AudioModule {
       position,
       ageMs: 0,
       durationMs,
+      lineMs: null,
     });
   }
 
@@ -155,8 +161,13 @@ export class AudioCues implements AudioModule {
     return this.cues.map((tracked) => {
       const position = tracked.position ?? worldPosition(tracked.source);
       const direction = this.directionOf(position);
-      const isFirst = !written.has(tracked.text);
-      written.add(tracked.text);
+      const line = `${tracked.text}\u0000${direction?.word ?? ""}`;
+      if (!written.has(line)) {
+        tracked.lineMs ??= 0;
+      } else if (tracked.lineMs !== null && tracked.lineMs >= SHORTEST_LINE_MS) {
+        tracked.lineMs = null;
+      }
+      written.add(line);
       return Object.freeze({
         id: tracked.id,
         label: tracked.label,
@@ -164,7 +175,7 @@ export class AudioCues implements AudioModule {
         category: tracked.category,
         position: position && Object.freeze(position),
         direction: direction && Object.freeze(direction),
-        caption: captionsEnabled && isFirst,
+        caption: captionsEnabled && tracked.lineMs !== null,
         radar: soundRadarEnabled && position !== null,
         ageMs: tracked.ageMs,
         durationMs: tracked.durationMs,
@@ -211,6 +222,9 @@ export class AudioCues implements AudioModule {
     for (let index = this.cues.length - 1; index >= 0; index--) {
       const tracked = this.cues[index]!;
       tracked.ageMs += elapsed;
+      if (tracked.lineMs !== null) {
+        tracked.lineMs += elapsed;
+      }
       if (tracked.ageMs >= tracked.durationMs) {
         this.cues.splice(index, 1);
       }

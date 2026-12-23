@@ -334,17 +334,42 @@ test.describe("with one switch", () => {
     expect(await log(page)).toEqual(["click:captions", "change:captions"]);
   });
 
-  test("a press on a slider or a list goes one step on, then starts over", async ({ page }) => {
+  test("a slider turns round at its end, and goes up again when the scan comes back", async ({
+    page,
+  }) => {
     await page.evaluate(() => {
       window.sdk.updateConfig({ input: { oneSwitchIntervalMs: 5000 } });
     });
     await openMenu(page);
-    await page.locator("#volume").focus();
-    await page.keyboard.press("Enter");
-    await expect(page.locator("#volume")).toHaveValue("1");
-    await page.keyboard.press("Enter");
-    await expect(page.locator("#volume")).toHaveValue("0");
+    const volume = page.locator("#volume");
+    await volume.evaluate((slider: HTMLInputElement) => {
+      slider.value = "0.9";
+    });
+    await volume.focus();
+    for (const value of ["1", "0.9", "0.8", "0.7"]) {
+      await page.keyboard.press("Space");
+      await expect(volume).toHaveValue(value);
+    }
 
+    // The game draws its menu again after a change: still the same slider, going down.
+    await volume.evaluate((slider) => slider.replaceWith(slider.cloneNode(true)));
+    await reaches(page, "volume");
+    await page.keyboard.press("Space");
+    await expect(volume).toHaveValue("0.6");
+
+    await page.locator("#filter").focus();
+    await reaches(page, "filter");
+    await volume.focus();
+    await reaches(page, "volume");
+    await page.keyboard.press("Space");
+    await expect(volume).toHaveValue("0.7");
+  });
+
+  test("a press on a list goes one step on, then starts over", async ({ page }) => {
+    await page.evaluate(() => {
+      window.sdk.updateConfig({ input: { oneSwitchIntervalMs: 5000 } });
+    });
+    await openMenu(page);
     await page.locator("#filter").focus();
     await page.keyboard.press("Space");
     await expect(page.locator("#filter")).toHaveValue("Red");
@@ -464,6 +489,22 @@ test("a held Enter that closes the menu does not open it again", async ({ page }
   // The next press is a new one.
   await page.keyboard.press("Enter");
   expect(await log(page)).toEqual(["click:gear"]);
+
+  // Enter in a text field closes a dialog too.
+  await page.evaluate(() => {
+    const dialog = document.querySelector("dialog")!;
+    dialog.innerHTML = `<form method="dialog"><input id="player" /></form>`;
+    dialog.addEventListener("close", () => {
+      window.sdk.input.setMenu(null);
+    });
+  });
+  await page.locator("#player").focus();
+  for (let i = 0; i < 5; i += 1) {
+    await page.keyboard.down("Enter");
+  }
+  await page.keyboard.up("Enter");
+  expect(await log(page)).not.toContain("click:gear");
+  expect(await page.evaluate(() => document.querySelector("dialog")!.open)).toBe(false);
 });
 
 test.describe("with an eye-gaze pointer", () => {

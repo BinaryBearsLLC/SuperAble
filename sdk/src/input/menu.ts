@@ -1,4 +1,5 @@
 import { adjust, CONTROLS, getStops, isEnabled, isVisible, pressControl } from "./controls.js";
+import type { Way } from "./controls.js";
 import type { DwellState } from "./types.js";
 
 /** Gamepad inputs that work a menu, in the standard layout: D-pad, left stick, bottom button. */
@@ -43,14 +44,20 @@ export class MenuNavigator {
   /** Its place among the stops, for when the game draws the menu again with new elements. */
   private index = 0;
   private since = 0;
-  /** One-switch scanning: the control lit before this one. */
-  private before: HTMLElement | null = null;
+  /** Where the next press moves the slider in use: down once it was at its top. */
+  private way: Way = 1;
+  /** One-switch scanning: the control lit before this one, and its `way`. */
+  private before: { readonly control: HTMLElement; readonly way: Way } | null = null;
   private held: { readonly code: string; repeatAt: number } | null = null;
 
   constructor(private readonly host: MenuHost) {}
 
   public isOpen(): boolean {
     return this.root !== null;
+  }
+
+  public getRoot(): Element | null {
+    return this.root;
   }
 
   public isScanning(): boolean {
@@ -64,6 +71,7 @@ export class MenuNavigator {
     this.root = root;
     this.current = this.before = this.held = null;
     this.index = 0;
+    this.way = 1;
     if (root && this.frame === null) {
       this.frame = requestAnimationFrame(this.onFrame);
     } else if (!root && this.frame !== null) {
@@ -82,7 +90,7 @@ export class MenuNavigator {
     if (code === PRESS) {
       const control = this.find();
       if (control) {
-        pressControl(control);
+        this.way = pressControl(control, this.way);
       } else {
         this.move(0);
       }
@@ -108,14 +116,18 @@ export class MenuNavigator {
    */
   public pick(pressedAt: number): void {
     const seen = pressedAt < this.since ? this.before : null;
-    const control = seen && this.isUsable(seen) ? seen : this.find();
+    let control = this.find();
+    if (seen && this.isUsable(seen.control)) {
+      control = seen.control;
+      this.way = seen.way;
+    }
     if (!control) {
       return;
     }
     this.focus(control);
     this.since = now();
     this.before = null;
-    pressControl(control);
+    this.way = pressControl(control, this.way);
   }
 
   public getScan(): DwellState | null {
@@ -154,7 +166,7 @@ export class MenuNavigator {
       // Someone moved the focus (a helper, the game): the scan goes on from there.
       this.since = time;
     } else if (time - this.since >= interval) {
-      this.before = control;
+      this.before = { control, way: this.way };
       this.move(1);
     } else if (!this.focused()?.matches(CONTROLS)) {
       // A click next to the controls took the focus away.
@@ -179,6 +191,9 @@ export class MenuNavigator {
 
   /** Focus to the control that many places on; past the last one it starts over. */
   private move(by: number): void {
+    if (by !== 0) {
+      this.way = 1;
+    }
     const stops = this.root ? getStops(this.root) : [];
     const count = stops.length;
     const current = this.find();
@@ -219,7 +234,12 @@ export class MenuNavigator {
       focused.matches(CONTROLS)
     ) {
       this.current = focused;
-      this.index = Math.max(0, getStops(this.root).indexOf(focused));
+      const index = Math.max(0, getStops(this.root).indexOf(focused));
+      if (index !== this.index) {
+        // Another control, and not the same one that the game drew again.
+        this.index = index;
+        this.way = 1;
+      }
     }
     return this.current && this.isUsable(this.current) ? this.current : null;
   }

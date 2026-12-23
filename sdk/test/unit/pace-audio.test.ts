@@ -213,17 +213,21 @@ describe("cue direction from the player's character", () => {
     expect(angle(1, 0, -5)).toBe(11);
   });
 
-  it.each([3, 0, -2])("a world where z is up, says the camera at height %i", (height) => {
+  it.each([
+    ["only the camera, looking down", 3, undefined],
+    ["the character too, camera level", 0, { x: 0, y: 0, z: 1 }],
+    ["the character too, camera looking up", -2, { x: 0, y: 0, z: 1 }],
+  ])("a world where z is up, says %s", (_, height, up) => {
     const camera = new PerspectiveCamera();
     camera.up.set(0, 0, 1);
-    // Behind the character, who walks along -y; it may look down, level or up.
+    // Behind the character, who walks along -y.
     camera.position.set(0, 8, height);
     camera.lookAt(0, 0, 0);
     camera.updateMatrixWorld();
 
-    expect(cueDirection(camera, { x: 0, y: -5, z: 0 }, character)?.word).toBe("ahead");
-    expect(cueDirection(camera, { x: 0, y: 5, z: 0 }, character)?.word).toBe("behind");
-    expect(cueDirection(camera, { x: -5, y: 0, z: 1 }, character)?.word).toBe("right");
+    expect(cueDirection(camera, { x: 0, y: -5, z: 0 }, character, up)?.word).toBe("ahead");
+    expect(cueDirection(camera, { x: 0, y: 5, z: 0 }, character, up)?.word).toBe("behind");
+    expect(cueDirection(camera, { x: -5, y: 0, z: 1 }, character, up)?.word).toBe("right");
   });
 
   it.each([0, -8])("a map with +z up the screen, with the camera at z %i", (z) => {
@@ -236,8 +240,8 @@ describe("cue direction from the player's character", () => {
       cueDirection(camera, { x: 0, y: height, z: place }, character)?.word;
 
     // Whatever the height: characters often have their origin at their feet.
-    expect([-1, 0, 1].map((height) => word(5, height))).toEqual(["ahead", "ahead", "ahead"]);
-    expect([-1, 0, 1].map((height) => word(-5, height))).toEqual(["behind", "behind", "behind"]);
+    expect([-1, 0, 6].map((height) => word(5, height))).toEqual(["ahead", "ahead", "ahead"]);
+    expect([-1, 0, 6].map((height) => word(-5, height))).toEqual(["behind", "behind", "behind"]);
   });
 
   it("a 2D game in the xy plane: ahead is up the screen", () => {
@@ -265,6 +269,17 @@ describe("cue direction from the player's character", () => {
 
     expect([word(0, 4), word(0.5, 4), word(-0.5, 4)]).toEqual(["ahead", "ahead", "ahead"]);
     expect([word(0, -9), word(4, -6), word(-4, -6)]).toEqual(["behind", "right", "left"]);
+
+    // The camera follows with a delay, or shakes.
+    for (const [yaw, pitch] of [
+      [0.01, 0],
+      [-0.3, 0.1],
+      [0.1, -0.2],
+    ] as const) {
+      camera.rotation.set(pitch, yaw, 0);
+      camera.updateMatrixWorld();
+      expect([word(0.5, 4), word(0, -9), word(4, -6)]).toEqual(["ahead", "behind", "right"]);
+    }
 
     // Things at other depths: the character says that the ground is the plane of the screen.
     const up = { x: 0, y: 0, z: 1 };
@@ -345,9 +360,42 @@ describe("audio cues", () => {
     const cues = a11y.audio.getCues();
     expect(cues.map((cue) => cue.direction?.word)).toEqual(["left", "right"]);
     expect(cues.map((cue) => cue.radar)).toEqual([true, true]);
-    expect(cues.map((cue) => cue.caption)).toEqual([true, false]);
+    // One line for each direction: danger on the right is not hidden by danger on the left.
+    expect(cues.map((cue) => cue.caption)).toEqual([true, true]);
     // A repeated sound keeps its place and its id: what the game draws does not jump.
     expect(cues.map((cue) => cue.id)).toEqual(before.map((cue) => cue.id));
+  });
+
+  it("the same words from the same direction are one line, which does not flicker", () => {
+    vi.useFakeTimers({ toFake: ["performance"] });
+    const a11y = createSdk();
+    a11y.togglePreset("noAudio");
+    const [one, two] = [new Object3D(), new Object3D()];
+    one.position.set(0, 0, -5);
+    two.position.set(1, 0, -5);
+    const growl = (source: Object3D): void =>
+      a11y.audio.emitCue({ label: "Growl", source, category: "danger" });
+    const lines = (): boolean[] => a11y.audio.getCues().map((cue) => cue.caption);
+    const goTo = (x: number): void => {
+      one.position.x = x;
+      one.updateMatrixWorld();
+    };
+
+    growl(one);
+    growl(two);
+    expect(lines()).toEqual([true, false]);
+
+    // The first one leaves to the left and comes back at once, again and again.
+    goTo(-9);
+    expect(lines()).toEqual([true, true]);
+    for (let turn = 0; turn < 4; turn += 1) {
+      vi.advanceTimersByTime(100);
+      goTo(turn % 2 ? -9 : 0);
+      expect(lines()).toEqual([true, true]);
+    }
+    goTo(0);
+    vi.advanceTimersByTime(1000);
+    expect(lines()).toEqual([true, false]);
   });
 
   it("without a Three.js object, an id tells the sources apart", () => {

@@ -98,28 +98,80 @@ test.describe("a game that is part of a longer page", () => {
     await expect.poll(() => pressed(page)).toBe("b");
     expect(await scrolled(page)).toBe(0);
 
-    // A menu may be longer than the window.
-    await page.evaluate(() => window.sdk.input.setMenu(document.body));
-    await page.mouse.move(300, 240);
-    await page.mouse.move(...AT_BUTTON);
-    await expect.poll(() => scrolled(page)).toBeGreaterThan(5);
+    // A menu may be longer than the window: it scrolls to its end, and the page no further.
+    await page.evaluate(() => {
+      const menu = document.createElement("div");
+      menu.style.cssText = "position: absolute; inset: 0 0 auto 0; height: 700px";
+      document.body.append(menu);
+      window.sdk.input.setMenu(menu);
+    });
+    await page.mouse.move(300, 475);
+    await expect.poll(() => scrolled(page)).toBe(220);
+    await page.waitForTimeout(200);
+    expect(await scrolled(page)).toBe(220);
   });
 
-  test("the page stops when the canvas comes under the pointer", async ({ page }) => {
+  test("the last control of a list in its pause menu is clicked where it is", async ({ page }) => {
+    const rows = Array.from({ length: 10 }, (_, i) => `<button id="r${i}">Row ${i}</button>`);
+    await show(
+      page,
+      `<style>
+        ${css}
+        #menu { position: absolute; left: 0; top: 0; width: 100%; height: 480px; overflow-y: auto }
+        #menu button { display: block; width: 100%; height: 64px }
+      </style>
+      ${CANVAS}<div id="menu">${rows.join("")}</div>${TALL}`
+    );
+    await page.evaluate(() => window.sdk.input.setMenu(document.querySelector("#menu")));
+
+    await page.mouse.move(100, 470);
+    await expect.poll(() => pressed(page), { timeout: 10_000 }).toBe("r9");
+    expect(await scrolled(page)).toBe(0);
+  });
+
+  test("its buttons are clicked in any scrolling box around the game", async ({ page }) => {
+    for (const box of [
+      "html, body { height: 100%; overflow-x: hidden }",
+      "html { height: 100%; overflow: hidden } body { height: 100%; overflow-y: auto }",
+      "#root { height: 100vh; overflow-y: auto; position: relative }",
+    ]) {
+      await show(
+        page,
+        `<style>${css} ${box}</style><div id="root">${CANVAS}${TALL}${BUTTON}</div>`
+      );
+      await page.mouse.move(...AT_BUTTON);
+      await expect.poll(() => pressed(page), box).toBe("b");
+      expect(await page.evaluate(() => window.canvas.getBoundingClientRect().top), box).toBe(0);
+      await page.mouse.move(300, 240);
+      await page.evaluate(() => (window.log = []));
+    }
+  });
+
+  test("a long page over a canvas that stays in place scrolls", async ({ page }) => {
+    await show(
+      page,
+      `<style>#game { position: fixed; inset: 0; width: 100%; height: 100% }</style>
+      ${CANVAS}<main style="position: relative; height: 1500px">Credits</main>`
+    );
+    await page.mouse.move(300, 470);
+    await expect.poll(() => scrolled(page)).toBeGreaterThan(20);
+  });
+
+  test("the page brings the whole game into the window, and stops there", async ({ page }) => {
     const intro = '<div style="height: 600px"></div>';
     await show(page, `<style>${css}</style>${intro}${CANVAS}${TALL}`);
+    const look = (): Promise<number> => page.evaluate(() => window.sdk.input.getEdgeLook().y);
 
     await page.mouse.move(300, 470);
-    await expect
-      .poll(() => page.evaluate(() => window.sdk.input.getEdgeLook().y))
-      .toBeLessThanOrEqual(0);
-    await expect.poll(() => scrolled(page)).toBeGreaterThan(125);
-    const place = await scrolled(page);
+    await expect.poll(() => scrolled(page), { timeout: 10_000 }).toBe(600);
     await page.waitForTimeout(300);
-    expect(await scrolled(page)).toBe(place);
-    expect(place).toBeLessThan(200);
-    // The pointer is at the top of the canvas now: the camera looks up.
-    expect(await page.evaluate(() => window.sdk.input.getEdgeLook().y)).toBeGreaterThan(0);
+    expect(await scrolled(page)).toBe(600);
+    // The pointer is at the bottom of the canvas now: the camera looks down.
+    expect(await look()).toBeLessThan(0);
+    await page.mouse.move(300, 5);
+    expect(await look()).toBeGreaterThan(0);
+    await page.waitForTimeout(300);
+    expect(await scrolled(page)).toBe(600);
   });
 });
 
@@ -177,6 +229,30 @@ test("a dialog of a web component is not scrolled away, and a list in one scroll
       )
     )
     .toBeGreaterThan(20);
+});
+
+test("a list with snap points goes from one to the next, and never back", async ({ page }) => {
+  const cards = Array.from({ length: 6 }, (_, i) => `<button id="c${i}">Level ${i}</button>`);
+  await show(
+    page,
+    `<style>
+      #list { position: fixed; left: 0; top: 0; width: 300px; height: 400px; overflow-y: auto;
+              scroll-snap-type: y mandatory }
+      #list button { display: block; width: 280px; height: 200px; margin: 0;
+                     scroll-snap-align: start }
+    </style>
+    <div id="list">${cards.join("")}</div>`
+  );
+  await page.evaluate(() => {
+    const list = document.querySelector("#list")!;
+    const places: number[] = [];
+    Object.assign(window, { places });
+    list.addEventListener("scroll", () => places.push(list.scrollTop));
+  });
+  await page.mouse.move(100, 390);
+  await expect.poll(() => pressed(page), { timeout: 10_000 }).toBe("c5");
+  const places = await page.evaluate(() => (window as unknown as { places: number[] }).places);
+  expect(places).toEqual([200, 400, 600, 800]);
 });
 
 test("a list whose numbers do not say that it is at its end can be clicked there", async ({

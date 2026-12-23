@@ -624,6 +624,61 @@ test("No sound turns the beep into the game's own caption and radar marker", asy
   await expect(layer.locator(".marker")).toBeVisible();
 });
 
+for (const eyeGaze of [false, true]) {
+  test(`captions never cover a marker, with large text${eyeGaze ? " and buttons on screen" : ""}`, async ({
+    page,
+  }) => {
+    test.slow();
+    await page.setViewportSize({ width: 960, height: 540 });
+    await page.goto("/");
+    await openSettings(page);
+    await page
+      .getByRole("group", { name: "Text size" })
+      .getByRole("radio", { name: "150%" })
+      .check();
+    await page.getByRole("switch", { name: "No sound" }).check();
+    if (eyeGaze) {
+      await page.getByRole("switch", { name: "Eye-gaze mode" }).check();
+    }
+    await page.keyboard.press("Escape");
+    await page.locator("#play").click();
+
+    // The camera turns: in every frame with a speaker behind, its marker is next to the captions.
+    await page.keyboard.down("ArrowLeft");
+    await expect
+      .poll(
+        async () => {
+          await page.keyboard.press("KeyB");
+          await page.keyboard.press("KeyB");
+          return page.locator("#cue-layer").evaluate(async (root) => {
+            const boxes = (selector: string): DOMRect[] =>
+              [...root.querySelectorAll(selector)].map((node) => node.getBoundingClientRect());
+            const seen = { behind: false, covered: 0 };
+            const end = performance.now() + 2500;
+            while (performance.now() < end) {
+              await new Promise(requestAnimationFrame);
+              const words = [...root.querySelectorAll(".caption-where")];
+              seen.behind ||= words.some((word) => word.textContent === "behind");
+              seen.covered += boxes(".marker").filter((marker) =>
+                boxes(".caption").some(
+                  (caption) =>
+                    marker.bottom > caption.top &&
+                    marker.top < caption.bottom &&
+                    marker.right > caption.left &&
+                    marker.left < caption.right
+                )
+              ).length;
+            }
+            return seen;
+          });
+        },
+        { timeout: 40_000 }
+      )
+      .toEqual({ behind: true, covered: 0 });
+    await page.keyboard.up("ArrowLeft");
+  });
+}
+
 test("captions and markers go away when the player turns them off", async ({ page }) => {
   await page.goto("/");
   await openSettings(page);

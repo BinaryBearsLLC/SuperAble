@@ -28,6 +28,9 @@ const TEXT_FIELDS =
   ':not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="image"]), ' +
   '[contenteditable=""], [contenteditable="true"], [role="textbox"]';
 
+/** Up or down in value: to the next one or to the one before. */
+export type Way = 1 | -1;
+
 /** One press moves a slider by this share of its length, or by its own step if that is more. */
 const SLIDER_MOVE = 0.1;
 
@@ -111,16 +114,19 @@ function changed(control: HTMLElement): void {
   control.dispatchEvent(new Event("change", { bubbles: true }));
 }
 
-function setSlider(slider: HTMLInputElement, value: number): void {
+/** Returns whether the slider moved. */
+function setSlider(slider: HTMLInputElement, value: number): boolean {
   const before = slider.value;
   // Past the property that React puts on the element: it would then miss the change.
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
     slider,
     String(value)
   );
-  if (slider.value !== before) {
-    changed(slider);
+  if (slider.value === before) {
+    return false;
   }
+  changed(slider);
+  return true;
 }
 
 function limitsOf(slider: HTMLInputElement): { min: number; max: number } {
@@ -139,23 +145,19 @@ export function setSliderAt(slider: HTMLInputElement, clientX: number): void {
   setSlider(slider, min + fromStart * (max - min));
 }
 
-function moveSlider(slider: HTMLInputElement, direction: 1 | -1, startOver: boolean): void {
+function moveSlider(slider: HTMLInputElement, way: Way): boolean {
   const { min, max } = limitsOf(slider);
   const step = Math.max((max - min) * SLIDER_MOVE, Number(slider.step) || 0);
-  const before = slider.value;
-  setSlider(slider, Math.min(max, Math.max(min, Number(before) + direction * step)));
-  if (slider.value === before && startOver) {
-    setSlider(slider, direction === 1 ? min : max);
-  }
+  return setSlider(slider, Math.min(max, Math.max(min, Number(slider.value) + way * step)));
 }
 
-/** The list index `direction` away from `index`; past the end it starts over, or stays. */
-function nextIndex(index: number, direction: 1 | -1, count: number, startOver: boolean): number {
-  const next = index + direction;
+/** The next list index; past the end it starts over, or stays. */
+function nextIndex(index: number, way: Way, count: number, isEndless: boolean): number {
+  const next = index + way;
   if (next >= 0 && next < count) {
     return next;
   }
-  return startOver ? (next + count) % count : index;
+  return isEndless ? (next + count) % count : index;
 }
 
 /** Key presses made here, for the control and not for the game. */
@@ -177,47 +179,51 @@ function sendKey(control: HTMLElement, key: string): void {
 
 /**
  * Changes the value of a control that holds one (slider, list, radio buttons, tabs): one step
- * up or down. Returns false when the control has no value to change.
+ * up or down. `isEndless`: past its end a list starts over and a slider turns round, because a
+ * volume that starts over is mute. Returns the way it went, or 0 when there is no value to change.
  */
-export function adjust(control: HTMLElement, direction: 1 | -1, startOver = false): boolean {
+export function adjust(control: HTMLElement, way: Way, isEndless = false): Way | 0 {
+  const back = way === 1 ? -1 : 1;
   if (isSlider(control)) {
-    moveSlider(control, direction, startOver);
-    return true;
+    return !moveSlider(control, way) && isEndless && moveSlider(control, back) ? back : way;
   }
   if (control instanceof HTMLSelectElement) {
     const options = [...control.options].filter(
       (option) => !option.disabled && !(option.parentElement as HTMLOptGroupElement).disabled
     );
     const current = options.findIndex((option) => option.selected);
-    const next = options[nextIndex(current, direction, options.length, startOver)];
+    const next = options[nextIndex(current, way, options.length, isEndless)];
     if (next && !next.selected) {
       control.selectedIndex = next.index;
       changed(control);
     }
-    return true;
+    return way;
   }
   if (isRadio(control)) {
     const group = radioGroup(control);
     const checked = group.findIndex((radio) => radio.checked);
-    const next = group[nextIndex(checked, direction, group.length, startOver)];
+    const next = group[nextIndex(checked, way, group.length, isEndless)];
     if (next && !next.checked) {
       next.focus();
       next.click();
     }
-    return true;
+    return way;
   }
   if (control.matches(`${ARROW_ROLES}, [role="radio"], [role="tab"]`)) {
     const value = control.getAttribute("aria-valuenow");
-    const end = control.getAttribute(direction === 1 ? "aria-valuemax" : "aria-valuemin");
-    const [step, other] = direction === 1 ? ["ArrowRight", "Home"] : ["ArrowLeft", "End"];
-    sendKey(control, startOver && value !== null && value === end ? other : step);
-    return true;
+    const end = control.getAttribute(way === 1 ? "aria-valuemax" : "aria-valuemin");
+    const went = isEndless && value !== null && value === end ? back : way;
+    sendKey(control, went === 1 ? "ArrowRight" : "ArrowLeft");
+    return went;
   }
-  return false;
+  return 0;
 }
 
-/** What one press does: clicks a button, moves a slider or a list one step on, and over again. */
-export function pressControl(control: HTMLElement): void {
+/**
+ * What one press does: clicks a button, or moves a slider or a list one step `way`. Returns the
+ * way for the next press of the same control: a slider that turned round goes on like that.
+ */
+export function pressControl(control: HTMLElement, way: Way): Way {
   const isChosen = control.matches('[aria-checked="true"], [aria-selected="true"]');
   const holdsValue =
     isSlider(control) ||
@@ -225,7 +231,9 @@ export function pressControl(control: HTMLElement): void {
     (isRadio(control) && control.checked) ||
     control.matches(ARROW_ROLES) ||
     (isChosen && control.matches('[role="radio"], [role="tab"]'));
-  if (!holdsValue || !adjust(control, 1, true)) {
+  const went = holdsValue && adjust(control, way, true);
+  if (!went) {
     control.click();
   }
+  return went || way;
 }

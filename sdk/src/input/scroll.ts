@@ -14,6 +14,8 @@ export interface Scroll {
   readonly list: Element;
   /** Pixels per second, negative upwards. */
   readonly speed: number;
+  /** It must not go further than this many pixels. */
+  readonly room: number;
 }
 
 /** The parent, also from inside a shadow tree to the element that holds it. */
@@ -48,13 +50,17 @@ function canScroll(element: Element, down: boolean): boolean {
   return /auto|scroll/.test(getComputedStyle(element).overflowY);
 }
 
-/** How fast a pointer at this height scrolls the element, 0 between its two bands. */
-function speedAt(element: Element, y: number): number {
-  const box = element.getBoundingClientRect();
-  const page = isPage(element);
-  // Only the part of the list that is on the screen counts.
-  const top = page ? 0 : Math.max(0, box.top);
-  const bottom = page ? window.innerHeight : Math.min(window.innerHeight, box.bottom);
+/** From where to where the list is on the screen (only that part of it counts). */
+function onScreen(list: Element): { readonly top: number; readonly bottom: number } {
+  const box = list.getBoundingClientRect();
+  return isPage(list)
+    ? { top: 0, bottom: window.innerHeight }
+    : { top: Math.max(0, box.top), bottom: Math.min(window.innerHeight, box.bottom) };
+}
+
+/** How fast a pointer at this height scrolls the list, 0 between its two bands. */
+function speedAt(list: Element, y: number): number {
+  const { top, bottom } = onScreen(list);
   const band = Math.min((bottom - top) * BAND, MAX_BAND_PIXELS);
   const depth = Math.max(top + band - y, y - (bottom - band)) / band;
   if (!(depth > 0)) {
@@ -64,20 +70,65 @@ function speedAt(element: Element, y: number): number {
   return y < (top + bottom) / 2 ? -speed : speed;
 }
 
+function isInside(element: Element, outer: Element): boolean {
+  let at: Element | null = element;
+  while (at && at !== outer) {
+    at = parentOf(at);
+  }
+  return at !== null;
+}
+
+/** Whether scrolling the list moves this element. */
+function isMovedBy(list: Element, element: Element): boolean {
+  let at: Element | null = element;
+  while (at && at !== list && getComputedStyle(at).position !== "fixed") {
+    at = parentOf(at);
+  }
+  return at === list && element !== list;
+}
+
+/** Where the element ends, with what sticks out of it. */
+function bottomOf(element: Element): number {
+  const box = element.getBoundingClientRect();
+  const isOpen = element === document.body || getComputedStyle(element).overflowY === "visible";
+  return isOpen ? Math.max(box.bottom, box.top + element.scrollHeight) : box.bottom;
+}
+
 /**
- * What the pointer scrolls when it rests on this element at this height, or null. With
- * `isPageFixed`, never the page itself.
+ * How far the list may go before what the player is using (the game, or its open menu) begins to
+ * leave the screen: only as far as a part of it is still outside.
  */
+function roomFor(used: Element, list: Element, isDown: boolean): number {
+  const { top, bottom } = onScreen(list);
+  return isDown ? bottomOf(used) - bottom : top - used.getBoundingClientRect().top;
+}
+
+/** What the player may be using: the game's canvas, and its menu while one is open. */
+export interface Used {
+  readonly area: Element | null;
+  readonly menu: Element | null;
+}
+
+/** What the pointer scrolls when it rests at this place of this element, or null. */
 export function findScroll(
   target: Element,
-  y: number,
+  { x, y }: { readonly x: number; readonly y: number },
   isOnControl: boolean,
-  isPageFixed: boolean
+  { area, menu }: Used
 ): Scroll | null {
+  const used = menu && target !== area && isInside(target, menu) ? menu : area;
+  const box = used?.getBoundingClientRect();
+  const isOver =
+    box !== undefined && x >= box.left && x <= box.right && y >= box.top && y <= bottomOf(used!);
   for (let element: Element | null = target; element; element = parentOf(element)) {
-    const speed = isPageFixed && isPage(element) ? 0 : speedAt(element, y);
-    if (speed !== 0 && canScroll(element, speed > 0)) {
-      return { list: element, speed };
+    const speed = speedAt(element, y);
+    const isDown = speed > 0;
+    if (speed !== 0 && canScroll(element, isDown)) {
+      const room =
+        used && isOver && isMovedBy(element, used) ? roomFor(used, element, isDown) : Infinity;
+      if (room >= 1) {
+        return { list: element, speed, room };
+      }
     }
     // A "Close" button that stays at the bottom while the list moves: no scrolling would bring it
     // away from the edge, so it is there to be clicked.

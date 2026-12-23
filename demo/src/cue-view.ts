@@ -19,8 +19,12 @@ const ARROWS: Record<CueDirectionWord, string> = {
   right: "→",
 };
 
-/** This game shows at most 3 captions at once (the newest). */
+/** This game shows at most 3 captions at once (the newest), fewer when large text fills the screen. */
 const MAX_CAPTIONS = 3;
+/** The captions grow up from the bottom, as far as this share of the screen's height. */
+const CAPTIONS_FROM = 0.62;
+/** Space between two captions, and between them and a marker (CSS pixels). */
+const GAP = 6;
 /** Cues fade out during their last 600 ms. */
 const FADE_MS = 600;
 
@@ -60,6 +64,13 @@ function createMarker(cue: ActiveCue): HTMLDivElement {
   return marker;
 }
 
+/** How many captions fit under the middle of the screen, at the player's text size. */
+function countThatFit(captions: HTMLElement): number {
+  const line = captions.firstElementChild?.getBoundingClientRect().height;
+  const room = captions.getBoundingClientRect().bottom - window.innerHeight * CAPTIONS_FROM;
+  return line ? Math.min(MAX_CAPTIONS, Math.max(1, Math.floor(room / (line + GAP)))) : MAX_CAPTIONS;
+}
+
 /** Returns the function the game loop calls every frame to draw the active cues. */
 export function createCueView(a11y: SuperAble): () => void {
   const captions = document.getElementById("captions");
@@ -74,7 +85,7 @@ export function createCueView(a11y: SuperAble): () => void {
     const captioned = new Set(
       cues
         .filter((cue) => cue.caption)
-        .slice(-MAX_CAPTIONS)
+        .slice(-countThatFit(captions))
         .map((cue) => cue.id)
     );
 
@@ -106,7 +117,9 @@ export function createCueView(a11y: SuperAble): () => void {
         }
         const radius = Math.min(window.innerWidth, window.innerHeight) * 0.3;
         const x = window.innerWidth / 2 + Math.sin(cue.direction.angle) * radius;
-        const y = window.innerHeight / 2 - Math.cos(cue.direction.angle) * radius;
+        // The markers for what is behind stay above the captions, which would cover them.
+        const lowest = captions.getBoundingClientRect().top - view.marker.offsetHeight / 2 - GAP;
+        const y = Math.min(window.innerHeight / 2 - Math.cos(cue.direction.angle) * radius, lowest);
         view.marker.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -50%)`;
         view.marker.style.setProperty("--cue-angle", `${cue.direction.angle.toFixed(3)}rad`);
         view.marker.style.opacity = opacity;
