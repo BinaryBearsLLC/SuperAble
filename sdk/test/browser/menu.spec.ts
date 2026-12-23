@@ -607,7 +607,10 @@ test("a held Enter that closes the menu does not open it again", async ({ page }
     const dialog = document.querySelector("dialog")!;
     dialog.innerHTML = `<form method="dialog"><input id="player" /></form>`;
     dialog.addEventListener("close", () => {
-      window.sdk.input.setMenu(null);
+      // Chromium sends it with the next frame: it may still be about the time before.
+      if (!dialog.open) {
+        window.sdk.input.setMenu(null);
+      }
     });
   });
   await page.locator("#player").focus();
