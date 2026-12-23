@@ -57,6 +57,9 @@ const show = (page: Page, html: string): Promise<void> =>
   }, html);
 const pressed = (page: Page): Promise<string> => page.evaluate(() => window.log.join());
 const scrolled = (page: Page): Promise<number> => page.evaluate(() => window.scrollY);
+/** How far the page is from that place: Firefox stops between two pixels. */
+const awayFrom = async (page: Page, place: number): Promise<number> =>
+  Math.abs((await scrolled(page)) - place);
 
 test("a page that scrolls does so from its edges, whoever has the overflow", async ({ page }) => {
   for (const css of [
@@ -67,11 +70,11 @@ test("a page that scrolls does so from its edges, whoever has the overflow", asy
   ]) {
     await show(page, `<style>${css}</style>${TALL}${BUTTON}`);
     await page.mouse.move(300, 240);
-    expect(await scrolled(page), css).toBe(0);
+    expect(await scrolled(page), css).toBeLessThan(1);
     await page.mouse.move(...AT_BUTTON);
     await expect.poll(() => scrolled(page), css).toBeGreaterThan(20);
     await page.mouse.move(300, 5);
-    await expect.poll(() => scrolled(page), css).toBe(0);
+    await expect.poll(() => awayFrom(page, 0), css).toBeLessThan(1);
   }
   expect(await pressed(page)).toBe("");
 });
@@ -105,10 +108,17 @@ test.describe("a game that is part of a longer page", () => {
       document.body.append(menu);
       window.sdk.input.setMenu(menu);
     });
-    await page.mouse.move(300, 475);
-    await expect.poll(() => scrolled(page)).toBe(220);
+    // The pointer trembles, as every eye tracker's does: a browser may hear of a move before it
+    // has drawn the menu.
+    let y = 474;
+    const tremble = async (): Promise<number> => {
+      y = 949 - y;
+      await page.mouse.move(300, y);
+      return awayFrom(page, 220);
+    };
+    await expect.poll(tremble).toBeLessThan(1);
     await page.waitForTimeout(200);
-    expect(await scrolled(page)).toBe(220);
+    expect(await tremble()).toBeLessThan(1);
   });
 
   test("the last control of a list in its pause menu is clicked where it is", async ({ page }) => {
@@ -163,15 +173,15 @@ test.describe("a game that is part of a longer page", () => {
     const look = (): Promise<number> => page.evaluate(() => window.sdk.input.getEdgeLook().y);
 
     await page.mouse.move(300, 470);
-    await expect.poll(() => scrolled(page), { timeout: 10_000 }).toBe(600);
+    await expect.poll(() => awayFrom(page, 600), { timeout: 10_000 }).toBeLessThan(1);
     await page.waitForTimeout(300);
-    expect(await scrolled(page)).toBe(600);
+    expect(await awayFrom(page, 600)).toBeLessThan(1);
     // The pointer is at the bottom of the canvas now: the camera looks down.
     expect(await look()).toBeLessThan(0);
     await page.mouse.move(300, 5);
     expect(await look()).toBeGreaterThan(0);
     await page.waitForTimeout(300);
-    expect(await scrolled(page)).toBe(600);
+    expect(await awayFrom(page, 600)).toBeLessThan(1);
   });
 });
 

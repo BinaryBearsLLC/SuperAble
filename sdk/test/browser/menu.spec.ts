@@ -357,10 +357,14 @@ test.describe("with one switch", () => {
     await page.keyboard.press("Space");
     await expect(volume).toHaveValue("0.6");
 
+    // On to another control and back. Until the scan is there, not only the focus: it looks once
+    // in every frame.
+    const isLit = (id: string): Promise<unknown> =>
+      page.waitForFunction((wanted) => window.sdk.input.getMenuScan()?.target.id === wanted, id);
     await page.locator("#filter").focus();
-    await reaches(page, "filter");
+    await isLit("filter");
     await volume.focus();
-    await reaches(page, "volume");
+    await isLit("volume");
     await page.keyboard.press("Space");
     await expect(volume).toHaveValue("0.7");
   });
